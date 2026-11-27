@@ -612,28 +612,39 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
             app.panels.memory.segment, app.panels.memory.at
         ),
     );
-    for row in memory_rows(&app.panels, &app.ui, BYTES_PER_ROW) {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(&row.address)
-                    .monospace()
-                    .color(theme::TEXT_MUTED),
-            );
-            for (index, byte) in row.bytes.iter().enumerate() {
-                let marked = row.cursor == Some(index);
-                ui.label(RichText::new(byte).monospace().color(if marked {
-                    theme::ACCENT
-                } else {
-                    theme::TEXT_PRIMARY
-                }));
-            }
-            ui.label(
-                RichText::new(&row.printable)
-                    .monospace()
-                    .color(theme::TEXT_MUTED),
-            );
-        });
-    }
+    // The stack and the conditions come under the memory window, so the
+    // memory takes the room they leave: every byte of the window is
+    // reachable by scrolling, and the two sections under it are on the
+    // screen whatever the window's size.
+    let stack = stack_rows(&app.panels, &app.ui, &app.cpu);
+    let conditions = condition_rows(&app.breakpoints.listing(), &app.ui);
+    let row_height = ui.spacing().interact_size.y;
+    let below = (stack.len() + conditions.len() + 4) as f32 * row_height;
+    let height = (ui.available_height() - below).max(MEMORY_MINIMUM);
+    ScrollArea::vertical().max_height(height).show(ui, |ui| {
+        for row in memory_rows(&app.panels, &app.ui, BYTES_PER_ROW) {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&row.address)
+                        .monospace()
+                        .color(theme::TEXT_MUTED),
+                );
+                for (index, byte) in row.bytes.iter().enumerate() {
+                    let marked = row.cursor == Some(index);
+                    ui.label(RichText::new(byte).monospace().color(if marked {
+                        theme::ACCENT
+                    } else {
+                        theme::TEXT_PRIMARY
+                    }));
+                }
+                ui.label(
+                    RichText::new(&row.printable)
+                        .monospace()
+                        .color(theme::TEXT_MUTED),
+                );
+            });
+        }
+    });
     ui.separator();
     section(
         ui,
@@ -642,7 +653,7 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
             app.panels.stack.segment, app.panels.stack.sp
         ),
     );
-    for row in stack_rows(&app.panels, &app.ui, &app.cpu) {
+    for row in stack {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(&row.address)
@@ -658,7 +669,7 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
     }
     ui.separator();
     section(ui, "conditions");
-    for row in condition_rows(&app.breakpoints.listing(), &app.ui) {
+    for row in conditions {
         ui.horizontal(|ui| {
             let colour = if row.kind == "watchpoint" {
                 theme::ERROR
@@ -681,11 +692,17 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
 fn console_panel(ui: &mut egui::Ui, app: &App) {
     section(ui, "console");
     let view = console_view(&app.console);
-    ScrollArea::vertical().show(ui, |ui| {
-        for line in &view.log {
-            ui.label(RichText::new(line).monospace().color(theme::TEXT_PRIMARY));
-        }
-    });
+    // The log is bounded: a log that grows without end would take the
+    // bottom band with it, and the panels over it would be squeezed off
+    // the screen. The lines it does not show are reachable by scrolling.
+    let row_height = ui.spacing().interact_size.y;
+    ScrollArea::vertical()
+        .max_height(CONSOLE_LOG_ROWS as f32 * row_height)
+        .show(ui, |ui| {
+            for line in &view.log {
+                ui.label(RichText::new(line).monospace().color(theme::TEXT_PRIMARY));
+            }
+        });
     ui.horizontal(|ui| {
         ui.label(RichText::new(":").color(theme::TEXT_SECONDARY));
         ui.label(
@@ -742,6 +759,12 @@ fn disassembly_panel(ui: &mut egui::Ui, app: &App) {
 
 /// The lines the source strip shows.
 const SOURCE_LINES: usize = 8;
+
+/// The rows the console's log shows before it scrolls.
+const CONSOLE_LOG_ROWS: usize = 10;
+
+/// The smallest height the memory window's own area takes.
+const MEMORY_MINIMUM: f32 = 120.0;
 
 /// The name of a panel.
 fn section(ui: &mut egui::Ui, name: &str) {
