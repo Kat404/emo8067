@@ -63,18 +63,25 @@ that: "That is the main UI lesson to invert" (§4.2).
   (`odd/research/features-and-ux.md:604`-`:607`). The GUI is a consumer of
   the core, never its dependency.
 - **S3** — The toolkit is `egui`/`eframe` **0.36.2**, with eframe's default
-  features **off** (`default-features = false`), so eframe's enabled
-  features are exactly `default_fonts`, `wayland`, `wgpu` and `x11` — and
-  not `default`. **eframe's `accesskit` feature stays off**, because the
-  accessibility story this project has is the TUI's
-  (`odd/research/documentation-guide.md:869`-`:873`); egui 0.36.2 depends
-  on the accesskit *crate* unconditionally, so the crate is in the tree and
-  the platform bridge is not. `arboard` and `smithay-clipboard` arrive with
-  egui-winit's `clipboard` feature, which is eframe's own choice and not
-  trimmable without patching eframe. The workspace's `rust-version` rises
-  to **1.95**, the version egui 0.36.2 declares. The entry point is
-  `eframe::run_native` and the app is `App::ui(ui, frame)` plus
-  `App::logic` — **never** `App::update`.
+  features **off** (`default-features = false`), so the crate's own features
+  are exactly `default_fonts`, `glow`, `wayland`, `wgpu` and `x11` — and not
+  `default`. **`glow` is one of them, and it is deliberate**: the window
+  comes up on the Vulkan path first and the OpenGL one second, so a host
+  with no usable Vulkan adapter — a VM, a CI image, a vendor-locked GPU —
+  still gets a window (`crates/gui/src/window.rs`), and **both** paths were
+  seen to open a window on this machine. eframe's own `wgpu` feature brings
+  `egui-wgpu` and `wgpu_no_default_features` with it, and those are
+  eframe's doing and not the crate's choice. **eframe's `accesskit` feature
+  stays off**, because the accessibility story this project has is the
+  TUI's (`odd/research/documentation-guide.md:869`-`:873`); egui 0.36.2
+  depends on the accesskit *crate* unconditionally, so the crate is in the
+  tree and the platform bridge is not. `arboard` and `smithay-clipboard`
+  arrive with egui-winit's `clipboard` feature, which is eframe's own
+  choice and not trimmable without patching eframe. The workspace's
+  `rust-version` rises to **1.95**, the version egui 0.36.2 declares. The
+  entry point is `eframe::run_native` and the app is `App::ui(ui, frame)`
+  plus `App::logic` — **never** `App::update`.
+
 - **S3a** — **The floor's rise is not a metadata change.** Clippy applies
   what the declared floor allows, so at 1.95 two lints it suppressed at
   1.85 become live (`collapsible_if`, which suggests let-chains, and
@@ -121,10 +128,15 @@ that: "That is the main UI lesson to invert" (§4.2).
   new crate and a new binary; the runner and the CLI do not change (S12),
   and the TUI's own tests keep passing — except where S7 moves the console
   and the cursors, which move with their tests.
-- **S12** — The headless runner and the CLI do not change. The GUI is a
-  front end; the runner must keep working over SSH and in CI, which is the
-  research's own reason for the TUI being primary
-  (`odd/research/features-and-ux.md:324`-`:334`).
+- **S12** — The headless runner and the CLI do not change **in behaviour**.
+  The GUI is a front end; the runner must keep working over SSH and in CI,
+  which is the research's own reason for the TUI being primary
+  (`odd/research/features-and-ux.md:324`-`:334`). The CLI's *source* may
+  change for the floor's lints (S3a), and the verifier's own differential
+  proves the behaviour is byte-identical: the golden dump, the
+  disassembly, the missing file's refusal and the help text are the same
+  bytes as the baseline's.
+
 - **S13** — The docs move with the change: `design/DESIGN.md` gains the
   window's shape and says that the panel model is the product, and the
   handoff's "Where the tree stands" carries the new front end.
@@ -163,6 +175,97 @@ that: "That is the main UI lesson to invert" (§4.2).
   handoff.
 
 ## Log
+
+- **L8 (2026-11-26).** The unit is verified: the independent verifier ran, it found two blockers, they are fixed, and the fix was re-verified.
+  - **The oracle was built, not read.** The DAC's 256 entries were rebuilt
+    from the published source — the EGG document's own `VGA_PALETTE
+    VgaColors[256]` literal (`https://www.fileformat.info/mirror/egff/ch02_02.htm`),
+    fetched and parsed by the verifier — and compared with
+    `emo8067_core::bios::VGA_DAC`: **256 of 256 identical**, no mismatch,
+    every channel inside 0..=255. The first sixteen are the EGA text
+    colours, the last eight the unused blacks, the sixteen greys the VGA
+    ladder. The old table in git (`e292eda^:crates/tui/src/theme.rs`) is
+    the proof that the **move** was byte for byte, and **not** the proof
+    that the table is right.
+  - **The TUI holds no second copy**: a perturbation of the core's table
+    in a scratch copy moved the TUI's `VGA_DAC[0]`, its `VGA[0]` and the
+    GUI's `theme::pixel(0)` with it.
+  - **The verdict on the first pass**: eleven of the thirteen specs met
+    (S1, S2, S3a, S5, S7, S8, S10, S11, and S12 in behaviour); S13 is
+    T5's own. Two blockers.
+  - **B1 (S4, S6) — the stack and the conditions were never painted.** The
+    right panel stacked the memory window's thirty-two rows, the stack and
+    the conditions with **no scroll area**, and the window opened at
+    960×640, so the two sections' labels fell under the panel's clip rect
+    and were cut away. The project's own test could not see it: it checked
+    the row builders and not the layout.
+  - **B2 (S3) — the spec and the code disagreed.** S3 said eframe's
+    features were "exactly `default_fonts`, `wayland`, `wgpu` and `x11`",
+    and `glow` was on. The unit's own log (L3) records the OpenGL
+    fallback as deliberate and the native review of T1 approved it, so the
+    **spec text was the stale half** and not the code: S3 now names
+    `glow` and says why (Vulkan first, OpenGL second, so a host with no
+    usable Vulkan adapter still gets a window), and names the two features
+    eframe's own `wgpu` feature brings with it. S12 now says the runner
+    and the CLI do not change **in behaviour**, which the verifier's own
+    differential proves: the help text, the golden dump, the disassembly
+    and the missing file's refusal are the same bytes, and the same exit
+    codes, as the baseline's.
+  - **The correction**: the memory window's rows moved into a
+    `ScrollArea` with a bounded height — the room the available height
+    leaves after the stack's and the conditions' rows — and the console's
+    log got a bounded height too, so a log that grows cannot squeeze the
+    panels off the screen. **The window's opening size did not change**,
+    and the model's window is untouched: 256 bytes, eight to a row, the
+    rest reachable by scrolling.
+  - **The re-verification** was one bounded pass over the two blockers.
+    Both are closed, and the proof is a **RED at the baseline**: the
+    verifier's own probe fails three of five at the pre-correction code
+    ("the stack panel is not in the window at all, at the size (960.0,
+    640.0)") and passes on the correction. The landed probe is
+    byte-identical to the one the verifier wrote.
+  - **The probes are in the tree**: eight files and thirty-nine tests, in
+    the four crates — the DAC against the published table, the DAC's move,
+    the framebuffer's row-major layout, the shared state's move, the
+    guest's pixels, the panels on the screen, the GUI's single reading of
+    the machine, and the verifier's own layout probe
+    (`crates/gui/tests/verifier_independent_layout_probe.rs`), which
+    measures the eight panels at three window sizes, the whole 256-byte
+    window, the scroll to the last rows and the long log.
+  - **The tree is 943 passed, 0 failed**, clippy clean in every crate,
+    `cargo fmt --all --check` exit 0, and the 646 000-capture gate green.
+  - **The advisories that stay open**: the source strip is not painted at
+    a window **smaller** than the opening size when the console's log is
+    long — the disassembly's own scroll area is unbounded, and that is
+    pre-existing; S3's "both paths were seen to open a window on this
+    machine" could not be re-observed in the verifier's environment, which
+    has no display, though the fallback path is real and both backends are
+    really attempted; and the memory area's height takes egui's interact
+    size as the row height, where the floor absorbs the drift.
+  - **This log's own numbers were wrong, and they are measured now**: L2
+    says 221 crates and L3 says 411 crates with 226 new. The lock holds
+    **442** packages and the baseline held **193**, so **249** are new;
+    and L3's "the glow feature adds nothing to the lock file" is true
+    only against the state right after eframe landed — against the
+    pre-GUI baseline there were **zero** `glow` packages, and `glow
+    0.17.0` and `glutin 0.32.3` are new.
+  - **The delivery shape, recorded here so it is not decided at the last
+    minute**: the branch carries **three units** since `main` — the BIOS's
+    keyboard (`47d2b4e`), the video BIOS's graphics modes (`d677321`) and
+    this GUI (`c060a85`) — in **29 commits** and **11 677** authored
+    lines, the lock file aside, which is far past the slice a reviewer
+    can take in one go. The slice boundaries are the units' own commits,
+    and this unit's last commit closes the third. The delivery is a
+    **stacked pull request**, one slice per unit, and whether to publish
+    it is the maintainer's.
+  - **What T5 is** (unchanged): the debugger's actions and the guest's
+    keys (S9) — step, step back, step over, run to the next breakpoint,
+    the breakpoints, the watchpoints, the conditions, the edit, the goto,
+    the console, and the guest's screen; and the guest's keys reaching the
+    guest through the BIOS's own `push_key` door, never by writing the
+    machine's memory. **The GUI's console is inert until T5 gives it a
+    path**, the panels' snapshot needs T5's invalidation, and the guest's
+    screen window needs T5's action to come back.
 
 - **L7 (2026-11-26).** T4 is in: the guest's screen, drawn as real pixels.
   - **The unit** (`e292eda`): the framebuffer's 320×200 as one egui
