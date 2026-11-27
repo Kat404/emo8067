@@ -742,10 +742,10 @@ wins, so a device that writes a port byte does not reach the program.
     parser moved into the debug crate, the shared cursors in the `Ui`, the
     seven panels' widgets, the model's contract, and **the guest's screen
     drawn as real pixels** — the framebuffer's 320×200 as one texture with
-    the DAC's own colours, and the text modes as the character grid. **909
+    the DAC's own colours, and the text modes as the character grid. **943
     passed, 0 failed**, clippy clean, fmt clean, the 646 000-capture gate
     green. **T5 is next** (the actions and the guest's keys). The plan is
-    `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L7), and the plan's log says what
+    `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L8), and the plan's log says what
     each unit still owes. The unit's open advisories are in that log too,
     and the native review's one CRITICAL — the egui grids that never ended a
     row, so the registers and the flags panels could show nothing — is
@@ -756,11 +756,24 @@ wins, so a device that writes a port byte does not reach the program.
     picture is behind an `Arc`, the grid is found by its rows and proved by
     the guest's character in it) or named as T5's (the blink, the snapshot's
     invalidation, the window's way back).
-    **What is still owed**: the **independent verifier**. The unit's Risk
-    line names item 3 — the DAC's table moves into the core's public
-    surface — so the change gets a verifier of its own, after the native
-    review, and it has not run yet. It is the next step of this unit, and
-    the probes it builds become the regression tests.
+    **The unit is verified.** The independent verifier the unit owed has
+    run, and it found **two blockers**. **B1**: the right panel stacked
+    the memory window's thirty-two rows, the stack and the conditions with
+    **no scroll area**, and the window opened at 960×640, so the two
+    sections fell under the panel's clip rect and were **never painted** —
+    the specs S4 and S6 name, and no test of the repo's own could see it,
+    because that test checked the row builders and not the layout. **B2**:
+    S3 said eframe's features were "exactly" four and `glow` was on; the
+    log and the native review had the OpenGL fallback deliberate, so the
+    **spec** was the stale half, and S3 and S12 are amended to say what the
+    code does. Both are fixed and re-verified, with the **RED at the
+    baseline** to prove it: the verifier's own probe fails three of five
+    at the pre-correction code. **Eight probe files and thirty-nine tests
+    are in the tree**: the DAC against the published VGA palette, the
+    DAC's move out of the TUI's theme, the framebuffer's row-major layout,
+    the shared state's move into the debug crate, the guest's pixels, the
+    panels on the screen, the GUI's single reading of the machine, and the
+    verifier's own layout probe. The plan's log says all of it (L8).
 15. **What is left besides that.** **The keyboard of the BIOS
     (`INT 16h`)** is **done**: closed on 2026-11-25 on the branch
     `feat/bios-keyboard`, cut from `main` at `5e4a702`. The reference
