@@ -889,18 +889,34 @@ wins, so a device that writes a port byte does not reach the program.
     commands, the release build, the floor on 1.95, the Windows and macOS
     matrix, the transcription gates, the advisories) and the deep gate over
     all 646 000 captures against pinned captures. The plan is
-    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L3), and its log records what the
+    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L7), and its log records what the
     unit rested on. **What is left of it**: the packaging — the
     cross-compiled binaries per platform — is the other half of T17, and
     **Codeberg has no CI of its own**, because Codeberg does not run
     GitHub Actions; the mirror is covered by the GitHub side only.
+    **The matrix has earned its keep twice.** The first run found that the
+    tree did not compile on Windows at all — the CLI's device socket sat
+    behind the core's `#[cfg(unix)]` — and the fix (`b8a007f`) is in.
+    The **second** run found a second, different defect behind the first:
+    the tree compiles and 910 tests run on Windows, and the CLI's runner
+    dies with **STATUS_STACK_OVERFLOW** (`0xC00000FD`), because
+    `Memory::new()` built the one-mebibyte address space with
+    `Box::new([0; ADDR_SPACE])` and `Box::new` builds its argument **on
+    the stack** — and a Windows main thread has exactly one mebibyte of
+    stack. The fix is in the core: the address space is a `Box<[u8]>`
+    allocated and zeroed on the heap. The reproduction is the project's
+    own: `ulimit -s 1024` gives a process the stack Windows gives it, and
+    the abort it produces is the RED of the new probe
+    `crates/core/tests/the_machine_starts_on_a_windows_sized_stack.rs`.
+    **The Windows job's verdict is still owed.** The plan's log says all
+    of it (L5 and L7).
 
 ## Files worth reading first
 
 | Path | What |
 |---|---|
 | `odd/tasks/emu8067-foss.md` | specs, every decision, the U1..U8 plan, audit items, and the log |
-| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L3. Start at L2. |
+| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L7. Start at L7. |
 | `odd/tooling.md` | environment facts: Ghidra paths, what `analyzeHeadless` needs, `innoextract` |
 | `odd/research/_prompt-audit7-and-friends.md` | the research prompt template |
 | `odd/research/_prompt-microcode-closure.md` | the second use of that template; its answer over-claimed, see item 4a |
