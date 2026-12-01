@@ -181,9 +181,12 @@ that: "That is the main UI lesson to invert" (§4.2).
     `Debugger` that owns the machine, the breakpoints, the console, the
     UI's state and the status. The TUI's `App` keeps its own surface —
     its keymap, its panes, its windows — and calls the controller.
-    *Route: inline.* Trigger evidence: **no Writer trigger**, because the
-    units are dependent and share edit surfaces: T5b needs T5a's
-    controller, and T5a touches the crate T5b builds on.
+    *Route: delegated to `gentle-ai-worker`.* Trigger evidence: the
+    **parallelism** reason does not apply — the units are dependent and
+    share edit surfaces, T5b needs T5a's controller and T5a touches the
+    crate T5b builds on — but the **context backstop** does: this
+    session's parent context is long, and T5a is the next bounded unit
+    to keep thin. The parent owns the commits.
   - **T5b — the GUI's actions.** Every action of S9 reaches the machine
     through the shared controller: step, step back, step over, run to
     the next breakpoint, the breakpoints, the watchpoints, the
