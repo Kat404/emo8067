@@ -1,6 +1,6 @@
 # The deep gate: every capture the chip made.
 #
-# The everyday suite runs the committed oracle — 2 689 cases from 245
+# The everyday suite runs the committed oracle — 2 689 cases from 323
 # opcodes. The whole capture set is 646 000 cases and 214 MB of generated
 # text, so it is not in the repository and it is not run on every push. This
 # workflow fetches the captures, generates the whole oracle, and runs the
