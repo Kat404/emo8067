@@ -742,9 +742,9 @@ wins, so a device that writes a port byte does not reach the program.
     `Panels`, `ScreenView` and `Ui`, and `Panels::of` reads "Nothing
     here reads a terminal: the same call serves the TUI and the GUI".
     **T1, T2, T3 and T4 are closed, each with a commit and each with the
-    native review's approval and its authority burned** (`c060a85`,
-    `8eef540`, `e7170d4`, `e292eda`, plus the follow-ups `c713df5` and the
-    bounded correction `339a352`): the crate `emo8067-gui` with egui/eframe
+    native review's approval and its authority burned** (`de50120`,
+    `b686c0e`, `e4f1944`, `22fccb7`, plus the follow-ups `d2ecc5a` and the
+    bounded correction `d991236`): the crate `emo8067-gui` with egui/eframe
     0.36.2, the Vulkan-then-OpenGL fallback, the logger, the console's
     parser moved into the debug crate, the shared cursors in the `Ui`, the
     seven panels' widgets, the model's contract, and **the guest's screen
