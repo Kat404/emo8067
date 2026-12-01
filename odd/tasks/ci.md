@@ -224,3 +224,50 @@ What the workflow adds over the hand run, and nothing else:
   GUI's build on Ubuntu (the wayland package list of S3 has never been
   exercised anywhere but in a log), and the GUI on macOS and on Windows
   too.
+- **L7 (2026-12-01)** — **the second run, and the second defect behind the
+  first.** The run on the branch's push (`45930338455`): the Gate (linux,
+  stable) **success**, the Floor (rust 1.95) **success**, the Portability
+  (macos-latest) **success**, The transcribed tables **success**, the
+  Advisories **success** — and the Portability (windows-latest) **failure**
+  again, and **for a different reason**.
+  - **The socket fix worked.** The tree compiles on Windows now and 910
+    tests run there. What fails is the CLI's own runner: three of
+    `crates/cli/tests/runner.rs`'s tests die with the exit code
+    **-1073741571** (`0xC00000FD`, STATUS_STACK_OVERFLOW) and
+    "thread 'main' has overflowed its stack".
+  - **The cause is the machine's own memory.**
+    `crates/core/src/memory.rs`'s constructor built the address space with
+    `Box::new([0; ADDR_SPACE])`, and `Box::new` builds its argument **on
+    the stack** first. The address space is one mebibyte, and a Windows
+    main thread has exactly one mebibyte of stack — so the constructor
+    overflowed it. Linux gives a main thread eight, which is why nothing
+    on the machine the code was written on could see it.
+  - **The reproduction is one the project can build on its own**: `ulimit
+    -s` gives a process the stack Windows gives it. On the tree before the
+    fix, `bash -c 'ulimit -s 1024; ./target/debug/emo8067 run p.asm'`
+    aborts with "has overflowed its stack". The bound is measured: **1024
+    KiB aborts, 1280 KiB runs**, and the **release** build runs at 1024
+    KiB, because the optimiser elides the temporary — which is why the
+    CI's own release build never saw it and its debug build did.
+  - **The fix**: the address space is a `Box<[u8]>` now, allocated and
+    zeroed on the heap (`vec![0u8; ADDR_SPACE].into_boxed_slice()`), so
+    nothing but the pointer is ever on the stack. The field is private,
+    the machine's behaviour is unchanged, and the fix is in the core —
+    where the defect is — not in the CLI, where the symptom showed.
+  - **The proof, in the project's own terms.**
+    - The **RED**: the new probe
+      `crates/core/tests/the_machine_starts_on_a_windows_sized_stack.rs`
+      runs the machine on a thread with exactly the stack Windows gives a
+      main thread, and it **aborts the process** on the tree before the
+      fix, with the same message Windows gave.
+    - The **GREEN**: it passes on the tree after it.
+    - The **differential**: the base commit's CLI and the fixed one give
+      the same stdout, the same stderr and the same exit codes for
+      `run`, `run --trace`, `run --golden` (two programs), the missing
+      file's refusal (exit 2) and `--help`.
+    - The whole tree: **951 passed, 0 failed**, clippy clean with
+      `-D warnings`, `cargo fmt --all --check` exit 0, and the gate over
+      all 646 000 captures green.
+  - **The Windows half is still the Windows job's to say**, once the fix
+    is on the branch.
+
