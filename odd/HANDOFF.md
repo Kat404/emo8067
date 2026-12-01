@@ -38,11 +38,17 @@ duplicates the author's identity and asserts a sign-off nobody asked for.
 - **The CI is green on the rewritten history**, Windows included.
 - **T5a landed in the same stretch**: the debugger's actions moved out of
   the TUI's `App` and into `emo8067-debug` as a shared `Debugger` that the
-  TUI reaches through a `Deref`. It is verified by an independent
-  verifier, and the native assessment left it under budget, so no native
-  review was due. **T5b** (the GUI's actions on that controller) and
-  **T5c** (the guest's keys through the BIOS's `push_key` door, and the
-  docs) are what follow.
+  TUI reaches through a `Deref`. The independent verifier found **no
+  blocker**, the TUI's own tests passed **unedited**, and the native
+  assessment left the unit under budget, so no native review was due.
+  Two advisories stay open and both are latent: a field of the same name
+  on the TUI's `App` would shadow the controller's field through the
+  `Deref` **without any compiler warning** (the tree catches it — six of
+  the TUI's tests fail — and the new test says so in the durable form),
+  and `app.clone()` now resolves to the controller's clone, where the
+  baseline had no `clone` at all. **T5b** (the GUI's actions on that
+  controller) and **T5c** (the guest's keys through the BIOS's `push_key`
+  door, and the docs) are what follow.
 
 ## Where the 2026-11-25 work is
 
