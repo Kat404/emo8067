@@ -385,3 +385,27 @@ What the workflow adds over the hand run, and nothing else:
     - **A13** — the crate count in the workflow's own comment rots, and
       the same figure lives in two files.
 
+- **L10 (2026-12-01)** — **the history was rewritten, and no commit
+  carries a trailer any more.**
+  - **The maintainer's audit.** The commits carried a `Co-Authored-By`
+    that named the model that wrote them, and a `Signed-off-by` that
+    duplicated the author's identity. The older rule of 2026-10-15 said a
+    commit never carries a `Co-Authored-By` — not even one that says
+    "none" — and it was acted upon then, when seven commits were
+    rewritten. The maintainer restored it on 2026-12-01, and the
+    `Signed-off-by` joined it: nobody asked for it, and it asserts a
+    sign-off the maintainer never gave.
+  - **The scope.** Fifty-four commits carried a trailer — forty-nine with
+    both, five with only the `Signed-off-by` — and **fifty-six were
+    recreated**: those fifty-four plus the descendants that had to be
+    re-created because their parents moved. The other **190 keep their
+    hash and their signature**, and **the trees did not move**: every
+    branch's content is byte for byte what it was, so a clone of this
+    history shares its whole past with a clone of the old one up to
+    2026-11-24, where the trailers started.
+  - **The three commit messages that named a hash the rewrite kills now
+    name the thing in words**, because a message cannot carry the hash of
+    a commit that does not exist yet. The plans and the handoff carry
+    the canonical pointers, and the forty-five of them were fixed.
+  - **The CI's verdict on the rewritten history**: the run `46743943225`
+    on the branch's push is green on **all six jobs**, Windows included.
