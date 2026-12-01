@@ -656,13 +656,13 @@ registers with no state of its own.
 
 - **L10 (2026-11-25).** The graphics modes are in: W1 is the BIOS and W2
   the panel, and the work corrected three of the parent's own sentences.
-  - **W1, the BIOS** (`d677321`): the mode `13h` is a mode the machine has
+  - **W1, the BIOS** (`d106b9c`): the mode `13h` is a mode the machine has
     (S22), the mode is one byte at `0040:0049` (S27), the framebuffer is
     the published one (S23), and the two pixel functions are the
     reference's own (S24, S25) and answer only in the graphics mode (S26).
     The BIOS keeps no state of its own: the mode is read out of the data
     area every time, the way the geometry is.
-  - **W2, the panel** (`e3f8a2a`): the panel reads the framebuffer and
+  - **W2, the panel** (`7c42aba`): the panel reads the framebuffer and
     draws it scaled, each cell a block of pixels coloured with the average
     of the block's colours (S28), and the palette is the VGA's own DAC,
     transcribed from the published table — with the project's sixteen now
