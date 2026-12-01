@@ -265,7 +265,7 @@ What the workflow adds over the hand run, and nothing else:
       the same stdout, the same stderr and the same exit codes for
       `run`, `run --trace`, `run --golden` (two programs), the missing
       file's refusal (exit 2) and `--help`.
-    - The whole tree: **951 passed, 0 failed**, clippy clean with
+    - The whole tree: **954 passed, 0 failed**, clippy clean with
       `-D warnings`, `cargo fmt --all --check` exit 0, and the gate over
       all 646 000 captures green.
   - **The Windows half is still the Windows job's to say**, once the fix
@@ -294,7 +294,7 @@ What the workflow adds over the hand run, and nothing else:
     nextest run --workspace'` on the baseline fails **21 of 951 tests**
     — the CLI's runner nineteen times, the device socket and the
     examples — every one of them with "has overflowed its stack"; on the
-    change tree the same command runs **951 passed**. L7 said "three
+    change tree the same command runs the whole suite green. L7 said "three
     tests", and that number was an artefact of nextest's fail-fast, which
     cancelled the run after three: the blast radius is twenty-one.
   - **The invariants hold**: the gate over all **646 000** captures
@@ -339,4 +339,39 @@ What the workflow adds over the hand run, and nothing else:
     (macos-latest), **the Portability (windows-latest)**, The
     transcribed tables and the Advisories. The Windows job's verdict was
     the half L5 and L7 said was owed, and it is now given.
+- **L9 (2026-12-01)** — **the native review ran over this slice, and its
+  authority is burned.** Four lenses — risk, resilience, readability and
+  reliability — over the whole slice that PR #3 carries, with the
+  maintainer's consent, and the review was **approved**.
+  - **One BLOCKER did not hold, and the provider's own refuter refuted
+    it.** The resilience lens claimed that `crates/cli/src/main.rs:67`
+    leaves the CLI's source unparsable: a multi-line ordinary string
+    literal read as an unterminated one. Rust's ordinary string literals
+    **may** contain literal newlines, the baseline already carried the
+    identical text inside one such literal, and the tree's own gates say
+    the opposite — 954 tests, clippy clean with `-D warnings`, and the
+    CI's Linux, macOS and Windows jobs **green on this very tree**. The
+    refuter refuted it, and no correction was opened.
+  - **The advisories taken, because they are this project's own errors**:
+    the handoff named a core probe that does not exist (the probe was
+    renamed to the verifier's stricter one); the handoff's summary said
+    the floor job "is read out of `Cargo.toml`" while the workflow
+    **names** the version; the handoff and this plan carried stale
+    counts where the tree has **954**; and the workflow's advisories
+    comment still said **411** crates where the lock holds **442**.
+  - **The advisories that stay open**, all informational and all
+    pre-existing: the floor job **names** the version where S2 wants it
+    read out of the declaration (**S2 is still unmet**); the
+    `#[cfg(not(unix))]` arm of `--device-socket` returns, so the
+    argument increment after it is dead on Windows and macOS and the
+    warning lands in a job that never lints; the socket test's scratch
+    directory is keyed only by the process id and is never removed; the
+    unix half of that test never connects a device to the bus; the
+    system-package block is copied into both Linux jobs; every action
+    and the `@stable` toolchain float; no job of `ci.yml` has a
+    `timeout-minutes`; the release binaries are built and never run; the
+    deep gate never runs on a pull request; the capture pin is written
+    in two files that are never checked against each other; the deep
+    gate's 160 MB fetch has no retry; and `pull_request` runs a fork's
+    code on the runner (with `contents: read` and no secret).
 
