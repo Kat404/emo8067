@@ -355,16 +355,23 @@ impl eframe::App for App {
         let Some(key) = pressed else {
             return;
         };
-        // The guest's screen is a window of egui's own, and its flag lives
-        // in egui's memory: opening it again is the one action that needs
-        // the context, and it is read here.
-        if key == egui::Key::X {
-            crate::ui::open_screen_window(ctx);
+        // A letter typed in a text field is a letter, and not a command:
+        // the text field has the keyboard, and the debugger waits. The
+        // function keys are the debugger's own, and they are taken even
+        // then.
+        if ctx.egui_wants_keyboard_input() && !is_function_key(key) {
             return;
         }
-        // A letter typed in a text field is a letter, and not a command:
-        // the text field has the keyboard, and the debugger waits.
-        if ctx.egui_wants_keyboard_input() && !is_function_key(key) {
+        // The guest's screen is a window of egui's own, and its flag lives
+        // in egui's memory: it is the one action that needs the context.
+        // The TUI's `x` toggles it, and the GUI's `X` does the same.
+        if key == egui::Key::X {
+            let open = crate::ui::screen_window_open(ctx);
+            if !open {
+                crate::ui::open_screen_window(ctx);
+            } else {
+                crate::ui::close_screen_window(ctx);
+            }
             return;
         }
         self.key(key);

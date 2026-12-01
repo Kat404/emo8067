@@ -608,7 +608,7 @@ fn header(ui: &mut egui::Ui, app: &mut App) {
         if ui.button("watchpoint (W)").clicked() {
             app.toggle_watchpoint();
         }
-        if ui.button("screen (X)").clicked() {
+        if ui.button("screen").clicked() {
             open_screen_window(ui.ctx());
         }
     });
@@ -728,6 +728,16 @@ fn edit_label(edit: &Edit) -> String {
 pub fn open_screen_window(ctx: &egui::Context) {
     let id = screen_window_id();
     ctx.memory_mut(|memory| memory.data.insert_temp(id, true));
+}
+
+/// Close the guest's screen window.
+///
+/// The window is closed by its own close button and by the `X` key, which
+/// toggles it the way the TUI's `x` does: the flag lives in egui's
+/// memory, between the frames.
+pub fn close_screen_window(ctx: &egui::Context) {
+    let id = screen_window_id();
+    ctx.memory_mut(|memory| memory.data.insert_temp(id, false));
 }
 
 /// The registers and the flags.
