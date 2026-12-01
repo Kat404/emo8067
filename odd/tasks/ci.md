@@ -270,4 +270,73 @@ What the workflow adds over the hand run, and nothing else:
       all 646 000 captures green.
   - **The Windows half is still the Windows job's to say**, once the fix
     is on the branch.
+- **L8 (2026-12-01)** — **the unit is verified, and the Windows job has
+  said its half.**
+  - **The independent verifier ran and found no blocker.** The unit's
+    Risk line named item 3 — the core's memory model, which every front
+    end shares — so the unit owed a verifier of its own, and it ran over
+    the range `ca184d5..ac79e7a` with this whole document.
+  - **The cause was established independently, not taken on trust.** The
+    baseline's `Memory::new` in the debug binary does `sub $0x100000,%r11`
+    and a `sub $0x1000,%rsp` probe loop — **1 048 576 bytes of stack** —
+    and then memsets the stack temporary before copying it into the heap
+    box. The change's `Memory::new` does `sub $0x78,%rsp` (**120 bytes**)
+    and memsets the heap allocation. A scan of every frame of **4 KiB or
+    more** in the core, the TUI and the GUI found the tree's **only**
+    megabyte-class frame at the baseline, and **none** after it.
+  - **The boundary, measured.** The baseline's debug build needs more
+    than 1024 KiB and works at 1056 KiB; the baseline's **release** build
+    works at **40 KiB**, because the optimiser elides the temporary; the
+    change works at **48 KiB** in both profiles. This log's own L7 claim
+    ("1024 KiB aborts, 1280 KiB runs, and the release build runs at 1024
+    KiB") is **true**.
+  - **The RED at the whole-suite scale**: `bash -c 'ulimit -s 1024; cargo
+    nextest run --workspace'` on the baseline fails **21 of 951 tests**
+    — the CLI's runner nineteen times, the device socket and the
+    examples — every one of them with "has overflowed its stack"; on the
+    change tree the same command runs **951 passed**. L7 said "three
+    tests", and that number was an artefact of nextest's fail-fast, which
+    cancelled the run after three: the blast radius is twenty-one.
+  - **The invariants hold**: the gate over all **646 000** captures
+    passes on **both** trees, so the machine's final memory matches the
+    chip at the baseline and at the change; and the CLI's differential is
+    byte-identical in debug and release across nine command forms.
+  - **The probes are in the tree** — four files, and they are the
+    verifier's own:
+    - `crates/core/tests/the_machine_starts_on_a_stack_smaller_than_windows_gives.rs`:
+      the machine on a thread with a **sixteenth** of Windows' stack
+      (64 KiB). The machine needs a few kilobytes of it, so the budget
+      is generous and any mebibyte on the stack aborts the process.
+    - `crates/debug/tests/the_debugger_starts_on_a_windows_sized_stack.rs`:
+      the debugger's own startup — assemble, load, step — on a
+      Windows-sized stack.
+    - `crates/asm/tests/the_assembler_runs_on_a_windows_sized_stack.rs`:
+      the assembler, which is on the runner's hot path, on a
+      Windows-sized stack.
+    - `crates/cli/src/main.rs`'s own test: the runner's own path —
+      assemble, load, run, golden dump — on a Windows-sized stack.
+  - **The verdict per spec**: S1, S3, S4, S5, S6, S7, S8 and S9 are
+    **met**. **S2 is unmet in one clause** and stays open: the floor job
+    **names** the version (`dtolnay/rust-toolchain@1.95`) where the spec
+    says it must **read** `rust-version` out of `Cargo.toml`, so the next
+    raise of the floor would need a hand edit. It is pre-existing (it
+    came in with `9a6de70`), the fix is the workflow's own, and it is the
+    next thing the maintainer may want.
+  - **The advisories that stay open**, all pre-existing and none of them
+    blockers: the actions are pinned by a mutable tag and `@stable`
+    floats; the portability job builds the **release** binaries but runs
+    the **debug** suite, so a release-only defect on Windows or macOS is
+    invisible; the deep gate never runs on a pull request; no job of
+    `ci.yml` has a `timeout-minutes`; the TUI's screenshot step writes
+    its SVG and never checks it.
+  - **Two numbers this plan and the workflow carried were wrong, and are
+    measured now**: the lock holds **442** packages, not the 411 of S7,
+    and the committed oracle holds **2 689 cases from 323 opcodes**, not
+    from 245.
+  - **The CI's verdict, and the half that was owed**: the run
+    `46717951422` on the branch's push is green on **all six jobs** — the
+    Gate (linux, stable), the Floor (rust 1.95), the Portability
+    (macos-latest), **the Portability (windows-latest)**, The
+    transcribed tables and the Advisories. The Windows job's verdict was
+    the half L5 and L7 said was owed, and it is now given.
 
