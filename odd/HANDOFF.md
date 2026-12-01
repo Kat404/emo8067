@@ -137,7 +137,7 @@ plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9).
   `emo8067_core::transport::socket::DeviceServer::bind`, and that module
   is behind `#[cfg(unix)]`, so **the tree did not compile on Windows at
   all**. The README promises Windows; only Linux had ever been built.
-  The maintainer chose to fix it at once (`b8a007f`): the option behind
+  The maintainer chose to fix it at once (`cfa28f0`): the option behind
   `#[cfg(unix)]`, the CLI refusing it with a clear message elsewhere, and
   the usage not offering it there.
 - **What is now proved that never was**: the declared floor (**1.95**)
@@ -980,7 +980,7 @@ wins, so a device that writes a port byte does not reach the program.
     GitHub Actions; the mirror is covered by the GitHub side only.
     **The matrix has earned its keep twice.** The first run found that the
     tree did not compile on Windows at all — the CLI's device socket sat
-    behind the core's `#[cfg(unix)]` — and the fix (`b8a007f`) is in.
+    behind the core's `#[cfg(unix)]` — and the fix (`cfa28f0`) is in.
     The **second** run found a second, different defect behind the first:
     the tree compiles and 910 tests run on Windows, and the CLI's runner
     dies with **STATUS_STACK_OVERFLOW** (`0xC00000FD`), because
@@ -996,7 +996,7 @@ wins, so a device that writes a port byte does not reach the program.
     branch's push is green on **all six jobs** — the Gate, the Floor
     (1.95), macOS, **Windows**, the transcribed tables and the advisories.
     **The unit is verified.** The independent verifier ran over the range
-    `ca184d5..ac79e7a` with the whole plan, and it found **no blocker**.
+    `4286efb..4b67775` with the whole plan, and it found **no blocker**.
     It established the cause by itself, from the disassembly: the
     baseline's `Memory::new` does `sub $0x100000,%r11` and a
     `sub $0x1000,%rsp` probe loop (1 048 576 bytes of stack) and memsets
