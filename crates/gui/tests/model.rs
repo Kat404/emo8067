@@ -10,7 +10,6 @@
 //! writes. The shape says it instead — the drawing takes the model, and
 //! the constructor is the only place that takes the machine.
 
-use emo8067_debug::panels::Panels;
 use emo8067_gui::app::App;
 use emo8067_gui::ui::{Here, listing};
 
@@ -20,7 +19,7 @@ fn the_app_draws_the_model_and_not_a_second_reading() {
 
     assert_eq!(
         app.panels,
-        Panels::of(&app.cpu, &app.ui),
+        app.debugger.panels_with(app.ui.disassembly_len),
         "the panels are the model's own, and the model read the machine"
     );
     assert_eq!(

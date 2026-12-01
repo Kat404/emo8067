@@ -37,7 +37,7 @@ fn opening_size() -> (f32, f32) {
 }
 
 /// The shapes of a headless run at the given size.
-fn run(app: &App, size: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
+fn run(app: &mut App, size: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
     let ctx = egui::Context::default();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -49,7 +49,7 @@ fn run(app: &App, size: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
     };
     let mut shapes = Vec::new();
     for _ in 0..3 {
-        let output = ctx.run_ui(input.clone(), |ui| window(ui, app));
+        let output = ctx.run_ui(input.clone(), |ui| window(ui, &mut *app));
         shapes = output.shapes.clone();
         output.drop_without_applying_deltas();
     }
@@ -132,7 +132,7 @@ fn every_panel_is_on_the_screen_at_three_sizes() {
     assert_eq!(opening, (960.0, 640.0), "the window opens at 960x640");
 
     for size in [opening, (800.0, 600.0), (1400.0, 1000.0)] {
-        let labels = painted(&run(&app, size));
+        let labels = painted(&run(&mut app, size));
         for panel in PANELS {
             assert_on_screen(&labels, panel, size);
         }
@@ -152,7 +152,7 @@ fn a_long_console_log_does_not_hide_the_panels() {
 
     let opening = opening_size();
     for size in [opening, (800.0, 600.0), (1400.0, 1000.0)] {
-        let labels = painted(&run(&app, size));
+        let labels = painted(&run(&mut app, size));
         for panel in ["disassembly", "stack", "conditions", "console", "source"] {
             assert_on_screen(&labels, panel, size);
         }
@@ -182,7 +182,7 @@ fn the_memory_window_is_the_models_whole_window() {
 /// window's content.
 #[test]
 fn the_memory_window_scrolls_to_its_last_rows() {
-    let app = App::new(None).expect("the machine is empty");
+    let mut app = App::new(None).expect("the machine is empty");
     let ctx = egui::Context::default();
     let mut input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -207,7 +207,7 @@ fn the_memory_window_scrolls_to_its_last_rows() {
             ],
             _ => vec![egui::Event::PointerMoved(egui::pos2(800.0, 120.0))],
         };
-        let output = ctx.run_ui(input.clone(), |ui| window(ui, &app));
+        let output = ctx.run_ui(input.clone(), |ui| window(ui, &mut app));
         let mut addresses: Vec<String> = Vec::new();
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape {
@@ -247,8 +247,8 @@ fn the_memory_window_scrolls_to_its_last_rows() {
 /// The registers are thirteen painted rows and the flags nine.
 #[test]
 fn the_registers_are_thirteen_rows_and_the_flags_nine() {
-    let app = App::new(None).expect("the machine is empty");
-    let labels = painted(&run(&app, opening_size()));
+    let mut app = App::new(None).expect("the machine is empty");
+    let labels = painted(&run(&mut app, opening_size()));
     let groups: [(&[&str], usize); 2] = [(REGISTERS.as_slice(), 13), (FLAGS.as_slice(), 9)];
     for (names, count) in groups {
         let mut tops: Vec<f32> = Vec::new();

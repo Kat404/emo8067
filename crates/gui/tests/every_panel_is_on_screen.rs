@@ -51,7 +51,7 @@ fn window_size() -> (f32, f32) {
 /// The run needs no display. Two frames are drawn: the first loads the
 /// fonts, and a window fades in, so a frame with no time in it would paint
 /// nothing at all.
-fn headless(app: &App, screen: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
+fn headless(app: &mut App, screen: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
     let ctx = egui::Context::default();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -63,7 +63,7 @@ fn headless(app: &App, screen: (f32, f32)) -> Vec<egui::epaint::ClippedShape> {
     };
     let mut shapes = Vec::new();
     for _ in 0..2 {
-        let output = ctx.run_ui(input.clone(), |ui| window(ui, app));
+        let output = ctx.run_ui(input.clone(), |ui| window(ui, &mut *app));
         shapes = output.shapes.clone();
         // The textures of the run are nobody's: the probe reads the shapes
         // and paints nothing.
@@ -111,7 +111,7 @@ fn every_panel_of_the_plan_is_painted_in_the_window() {
     app.console.text = "r".to_string();
 
     let screen = window_size();
-    let shapes = headless(&app, screen);
+    let shapes = headless(&mut app, screen);
     let labels = labels(&shapes);
 
     for panel in PANELS {
@@ -137,9 +137,9 @@ fn every_panel_of_the_plan_is_painted_in_the_window() {
 /// laid out over another is a panel that cannot be read.
 #[test]
 fn the_panels_are_laid_out_apart_from_one_another() {
-    let app = App::new(None).expect("the machine is empty");
+    let mut app = App::new(None).expect("the machine is empty");
     let screen = window_size();
-    let shapes = headless(&app, screen);
+    let shapes = headless(&mut app, screen);
     let labels = labels(&shapes);
 
     let mut places: Vec<(f32, f32)> = Vec::new();
@@ -163,8 +163,8 @@ fn the_panels_are_laid_out_apart_from_one_another() {
 /// and every one of them is painted.
 #[test]
 fn the_registers_are_thirteen_painted_rows() {
-    let app = App::new(None).expect("the machine is empty");
-    let shapes = headless(&app, window_size());
+    let mut app = App::new(None).expect("the machine is empty");
+    let shapes = headless(&mut app, window_size());
     let labels = labels(&shapes);
 
     let mut tops: Vec<f32> = Vec::new();
@@ -186,8 +186,8 @@ fn the_registers_are_thirteen_painted_rows() {
 /// them is painted.
 #[test]
 fn the_flags_are_nine_painted_rows() {
-    let app = App::new(None).expect("the machine is empty");
-    let shapes = headless(&app, window_size());
+    let mut app = App::new(None).expect("the machine is empty");
+    let shapes = headless(&mut app, window_size());
     let labels = labels(&shapes);
 
     let mut tops: Vec<f32> = Vec::new();
@@ -208,9 +208,9 @@ fn the_flags_are_nine_painted_rows() {
 /// is opened, and every panel of the plan is on the screen anyway.
 #[test]
 fn no_panel_hides_behind_a_key() {
-    let app = App::new(None).expect("the machine is empty");
+    let mut app = App::new(None).expect("the machine is empty");
     let screen = window_size();
-    let shapes = headless(&app, screen);
+    let shapes = headless(&mut app, screen);
     let labels = labels(&shapes);
 
     for panel in PANELS {
