@@ -172,7 +172,30 @@ that: "That is the main UI lesson to invert" (§4.2).
   with the DAC's colours, and the text modes as the character grid.
 - **T5** — The actions and the keys. S9, S12, S13: the debugger's
   actions, the guest's keys through the BIOS's door, the docs, and the
-  handoff.
+  handoff. **Three work units, in this order, all inline.**
+  - **T5a — the debugger's controller moves into `emo8067-debug`.** The
+    actions live in the TUI's `App` today (`crates/tui/src/app.rs`,
+    1 522 lines), and the GUI has none of them: it can draw the panels
+    and it cannot drive the machine. The actions are the debugger's, not
+    the TUI's, so they move **moved, not duplicated** (S7's rule) into a
+    `Debugger` that owns the machine, the breakpoints, the console, the
+    UI's state and the status. The TUI's `App` keeps its own surface —
+    its keymap, its panes, its windows — and calls the controller.
+    *Route: inline.* Trigger evidence: **no Writer trigger**, because the
+    units are dependent and share edit surfaces: T5b needs T5a's
+    controller, and T5a touches the crate T5b builds on.
+  - **T5b — the GUI's actions.** Every action of S9 reaches the machine
+    through the shared controller: step, step back, step over, run to
+    the next breakpoint, the breakpoints, the watchpoints, the
+    conditions, the edit, the goto, the console and the guest's screen.
+    The panels' own snapshot is invalidated when the machine moves.
+    *Route: inline.*
+  - **T5c — the guest's keys and the docs.** The keys reach the guest
+    through the BIOS's own `push_key` door — the same one the TUI uses —
+    and never by writing the machine's memory (S9). The docs move with
+    the change (S13): `design/DESIGN.md` gains the window's shape and
+    says that the panel model is the product, and the handoff's "Where
+    the tree stands" carries the new front end. *Route: inline.*
 
 ## Log
 
