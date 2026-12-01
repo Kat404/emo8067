@@ -203,6 +203,58 @@ that: "That is the main UI lesson to invert" (§4.2).
 
 ## Log
 
+- **L10 (2026-12-01).** **T5b is in: the GUI drives the machine.**
+  - **The gap T5a left.** The GUI could draw the panels and nothing else:
+    no step, no breakpoint, no edit, no goto, no console. It held the
+    pieces apart — its own machine, its own breakpoints, its own console,
+    its own UI's state — so it was a second debugger that could not drive
+    anything.
+  - **The GUI holds the same controller the TUI holds**, and derefs to it
+    the same way, so the two front ends are one debugger with two faces.
+    The state and the actions live in the debug crate, once. Every action
+    is a **delegation to the controller and a rebuild of the snapshot**:
+    step, step back, step over, run to the next breakpoint, the
+    breakpoint, the watchpoint, the edit, the goto and the console's
+    command line. **None of them is written a second time**, and the
+    snapshot is rebuilt after every action that moves the machine, so the
+    window never draws a machine that is not there.
+  - **They are buttons in the header**, so every panel is one click away
+    without a keymap (S6), and **the TUI's own keys are kept beside
+    them and not instead of them**: F5 to F9, W, E, G and X, read in
+    `App::logic` and never in `App::update` (S3). The letter keys wait
+    while a text field has the keyboard, so typing "w" in the console's
+    command line is a letter and not a watchpoint.
+  - **Two changes on purpose.** The panels are now built through
+    `panels_with`, so the guest's screen follows the machine's active
+    video page the way the TUI's does; before, the GUI's panels came from
+    the raw `Panels::of`, whose screen page stayed at zero. And the GUI's
+    own copy of the disassembly's byte format is gone: the debug crate
+    exposes the shared one (the verifier's advisory A3 on T5a).
+  - **The RED and the GREEN.** The new test does not compile at the
+    baseline — eighteen errors, among them `no field 'debugger' on type
+    'App'` and `no method named 'step'` — and it pins what the unit could
+    break: the action reaches the controller's machine and its counters
+    and not a copy's, and the panels the GUI draws after the action are
+    the panels of the machine that moved. Six of six pass now, and one of
+    them **clicks the painted button** headlessly.
+  - **The PRESERVE.** The suite is **964 passed and 0 failed**, the TUI's
+    twelve test files are untouched and pass unedited, and the CLI and the
+    runner are not touched at all (S12). The verifier's own layout probe
+    and the panels' own tests still pass, so the header's new row pushed
+    no panel off the screen at 960×640, 800×600 or 1400×1000.
+  - **A verifier's probe changed, and the unit forced it.** The GUI's
+    source scanner forbade the spelling `step(`, which now names the
+    controller's own call. The needle is now `.cpu`, which is **stronger**:
+    the GUI's source must not name the machine itself, whichever door it
+    uses. The two comparisons of the panels were tightened from the raw
+    `Panels::of(&cpu, &ui)` to what the app actually builds, which holds
+    for any machine and not only while the video page is zero.
+  - **The advisories that stay open.** The GUI's `App` now shadows nine of
+    the controller's methods with its one-line delegations, and each
+    shadow keeps the controller's signature: the same latent hazard L9
+    named for the TUI, one shadow deeper. The guest's keys are **T5c**,
+    and the docs (S13) are **T5c** too.
+
 - **L9 (2026-12-01).** **T5a is in: the debugger's actions live in one
   controller, and the GUI's path to the machine is open.**
   - **The move.** The actions lived in the TUI's `App`, and the GUI had
