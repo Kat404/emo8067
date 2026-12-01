@@ -32,9 +32,13 @@ fn sources() -> Vec<(String, String)> {
 /// The GUI reads the machine nowhere else.
 ///
 /// The forbidden names are the doors of a second reading: the
-/// disassembler, the evaluator, the decoder, the machine's memory and the
-/// machine's own steps. A panel model's own names are not forbidden, and
-/// the GUI's own rows are built from the model's own lines.
+/// disassembler, the evaluator, the decoder, the machine's memory and
+/// the machine itself. **The machine is the controller's**: the GUI
+/// reaches it through the controller's own actions, and the field that
+/// opens the door to it is the one the GUI must not name — a name of it
+/// in the GUI's own source is a second door, whatever it is used for. A
+/// panel model's own names are not forbidden, and the GUI's own rows are
+/// built from the model's own lines.
 #[test]
 fn the_gui_reads_the_machine_nowhere_else() {
     let forbidden = [
@@ -45,7 +49,11 @@ fn the_gui_reads_the_machine_nowhere_else() {
         "mem.read",
         "mem.write",
         "exec(",
-        "step(",
+        // The machine itself: every door into it, the machine's own step
+        // among them. The controller reads the machine and the GUI calls
+        // the controller — so the controller's own step is not the
+        // machine's, and it is not forbidden.
+        ".cpu",
         "run(",
     ];
     for (name, text) in sources() {
@@ -104,14 +112,13 @@ fn the_gui_s_rows_are_the_model_s_own_lines() {
 /// window's segment and the stack window's address.
 #[test]
 fn the_app_s_panels_are_the_model_s_own() {
-    use emo8067_debug::panels::Panels;
     use emo8067_gui::app::App;
 
     let app = App::new(None).expect("the machine is empty");
 
     assert_eq!(
         app.panels,
-        Panels::of(&app.cpu, &app.ui),
+        app.debugger.panels_with(app.ui.disassembly_len),
         "the app's panels are the model's own"
     );
 }

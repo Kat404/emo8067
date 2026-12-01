@@ -287,7 +287,7 @@ fn the_guest_s_screen_is_drawn() {
 /// is closed here the way the window's close button closes it.
 #[test]
 fn the_guest_s_screen_window_can_be_closed() {
-    let app = App::new(None).expect("the machine is empty");
+    let mut app = App::new(None).expect("the machine is empty");
 
     let frames = headless_frames(2, |ui, frame| {
         if frame == 1 {
@@ -295,7 +295,7 @@ fn the_guest_s_screen_window_can_be_closed() {
             ui.ctx()
                 .memory_mut(|memory| memory.data.insert_temp(id, false));
         }
-        window(ui, &app);
+        window(ui, &mut app);
     });
 
     let drawn = |shapes: &[egui::epaint::ClippedShape]| {

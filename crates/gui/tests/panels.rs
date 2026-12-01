@@ -144,7 +144,7 @@ fn the_stack_panel_shows_the_words_on_the_stack() {
     cpu.mem.write_u16(0x0200, 0x0102, 0xBBBB);
     let panels = Panels::of(&cpu, &Ui::default());
 
-    let rows = stack_rows(&panels, &Ui::default(), &cpu);
+    let rows = stack_rows(&panels, cpu.regs.word(Reg16::Sp));
 
     assert_eq!(rows.len(), 8, "the panel shows the words it was asked for");
     assert_eq!(rows[0].address, "0100", "the first word is at the pointer");
@@ -228,8 +228,8 @@ fn rows_of(shapes: &[egui::epaint::ClippedShape], names: &[&str]) -> usize {
 
 #[test]
 fn the_registers_panel_lays_the_registers_out_in_thirteen_rows() {
-    let app = App::new(None).expect("the machine is empty");
-    let shapes = headless(|ui| window(ui, &app));
+    let mut app = App::new(None).expect("the machine is empty");
+    let shapes = headless(|ui| window(ui, &mut app));
 
     let names = [
         "AX", "BX", "CX", "DX", "SI", "DI", "BP", "SP", "CS", "DS", "ES", "SS", "IP",
@@ -243,8 +243,8 @@ fn the_registers_panel_lays_the_registers_out_in_thirteen_rows() {
 
 #[test]
 fn the_flags_panel_lays_the_flags_out_in_nine_rows() {
-    let app = App::new(None).expect("the machine is empty");
-    let shapes = headless(|ui| window(ui, &app));
+    let mut app = App::new(None).expect("the machine is empty");
+    let shapes = headless(|ui| window(ui, &mut app));
 
     let names = ["CF", "PF", "AF", "ZF", "SF", "TF", "OF", "IF", "DF"];
     assert_eq!(
@@ -279,7 +279,7 @@ fn every_panel_is_in_the_window_without_a_keymap() {
         "the memory window is there"
     );
     assert!(
-        !stack_rows(&app.panels, &app.ui, &app.cpu).is_empty(),
+        !stack_rows(&app.panels, app.stack_at()).is_empty(),
         "the stack is there"
     );
     assert_eq!(

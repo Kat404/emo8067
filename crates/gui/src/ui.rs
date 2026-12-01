@@ -10,13 +10,13 @@
 
 use egui::containers::Panel;
 use egui::{CentralPanel, RichText, ScrollArea};
-use emo8067_core::Cpu;
 use emo8067_debug::breakpoints::{Entry, Kind, detail_of, kind_of};
+use emo8067_debug::bytes_of;
 use emo8067_debug::console::Console;
 use emo8067_debug::panels::{Edit, Flag, Panels, ScreenView, Ui as State};
 use emo8067_debug::source::SourceView;
 
-use crate::app::App;
+use crate::app::{App, EditTarget};
 use crate::theme;
 
 /// The marker of a breakpoint.
@@ -240,10 +240,13 @@ pub fn memory_rows(panels: &Panels, state: &State, per_row: usize) -> Vec<Memory
 
 /// The stack panel's rows: the words on the stack, and the pointer among
 /// them.
+///
+/// The stack window starts where the controller says it starts, and the
+/// rows are the words from there: the GUI does not ask the machine where
+/// the window begins.
 #[must_use]
-pub fn stack_rows(panels: &Panels, state: &State, cpu: &Cpu) -> Vec<StackRow> {
+pub fn stack_rows(panels: &Panels, at: u16) -> Vec<StackRow> {
     let view = &panels.stack;
-    let at = state.stack_at(cpu);
     view.words
         .iter()
         .enumerate()
@@ -315,15 +318,6 @@ pub fn console_view(console: &Console) -> ConsoleView {
         log: console.output.clone(),
         line: console.text.clone(),
     }
-}
-
-/// The bytes of an instruction, as hex.
-fn bytes_of(line: &emo8067_debug::panels::Line) -> String {
-    line.bytes
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// One cell of the guest's text page, as the window draws it.
@@ -552,13 +546,9 @@ fn text_galley(
 }
 
 /// The window: the debugger's panels, all of them at once.
-pub fn window(ui: &mut egui::Ui, app: &App) {
+pub fn window(ui: &mut egui::Ui, app: &mut App) {
     Panel::top("header").show(ui, |ui| {
-        ui.label(
-            RichText::new(&app.name)
-                .strong()
-                .color(theme::TEXT_SECONDARY),
-        );
+        header(ui, app);
     });
     Panel::left("registers").show(ui, |ui| {
         registers_panel(ui, app);
@@ -579,6 +569,165 @@ pub fn window(ui: &mut egui::Ui, app: &App) {
     if screen_window_open(ui.ctx()) {
         screen_window(ui.ctx(), &screen(&app.panels.screen));
     }
+}
+
+/// The header: the program's name, the machine's state, and the actions.
+///
+/// **Every action is a button, and the keys beside it do the same.** The
+/// panel model is the product and the window is its renderer, and the
+/// user reaches every action of the debugger without a keymap (S6).
+fn header(ui: &mut egui::Ui, app: &mut App) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(&app.name)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
+        let (glyph, word, colour) = if app.finished {
+            ("○", "HALTED", theme::TEXT_MUTED)
+        } else {
+            ("●", "RUNNING", theme::ACCENT)
+        };
+        ui.label(RichText::new(format!("{glyph} {word}")).color(colour));
+        ui.separator();
+        if ui.button("step (F8)").clicked() {
+            app.step();
+        }
+        if ui.button("step back (F6)").clicked() {
+            app.step_back();
+        }
+        if ui.button("step over (F7)").clicked() {
+            app.step_over();
+        }
+        if ui.button("run (F5)").clicked() {
+            app.run_to_the_next_breakpoint();
+        }
+        if ui.button("breakpoint (F9)").clicked() {
+            app.toggle_breakpoint();
+        }
+        if ui.button("watchpoint (W)").clicked() {
+            app.toggle_watchpoint();
+        }
+        if ui.button("screen (X)").clicked() {
+            open_screen_window(ui.ctx());
+        }
+    });
+    ui.horizontal(|ui| {
+        // What an edit is about: the GUI shows every panel at once, and
+        // the user says which one the edit is for.
+        egui::ComboBox::from_label("edit")
+            .selected_text(app.edit_target.name())
+            .show_ui(ui, |ui| {
+                for (target, name) in EditTarget::ALL {
+                    ui.selectable_value(&mut app.edit_target, target, name);
+                }
+            });
+        if ui.button("edit (E)").clicked() {
+            app.open_edit();
+        }
+        if ui.button("goto (G)").clicked() {
+            app.open_goto();
+        }
+        // What the debugger says: the status is the controller's own.
+        if let Some(status) = &app.status {
+            ui.label(RichText::new(status).color(theme::TEXT_PRIMARY));
+        }
+    });
+    // The prompts: the edit and the goto are the shared ones, and the
+    // value that is typed into them is written by the controller.
+    edit_prompt(ui, app);
+    goto_prompt(ui, app);
+}
+
+/// The edit prompt: what is being edited, what was typed, and the two
+/// buttons that end it.
+fn edit_prompt(ui: &mut egui::Ui, app: &mut App) {
+    let Some(edit) = app.ui.edit.as_ref() else {
+        return;
+    };
+    let label = edit_label(edit);
+    // The text is a copy: the widget edits the copy, and the copy goes
+    // back into the prompt before the prompt is committed.
+    let mut text = edit.text().to_string();
+    let mut commit = false;
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(theme::TEXT_SECONDARY));
+        ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id_salt("edit")
+                .desired_width(160.0),
+        );
+        commit = ui.button("commit").clicked();
+        cancel = ui.button("cancel").clicked();
+    });
+    // The text goes back into the prompt every frame: the widget edits a
+    // copy, and the copy is the prompt's. A copy that went back only when
+    // the prompt was committed would lose what was typed.
+    if let Some(edit) = app.ui.edit.as_mut() {
+        *edit.text_mut() = text;
+    }
+    if commit {
+        app.commit_edit();
+    }
+    if cancel {
+        app.cancel();
+    }
+}
+
+/// The goto prompt: the address, and the two buttons that end it.
+fn goto_prompt(ui: &mut egui::Ui, app: &mut App) {
+    let Some(goto) = app.ui.goto.as_ref() else {
+        return;
+    };
+    let mut text = goto.text.clone();
+    let mut go = false;
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("goto").color(theme::TEXT_SECONDARY));
+        ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id_salt("goto")
+                .desired_width(160.0),
+        );
+        go = ui.button("go").clicked();
+        cancel = ui.button("cancel").clicked();
+    });
+    // The address goes back into the prompt every frame: the widget edits
+    // a copy, and the copy is the prompt's.
+    if let Some(goto) = app.ui.goto.as_mut() {
+        goto.text = text;
+    }
+    if go {
+        app.commit_goto();
+    }
+    if cancel {
+        app.cancel();
+    }
+}
+
+/// What the edit prompt says it is about.
+fn edit_label(edit: &Edit) -> String {
+    match edit {
+        Edit::Register { register, .. } => register.name().to_string(),
+        Edit::Flag { flag, .. } => flag.name().to_string(),
+        Edit::Byte {
+            segment, offset, ..
+        } => format!("{segment:04X}:{offset:04X}"),
+        Edit::Condition {
+            segment, offset, ..
+        } => format!("{segment:04X}:{offset:04X}"),
+    }
+}
+
+/// Open the guest's screen window again.
+///
+/// The window is open until it is closed, and its own close button closes
+/// it: the flag lives in egui's memory, between the frames, and this is
+/// the action that opens it again.
+pub fn open_screen_window(ctx: &egui::Context) {
+    let id = screen_window_id();
+    ctx.memory_mut(|memory| memory.data.insert_temp(id, true));
 }
 
 /// The registers and the flags.
@@ -616,7 +765,7 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
     // memory takes the room they leave: every byte of the window is
     // reachable by scrolling, and the two sections under it are on the
     // screen whatever the window's size.
-    let stack = stack_rows(&app.panels, &app.ui, &app.cpu);
+    let stack = stack_rows(&app.panels, app.stack_at());
     let conditions = condition_rows(&app.breakpoints.listing(), &app.ui);
     let row_height = ui.spacing().interact_size.y;
     let below = (stack.len() + conditions.len() + 4) as f32 * row_height;
@@ -689,7 +838,7 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
 }
 
 /// The console: the log of what the commands said, and the command line.
-fn console_panel(ui: &mut egui::Ui, app: &App) {
+fn console_panel(ui: &mut egui::Ui, app: &mut App) {
     section(ui, "console");
     let view = console_view(&app.console);
     // The log is bounded: a log that grows without end would take the
@@ -703,14 +852,25 @@ fn console_panel(ui: &mut egui::Ui, app: &App) {
                 ui.label(RichText::new(line).monospace().color(theme::TEXT_PRIMARY));
             }
         });
+    // The command line is a field, and the console's commands are the
+    // shared ones: the controller runs what is typed there.
+    let mut text = app.console.text.clone();
+    let mut run = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new(":").color(theme::TEXT_SECONDARY));
-        ui.label(
-            RichText::new(&view.line)
-                .monospace()
-                .color(theme::TEXT_PRIMARY),
+        ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id_salt("console")
+                .desired_width(200.0),
         );
+        run = ui.button("run").clicked();
     });
+    // The command line goes back into the console's own field every frame:
+    // the widget edits a copy, and the copy is the command line.
+    app.console.text = text;
+    if run {
+        app.run_console();
+    }
 }
 
 /// The disassembly, and the source strip under it.
