@@ -210,7 +210,7 @@ that: "That is the main UI lesson to invert" (§4.2).
     `emo8067_core::bios::VGA_DAC`: **256 of 256 identical**, no mismatch,
     every channel inside 0..=255. The first sixteen are the EGA text
     colours, the last eight the unused blacks, the sixteen greys the VGA
-    ladder. The old table in git (`e292eda^:crates/tui/src/theme.rs`) is
+    ladder. The old table in git (`22fccb7^:crates/tui/src/theme.rs`) is
     the proof that the **move** was byte for byte, and **not** the proof
     that the table is right.
   - **The TUI holds no second copy**: a perturbation of the core's table
@@ -277,8 +277,8 @@ that: "That is the main UI lesson to invert" (§4.2).
     0.17.0` and `glutin 0.32.3` are new.
   - **The delivery shape, recorded here so it is not decided at the last
     minute**: the branch carries **three units** since `main` — the BIOS's
-    keyboard (`47d2b4e`), the video BIOS's graphics modes (`d677321`) and
-    this GUI (`c060a85`) — in **29 commits** and **11 677** authored
+    keyboard (`8f9ea49`), the video BIOS's graphics modes (`d106b9c`) and
+    this GUI (`de50120`) — in **29 commits** and **11 677** authored
     lines, the lock file aside, which is far past the slice a reviewer
     can take in one go. The slice boundaries are the units' own commits,
     and this unit's last commit closes the third. The delivery is a
@@ -294,7 +294,7 @@ that: "That is the main UI lesson to invert" (§4.2).
     screen window needs T5's action to come back.
 
 - **L7 (2026-11-26).** T4 is in: the guest's screen, drawn as real pixels.
-  - **The unit** (`e292eda`): the framebuffer's 320×200 as one egui
+  - **The unit** (`22fccb7`): the framebuffer's 320×200 as one egui
     texture, nearest of neighbours, so a scaled picture keeps the DAC's own
     colours and never a blend; the text modes as the character grid, a
     section a cell, with the cursor's cell underlined. The screen is a
@@ -342,19 +342,19 @@ that: "That is the main UI lesson to invert" (§4.2).
 - **L6 (2026-11-26).** T1, T2 and T3 are closed, each with a commit and
   each with the native review's approval and its authority burned. **T4 is
   next.**
-  - **T1** (`c060a85`, with the review's follow-up `c713df5` and the
-    bounded correction `339a352`): the crate `emo8067-gui`, egui/eframe
+  - **T1** (`de50120`, with the review's follow-up `d2ecc5a` and the
+    bounded correction `d991236`): the crate `emo8067-gui`, egui/eframe
     0.36.2 with eframe's defaults off, the MSRV at 1.95, `run_native`
     with a Vulkan-then-OpenGL fallback, `tracing-subscriber` so the
     toolkit's diagnostics reach a subscriber, and a first window drawing the
     disassembly from `Panels::of`. The review found twenty-three findings,
     none severe.
-  - **T2** (`8eef540`): the console's parser moved into
+  - **T2** (`b686c0e`): the console's parser moved into
     `crates/debug/src/console.rs` byte for byte, and the shared cursors,
     the scroll, the goto's segment and the prompts moved into the debug
     crate's `Ui`. The TUI's own console tests — three hundred and sixty-three
     lines — pass untouched.
-  - **T3** (`e7170d4`): the panels' widgets, all on screen at once, so no
+  - **T3** (`e4f1944`): the panels' widgets, all on screen at once, so no
     panel hides behind a key; and the model's contract, which now resolves
     its three machine-derived inputs itself. The TUI changed in four places.
   - **The one CRITICAL the review found**: the two egui grids **never ended a

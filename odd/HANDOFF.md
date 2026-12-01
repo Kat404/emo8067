@@ -14,7 +14,7 @@ a real open item, not a reminder.
 **The BIOS has a keyboard.** The unit the maintainer chose on 2026-11-25
 is closed: `INT 16h`, the BIOS's other half, in the core, with the host's
 door, the TUI's forwarding and the runner's `--keys` script. Branch
-`feat/bios-keyboard`, cut from `main` at `5e4a702`. The plan is
+`feat/bios-keyboard`, cut from `main` at `a4b155f`. The plan is
 `odd/tasks/video-bios.md` (T2, S12-S21, L5-L6).
 
 - **The `INT 16h` is the 8086's `INT`**, like the `INT 10h`: it pushes
@@ -70,7 +70,7 @@ door, the TUI's forwarding and the runner's `--keys` script. Branch
   Four lenses, a refuter and a targeted validator. It found one CRITICAL —
   the size word the guest writes could take the ring's end out of the
   segment and overflow the `u16` addition, which killed the emulator the
-  same way the stack pointer had — and it is fixed in `3c5741e`, with the
+  same way the stack pointer had — and it is fixed in `36f2a3f`, with the
   targeted validator passing both its criteria. The acknowledgement was
   the exact one the bound STATUS named. The advisories are not corrections:
   the review says so itself, and the follow-up commit took the ones that
@@ -126,8 +126,8 @@ functions, and the screen panel that draws the framebuffer. Branch
 ## Where the 2026-11-24 work is
 
 **The branch is merged.** `feat/tui-memory-window` went into `main` through
-pull request #1 on GitHub (merge commit `11422fb`), and **both remotes
-carry the same `main`** — GitHub and Codeberg, at `11422fb`. The merge
+pull request #1 on GitHub (merge commit `73aa208`), and **both remotes
+carry the same `main`** — GitHub and Codeberg, at `73aa208`. The merge
 changed nothing in the tree: `main` and the branch have the same tree
 (`8af53ca2`). The branch itself is still on both remotes, as the record
 of the work; the next unit takes a fresh branch from `main`.
@@ -411,8 +411,8 @@ the examples' gate      85 of 85 assemble; the runner's gate pins the state
 the full capture gate  646000 captures, no disagreement; the two CD 10
                          captures among them agree with the chip on the
                          stack, the flags, the landing place and the memory
-HEAD                     be6d568 (the scroll moves the cells), dbc45f4 (the
-                         video BIOS), 48a0882 (the guest's screen), bee803a
+HEAD                     90366ae (the scroll moves the cells), aff7422 (the
+                         video BIOS), 735f224 (the guest's screen), 295dbc7
                          (the step back), d1a624f (the bounded journal);
                          every commit is GPG-signed and none is pushed
 ```
@@ -720,7 +720,7 @@ wins, so a device that writes a port byte does not reach the program.
     editing in place and the flags (2026-11-19), the memory window with
     its goto (2026-11-21), and the stack pane and the source strip
     (2026-11-21, later the same day). The plan is `odd/tasks/tui.md` (L5
-    to L13). **The guest's screen is done too** (2026-11-24, `48a0882`),
+    to L13). **The guest's screen is done too** (2026-11-24, `735f224`),
     and with it the TUI has every panel the research's layout draws. The
     design pass the maintainer asked for — functions first, design last
     — is done. What is left of the TUI is T17 (packaging and CI) and
@@ -735,9 +735,9 @@ wins, so a device that writes a port byte does not reach the program.
     `Panels`, `ScreenView` and `Ui`, and `Panels::of` reads "Nothing
     here reads a terminal: the same call serves the TUI and the GUI".
     **T1, T2, T3 and T4 are closed, each with a commit and each with the
-    native review's approval and its authority burned** (`c060a85`,
-    `8eef540`, `e7170d4`, `e292eda`, plus the follow-ups `c713df5` and the
-    bounded correction `339a352`): the crate `emo8067-gui` with egui/eframe
+    native review's approval and its authority burned** (`de50120`,
+    `b686c0e`, `e4f1944`, `22fccb7`, plus the follow-ups `d2ecc5a` and the
+    bounded correction `d991236`): the crate `emo8067-gui` with egui/eframe
     0.36.2, the Vulkan-then-OpenGL fallback, the logger, the console's
     parser moved into the debug crate, the shared cursors in the `Ui`, the
     seven panels' widgets, the model's contract, and **the guest's screen
@@ -776,7 +776,7 @@ wins, so a device that writes a port byte does not reach the program.
     verifier's own layout probe. The plan's log says all of it (L8).
 15. **What is left besides that.** **The keyboard of the BIOS
     (`INT 16h`)** is **done**: closed on 2026-11-25 on the branch
-    `feat/bios-keyboard`, cut from `main` at `5e4a702`. The reference
+    `feat/bios-keyboard`, cut from `main` at `a4b155f`. The reference
     documents exactly two functions — `00h` gets a keystroke and removes
     it from the buffer, `01h` checks for one and leaves it — and its own
     memory map gives the keyboard buffer **no** home, but it **does** name
