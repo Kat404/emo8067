@@ -9,6 +9,41 @@ window, and the 2026-11-24 unit that gave it the guest's screen, and the
 Everything below is a claim with a source; anything marked **UNRESOLVED** is
 a real open item, not a reminder.
 
+## Where the 2026-12-01 work is
+
+**The history carries no trailers, and the hashes moved.** The maintainer
+audited the commits on 2026-12-01 and chose to strip the `Co-Authored-By`
+and the `Signed-off-by` trailer from the whole history. The older rule
+said a commit never carries a `Co-Authored-By` -- not even one that says
+"none" -- and the newer one said the trailer names the model that wrote
+the change. The older rule stands, and the `Signed-off-by` joins it: it
+duplicates the author's identity and asserts a sign-off nobody asked for.
+
+- **Fifty-four commits carried a trailer** -- forty-nine with both, five
+  with only the `Signed-off-by` -- and **fifty-six were recreated**: those
+  fifty-four and the descendants that had to be re-created because their
+  parents moved. The other **190 keep their hash and their signature**,
+  untouched.
+- **The trees did not move.** Every branch's content is byte for byte
+  what it was, so a clone of this history shares its whole past with a
+  clone of the old one up to 2026-11-24, where the trailers started.
+- **The pointers in the plans and here were fixed** -- forty-five of them,
+  in four files -- and the three commit messages that named a hash the
+  rewrite kills now name the thing in words, because a message cannot
+  carry the hash of a commit that does not exist yet.
+- **The branches were force-pushed** to GitHub and Codeberg with an
+  explicit lease, and the tips are `main` 78dcb3a, `feat/bios-keyboard`
+  c03097b, `feat/graphics-modes` 0daaa4a, `feat/gui` be629d2, `feat/ci`
+  56c3037 and `feat/tui-memory-window` 8d404e4.
+- **The CI is green on the rewritten history**, Windows included.
+- **T5a landed in the same stretch**: the debugger's actions moved out of
+  the TUI's `App` and into `emo8067-debug` as a shared `Debugger` that the
+  TUI reaches through a `Deref`. It is verified by an independent
+  verifier, and the native assessment left it under budget, so no native
+  review was due. **T5b** (the GUI's actions on that controller) and
+  **T5c** (the guest's keys through the BIOS's `push_key` door, and the
+  docs) are what follow.
+
 ## Where the 2026-11-25 work is
 
 **The BIOS has a keyboard.** The unit the maintainer chose on 2026-11-25
