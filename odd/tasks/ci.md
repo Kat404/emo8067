@@ -208,7 +208,7 @@ What the workflow adds over the hand run, and nothing else:
     Linux, macOS and Windows, and only Linux had ever been built.
   - **The maintainer chose**: fix it at once, as a short unit — the option
     behind `#[cfg(unix)]` and the CLI refusing it with a clear message
-    elsewhere. That is `b8a007f`, with a test of both halves of the
+    elsewhere. That is `cfa28f0`, with a test of both halves of the
     contract (where the socket is, the bus is served on it; where it is
     not, the option is refused, says why, and makes no socket) and a test
     of the usage's half (the option is in the usage where it works and out
@@ -275,7 +275,7 @@ What the workflow adds over the hand run, and nothing else:
   - **The independent verifier ran and found no blocker.** The unit's
     Risk line named item 3 — the core's memory model, which every front
     end shares — so the unit owed a verifier of its own, and it ran over
-    the range `ca184d5..ac79e7a` with this whole document.
+    the range `4286efb..4b67775` with this whole document.
   - **The cause was established independently, not taken on trust.** The
     baseline's `Memory::new` in the debug binary does `sub $0x100000,%r11`
     and a `sub $0x1000,%rsp` probe loop — **1 048 576 bytes of stack** —
@@ -322,7 +322,7 @@ What the workflow adds over the hand run, and nothing else:
     **names** the version (`dtolnay/rust-toolchain@1.95`) where the spec
     says it must **read** `rust-version` out of `Cargo.toml`, so the next
     raise of the floor would need a hand edit. It is pre-existing (it
-    came in with `9a6de70`), the fix is the workflow's own, and it is the
+    came in with `f277bc4`), the fix is the workflow's own, and it is the
     next thing the maintainer may want.
   - **The advisories that stay open**, all pre-existing and none of them
     blockers: the actions are pinned by a mutable tag and `@stable`
