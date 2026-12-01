@@ -186,7 +186,8 @@ that: "That is the main UI lesson to invert" (§4.2).
     share edit surfaces, T5b needs T5a's controller and T5a touches the
     crate T5b builds on — but the **context backstop** does: this
     session's parent context is long, and T5a is the next bounded unit
-    to keep thin. The parent owns the commits.
+    to keep thin. The parent owns the commits. Status: **done**, and
+    verified by an independent verifier that found no blocker.
   - **T5b — the GUI's actions.** Every action of S9 reaches the machine
     through the shared controller: step, step back, step over, run to
     the next breakpoint, the breakpoints, the watchpoints, the
@@ -201,6 +202,59 @@ that: "That is the main UI lesson to invert" (§4.2).
     the tree stands" carries the new front end. *Route: inline.*
 
 ## Log
+
+- **L9 (2026-12-01).** **T5a is in: the debugger's actions live in one
+  controller, and the GUI's path to the machine is open.**
+  - **The move.** The actions lived in the TUI's `App`, and the GUI had
+    none of them: it could draw the panels and it could not drive the
+    machine. They are the debugger's and not the TUI's, so they moved —
+    moved, not duplicated — into `emo8067-debug`, where the panel model
+    already lives: a `Debugger` that owns the machine, the name, the
+    program, the breakpoints, the executed addresses, the counters, the
+    console, the UI's state, the finished flag and the status, and that
+    carries the twenty-three actions (step, step back, step over, run to
+    the next breakpoint, the breakpoints, the watchpoints, the edit, the
+    condition, the goto, the console and its commands) with the private
+    helpers they need.
+  - **The TUI reaches it through one deref.** The `App` holds one
+    controller and derefs to it, so its own `app.cpu`, `app.ui`,
+    `app.status`, `app.step()` and the rest reach the debugger and not a
+    copy of it. The TUI keeps its own surface: the keymap, the panes, the
+    windows and the focus.
+  - **The RED and the GREEN.** The new test does not compile at the
+    baseline — `unresolved import emo8067_debug::debugger`, and `no
+    field 'debugger' on type 'App'` — and it pins the thing the move
+    could break: the controller drives the machine on its own, and the
+    TUI's step moves the controller's machine and the controller's
+    counters.
+  - **The PRESERVE.** The suite is **950 passed and 0 failed**, and the
+    TUI's own tests passed **unedited**: its twelve pre-existing test
+    files are byte-identical to the baseline. The differentials against
+    the baseline: twenty-one console commands with eight refusals, thirty
+    key states and four prompt flows give the same fifteen hundred lines;
+    the screenshot example's SVG is byte-identical at two sizes; the text
+    grid is byte-identical; and the CLI's `--help`, its `run` and the
+    missing file's refusal give the same bytes and the same exit codes.
+  - **The independent verifier ran and found no blocker.** Every spec but
+    S13 (T5c's) is met, and the move is a move: each action exists
+    **once**, in the debug crate, and the TUI's `App` defines none of
+    them. **418 field accesses resolve through the deref**, and there is
+    one controller in the tree.
+  - **The advisories that stay open, both latent.** A field of the same
+    name on `App` would shadow the controller's field through the deref
+    **without any compiler warning** — the verifier proved it: the write
+    went to a different machine than the one the keys drive. The tree
+    catches it (six of the TUI's tests fail), and the new test says so
+    in the durable form. And `app.clone()` now resolves to the
+    controller's clone, where the baseline had no `clone` at all: a TUI
+    author who writes `app.clone()` gets a `Debugger`.
+  - **The native review was not due.** The assessment says medium risk
+    and under budget. The unit's Risk line named item 3, so the
+    independent verifier was the gate it owed, and it ran.
+  - **What is next.** T5b gives the GUI the actions S9 names, through
+    this controller; the GUI's own copy of `bytes_of` is a duplicate the
+    debug crate can now replace. T5c gives the guest's keys the BIOS's
+    own `push_key` door and moves the docs (S13).
 
 - **L8 (2026-11-26).** The unit is verified: the independent verifier ran, it found two blockers, they are fixed, and the fix was re-verified.
   - **The oracle was built, not read.** The DAC's 256 entries were rebuilt
