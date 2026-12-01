@@ -1,29 +1,31 @@
-//! The machine starts on a Windows-sized stack.
+//! The machine starts on a stack smaller than Windows gives a main thread.
 //!
 //! Windows gives a main thread one mebibyte of stack and Linux gives it
-//! eight, so a constructor that put the machine's one-mebibyte address
+//! eight, so a constructor that puts the machine's one-mebibyte address
 //! space on the stack overflows the smaller of the two and only the
 //! smaller of the two: the tree passes on the machine it was written on
 //! and dies on Windows with STATUS_STACK_OVERFLOW. That is what the CI's
 //! Windows job found, and no test of this repository could see it, because
 //! every test of it ran on Linux, where the stack is eight times bigger.
 //!
-//! The probe runs the machine on a thread with exactly the stack Windows
-//! gives a main thread. On the tree before the fix the process aborts; on
-//! the tree after it, the machine starts, runs its program and halts.
+//! This probe runs the machine on a thread with a sixteenth of the stack
+//! Windows gives a main thread. The machine needs a few kilobytes of it,
+//! so the budget is generous to the machine and still a sixteenth of
+//! Windows': any address space of a mebibyte or more that lands on the
+//! stack aborts the process here, and the test says so.
 
 use std::thread;
 
 use emo8067_core::Cpu;
 use emo8067_core::regs::{Reg16, Seg};
 
-/// The stack Windows gives a main thread: one mebibyte.
-const WINDOWS_MAIN_THREAD_STACK: usize = 1024 * 1024;
+/// A sixteenth of the stack Windows gives a main thread.
+const SIXTEENTH_OF_WINDOWS: usize = 64 * 1024;
 
 #[test]
-fn the_machine_starts_and_runs_on_a_windows_sized_stack() {
+fn the_machine_starts_and_runs_on_a_stack_smaller_than_windows_gives() {
     let machine = thread::Builder::new()
-        .stack_size(WINDOWS_MAIN_THREAD_STACK)
+        .stack_size(SIXTEENTH_OF_WINDOWS)
         .spawn(|| {
             let mut cpu = Cpu::new();
             // `mov ax, 1234h` and `hlt`, at 0100h of segment zero.
