@@ -17,7 +17,7 @@ the CI: two GitHub Actions workflows, on the branch `feat/ci`, cut from
 `feat/gui`'s tip — so the first run proves the **whole** workspace, the
 GUI included, and the tree stays green: the local goldens were recorded
 against the BIOS's tree, and `main` shows that one gate red today. The
-plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L4).
+plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L8).
 
 - **The everyday gate** (`.github/workflows/ci.yml`) is the maintainer's own
   three commands, unchanged — `cargo fmt --all --check`, `cargo clippy
@@ -889,7 +889,7 @@ wins, so a device that writes a port byte does not reach the program.
     commands, the release build, the floor on 1.95, the Windows and macOS
     matrix, the transcription gates, the advisories) and the deep gate over
     all 646 000 captures against pinned captures. The plan is
-    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L7), and its log records what the
+    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L8), and its log records what the
     unit rested on. **What is left of it**: the packaging — the
     cross-compiled binaries per platform — is the other half of T17, and
     **Codeberg has no CI of its own**, because Codeberg does not run
@@ -908,15 +908,36 @@ wins, so a device that writes a port byte does not reach the program.
     own: `ulimit -s 1024` gives a process the stack Windows gives it, and
     the abort it produces is the RED of the new probe
     `crates/core/tests/the_machine_starts_on_a_windows_sized_stack.rs`.
-    **The Windows job's verdict is still owed.** The plan's log says all
-    of it (L5 and L7).
+    **The Windows job's verdict is given**: the run `46717951422` on the
+    branch's push is green on **all six jobs** — the Gate, the Floor
+    (1.95), macOS, **Windows**, the transcribed tables and the advisories.
+    **The unit is verified.** The independent verifier ran over the range
+    `ca184d5..ac79e7a` with the whole plan, and it found **no blocker**.
+    It established the cause by itself, from the disassembly: the
+    baseline's `Memory::new` does `sub $0x100000,%r11` and a
+    `sub $0x1000,%rsp` probe loop (1 048 576 bytes of stack) and memsets
+    the stack temporary, where the change does `sub $0x78,%rsp` (120
+    bytes) and memsets the heap. A scan of every frame of 4 KiB or more
+    found the tree's **only** megabyte-class frame at the baseline and
+    **none** after it. The measured boundary: the baseline's debug build
+    needs more than 1024 KiB and works at 1056; the baseline's release
+    build works at 40 KiB (the optimiser elides the temporary); the
+    change works at 48 KiB in both. The whole suite under a one-mebibyte
+    stack fails **21 of 951 tests** at the baseline and passes all 951
+    after it. **Four probes are in the tree** (the machine on a
+    sixteenth of Windows' stack, the debugger's startup, the assembler,
+    and the runner's own path), and the plan's log says all of it (L8).
+    **One spec is unmet and stays open**: S2 says the floor job must
+    read `rust-version` out of `Cargo.toml`, and the job **names** the
+    version instead (`dtolnay/rust-toolchain@1.95`), so the next raise of
+    the floor would need a hand edit.
 
 ## Files worth reading first
 
 | Path | What |
 |---|---|
 | `odd/tasks/emu8067-foss.md` | specs, every decision, the U1..U8 plan, audit items, and the log |
-| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L7. Start at L7. |
+| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L8. Start at L8. |
 | `odd/tooling.md` | environment facts: Ghidra paths, what `analyzeHeadless` needs, `innoextract` |
 | `odd/research/_prompt-audit7-and-friends.md` | the research prompt template |
 | `odd/research/_prompt-microcode-closure.md` | the second use of that template; its answer over-claimed, see item 4a |
