@@ -11,8 +11,8 @@ a real open item, not a reminder.
 ## Where the 2026-11-24 work is
 
 **The branch is merged.** `feat/tui-memory-window` went into `main` through
-pull request #1 on GitHub (merge commit `11422fb`), and **both remotes
-carry the same `main`** — GitHub and Codeberg, at `11422fb`. The merge
+pull request #1 on GitHub (merge commit `73aa208`), and **both remotes
+carry the same `main`** — GitHub and Codeberg, at `73aa208`. The merge
 changed nothing in the tree: `main` and the branch have the same tree
 (`8af53ca2`). The branch itself is still on both remotes, as the record
 of the work; the next unit takes a fresh branch from `main`.
@@ -296,8 +296,8 @@ the examples' gate      85 of 85 assemble; the runner's gate pins the state
 the full capture gate  646000 captures, no disagreement; the two CD 10
                          captures among them agree with the chip on the
                          stack, the flags, the landing place and the memory
-HEAD                     be6d568 (the scroll moves the cells), dbc45f4 (the
-                         video BIOS), 48a0882 (the guest's screen), bee803a
+HEAD                     90366ae (the scroll moves the cells), aff7422 (the
+                         video BIOS), 735f224 (the guest's screen), 295dbc7
                          (the step back), d1a624f (the bounded journal);
                          every commit is GPG-signed and none is pushed
 ```
@@ -605,7 +605,7 @@ wins, so a device that writes a port byte does not reach the program.
     editing in place and the flags (2026-11-19), the memory window with
     its goto (2026-11-21), and the stack pane and the source strip
     (2026-11-21, later the same day). The plan is `odd/tasks/tui.md` (L5
-    to L13). **The guest's screen is done too** (2026-11-24, `48a0882`),
+    to L13). **The guest's screen is done too** (2026-11-24, `735f224`),
     and with it the TUI has every panel the research's layout draws. The
     design pass the maintainer asked for — functions first, design last
     — is done. What is left of the TUI is T17 (packaging and CI) and

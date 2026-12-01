@@ -280,15 +280,15 @@ registers with no state of its own.
     own map does **not** document, and the two decisions the next
     session has to make before it writes the specs.
   - **Where the work stands.** Four commits on
-    `feat/tui-memory-window`: `dbc45f4` (the BIOS and the `INT` that is
-    the chip's), `be6d568` (the scroll moves the cells), `a894cb3` (the
-    guest's geometry is bounded by the hardware) and `2562881` (this
+    `feat/tui-memory-window`: `aff7422` (the BIOS and the `INT` that is
+    the chip's), `90366ae` (the scroll moves the cells), `931b10a` (the
+    guest's geometry is bounded by the hardware) and `44741c8` (this
     log). **781 passed, 0 failed**; the clippy run is clean in every
     crate; `cargo fmt --all --check` exits 0; **the full gate over all
     646 000 captures passes with no disagreement**, and the examples'
     gate is green with the recorded states recorded again. Both remotes
     carry the branch, and the branch went into `main` through pull request
-    #1 (merge commit `11422fb`); **the next unit takes a fresh branch from
+    #1 (merge commit `73aa208`); **the next unit takes a fresh branch from
     `main`**, and `main` and the branch have the same tree.
   - **The native review of this unit is closed and its authority burned.**
     Three lenses, a refuter and a targeted validator; one CRITICAL found
@@ -328,7 +328,7 @@ registers with no state of its own.
     of the source row and wrote it to **every** column of the destination row,
     so scrolling a window of text replaced each row with one repeated
     character. The suite could not see it: the scroll cases seeded and
-    asserted only the first cell of each row. It is fixed in `be6d568`, and
+    asserted only the first cell of each row. It is fixed in `90366ae`, and
     the case now gives every cell of the window a character of its own.
   - **The refuter's two verdicts, and why one of them is the interesting
     one.** The refuter **corroborated** the scroll and **refuted** a second
