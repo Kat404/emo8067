@@ -22,7 +22,8 @@
 
 use std::num::NonZeroU16;
 
-use emo8067_debug::panels::{Cell, Edit, Flag, Graphics, Line as Instruction, Panels, ScreenView};
+use emo8067_debug::bytes_of;
+use emo8067_debug::panels::{Edit, Flag, Graphics, Line as Instruction, Panels, ScreenView};
 use emo8067_debug::source::SourceView;
 use emo8067_debug::{Kind, detail_of, kind_of};
 use ratatui::Frame;
@@ -143,47 +144,6 @@ const BREAKPOINT: &str = "◆";
 
 /// The glyph of a watchpoint.
 const WATCHPOINT: &str = "◇";
-
-/// The text of a register cell: the name of the register and its value.
-///
-/// The console prints the registers as the panel draws them, so the text
-/// is made here and used in both places: the project grows one format and
-/// not two.
-pub(crate) fn register_text(cell: &Cell) -> String {
-    format!("{} {:04X}", cell.register.name(), cell.value)
-}
-
-/// The text of a flag: the name of the flag and its value.
-///
-/// The console prints the flags as the panel draws them, so the text is
-/// made here and used in both places.
-pub(crate) fn flag_text(flag: Flag, value: bool) -> String {
-    format!("{} {}", flag.name(), if value { "1" } else { "0" })
-}
-
-/// The text of a line of the disassembly: the address, the bytes and the
-/// instruction.
-///
-/// The console says the instruction at `CS:IP` as the listing draws it,
-/// so the text is made here and used in both places.
-pub(crate) fn line_text(line: &Instruction) -> String {
-    format!(
-        "{:04X}:{:04X}  {:<12}  {}",
-        line.segment,
-        line.offset,
-        bytes_of(line),
-        line.text
-    )
-}
-
-/// The bytes of an instruction, as hex.
-fn bytes_of(line: &Instruction) -> String {
-    line.bytes
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 /// Draw the whole screen.
 pub fn draw(app: &App, frame: &mut Frame) {
