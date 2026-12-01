@@ -50,8 +50,13 @@ duplicates the author's identity and asserts a sign-off nobody asked for.
   same controller the TUI holds and derefs to it the same way, so it can
   drive the machine — every action is a delegation and a rebuild of the
   snapshot, never a second implementation — and they are buttons in the
-  header, with the TUI's own keys kept beside them. The guest's keys and
-  the docs are **T5c**.
+  header, with the TUI's own keys kept beside them. The independent
+  verifier found **two blockers** in it — the `X` key was handled before
+  the guard that lets a text field keep the keyboard, and the scanner
+  that watches the GUI's source had been weakened — and both are fixed,
+  with the verifier's six probes (eleven tests) now in the tree. The
+  guest's keys and the docs are **T5c**; the GUI's cursor, which decides
+  where the breakpoint and the watchpoint land, is the unit after it.
 
 ## Where the 2026-11-25 work is
 

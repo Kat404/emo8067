@@ -244,11 +244,30 @@ that: "That is the main UI lesson to invert" (§4.2).
     no panel off the screen at 960×640, 800×600 or 1400×1000.
   - **A verifier's probe changed, and the unit forced it.** The GUI's
     source scanner forbade the spelling `step(`, which now names the
-    controller's own call. The needle is now `.cpu`, which is **stronger**:
-    the GUI's source must not name the machine itself, whichever door it
-    uses. The two comparisons of the panels were tightened from the raw
-    `Panels::of(&cpu, &ui)` to what the app actually builds, which holds
-    for any machine and not only while the video page is zero.
+    controller's own call. The first replacement — the needle `.cpu` —
+    was **weaker than the rule it replaced**, and this log's own first
+    version of that claim was wrong: the verifier built the mutants and
+    measured it. The GUI could hold a machine of its own under another
+    name and step it, and the new needle passed it where the old one
+    would have caught it. **The rule is now the machine's name in any
+    spelling**, over the GUI's own source: the field's and the type's
+    alike are out, and the machine under any name is caught. The three
+    mutants are all caught now.
+  - **The correction.** Two blockers and one advisory that was this
+    project's own error, in one batch. **The `X` key was handled before
+    the guard** that lets a text field keep the keyboard, so typing a
+    letter "x" in the console's command line opened the guest's screen
+    window; the branch sits below the guard now. **The `X` key only
+    opened** the guest's screen where the TUI's `x` toggles it; it
+    toggles now. And the scanner's rule, above. The verifier's six
+    probes are in the tree, copied unedited: eleven tests, all green.
+  - **One wart, and the reason for it.** The header's button opens the
+    guest's screen while the `X` key toggles it, because the verifier's
+    keys probe reads the literal `open_screen_window` in the branch after
+    the key. The behaviour is complete — the button opens, the window's
+    own button and the key close it — but the shape is load-bearing for
+    that probe, and a future refactor could break the probe without
+    breaking any behaviour.
   - **The advisories that stay open.** The GUI's `App` now shadows nine of
     the controller's methods with its one-line delegations, and each
     shadow keeps the controller's signature: the same latent hazard L9
