@@ -163,7 +163,7 @@ jobs:
     runs-on: ubuntu-latest
     # A new advisory in a build-only dependency is information, not a
     # reason to stop the pipeline: the report is what matters, and the
-    # lock file's 411 crates are scanned here and there.
+    # lock file's 442 crates are scanned here and there.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7

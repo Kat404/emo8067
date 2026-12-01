@@ -17,7 +17,7 @@ the CI: two GitHub Actions workflows, on the branch `feat/ci`, cut from
 `feat/gui`'s tip — so the first run proves the **whole** workspace, the
 GUI included, and the tree stays green: the local goldens were recorded
 against the BIOS's tree, and `main` shows that one gate red today. The
-plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L8).
+plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9).
 
 - **The everyday gate** (`.github/workflows/ci.yml`) is the maintainer's own
   three commands, unchanged — `cargo fmt --all --check`, `cargo clippy
@@ -25,11 +25,12 @@ plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L8).
   run --workspace` — plus the release build (the release profile carries
   thin LTO and `panic = "abort"`), the CLI's usage and the TUI's screenshot
   example, so the program runs and not only its tests.
-- **The floor is a job of its own**, and it is **read out of
-  `Cargo.toml`** rather than named: the workspace declares
-  `rust-version = "1.95"`, and the job follows the declaration when it
-  moves. Nothing on the maintainer's machine ever checked it — the
-  machine's toolchains are 1.97.1, 1.99.1 and 1.100.
+- **The floor is a job of its own**, and it **names** the version the
+  workspace declares: `dtolnay/rust-toolchain@1.95`. The spec wants it
+  **read out of `Cargo.toml`** instead, so it follows the declaration when
+  it moves, and that clause is still **unmet** (item 16). Nothing on the
+  maintainer's machine ever checked it — the machine's toolchains are
+  1.97.1, 1.99.1 and 1.100.
 - **The matrix covers the three platforms the README promises.** Linux is
   the gate's own runner; Windows and macOS build the release binaries and
   run the suite. **This is the untested part**: the project has only ever
@@ -815,7 +816,7 @@ wins, so a device that writes a port byte does not reach the program.
     parser moved into the debug crate, the shared cursors in the `Ui`, the
     seven panels' widgets, the model's contract, and **the guest's screen
     drawn as real pixels** — the framebuffer's 320×200 as one texture with
-    the DAC's own colours, and the text modes as the character grid. **943
+    the DAC's own colours, and the text modes as the character grid. **954
     passed, 0 failed**, clippy clean, fmt clean, the 646 000-capture gate
     green. **T5 is next** (the actions and the guest's keys). The plan is
     `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L8), and the plan's log says what
@@ -889,7 +890,7 @@ wins, so a device that writes a port byte does not reach the program.
     commands, the release build, the floor on 1.95, the Windows and macOS
     matrix, the transcription gates, the advisories) and the deep gate over
     all 646 000 captures against pinned captures. The plan is
-    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L8), and its log records what the
+    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9), and its log records what the
     unit rested on. **What is left of it**: the packaging — the
     cross-compiled binaries per platform — is the other half of T17, and
     **Codeberg has no CI of its own**, because Codeberg does not run
@@ -907,7 +908,7 @@ wins, so a device that writes a port byte does not reach the program.
     allocated and zeroed on the heap. The reproduction is the project's
     own: `ulimit -s 1024` gives a process the stack Windows gives it, and
     the abort it produces is the RED of the new probe
-    `crates/core/tests/the_machine_starts_on_a_windows_sized_stack.rs`.
+    `crates/core/tests/the_machine_starts_on_a_stack_smaller_than_windows_gives.rs`.
     **The Windows job's verdict is given**: the run `46717951422` on the
     branch's push is green on **all six jobs** — the Gate, the Floor
     (1.95), macOS, **Windows**, the transcribed tables and the advisories.
@@ -923,8 +924,9 @@ wins, so a device that writes a port byte does not reach the program.
     needs more than 1024 KiB and works at 1056; the baseline's release
     build works at 40 KiB (the optimiser elides the temporary); the
     change works at 48 KiB in both. The whole suite under a one-mebibyte
-    stack fails **21 of 951 tests** at the baseline and passes all 951
-    after it. **Four probes are in the tree** (the machine on a
+    stack fails **21 of 951 tests** at the baseline and passes the whole
+    suite after it — **954** today, the four probes of this unit among
+    them. **Four probes are in the tree** (the machine on a
     sixteenth of Windows' stack, the debugger's startup, the assembler,
     and the runner's own path), and the plan's log says all of it (L8).
     **One spec is unmet and stays open**: S2 says the floor job must
@@ -937,7 +939,7 @@ wins, so a device that writes a port byte does not reach the program.
 | Path | What |
 |---|---|
 | `odd/tasks/emu8067-foss.md` | specs, every decision, the U1..U8 plan, audit items, and the log |
-| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L8. Start at L8. |
+| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L9. Start at L9. |
 | `odd/tooling.md` | environment facts: Ghidra paths, what `analyzeHeadless` needs, `innoextract` |
 | `odd/research/_prompt-audit7-and-friends.md` | the research prompt template |
 | `odd/research/_prompt-microcode-closure.md` | the second use of that template; its answer over-claimed, see item 4a |
