@@ -5,84 +5,44 @@ Written 2026-10-15 at the end of a long session, and kept current since: the
 units with it, and the 2026-11-10 unit that closed the three families the
 full-capture gate left, and the 2026-11-21 unit that gave the TUI its memory
 window, and the 2026-11-24 unit that gave it the guest's screen, and the
-2026-11-25 unit that gave the BIOS its keyboard, and the 2026-11-26 unit
-that gave the tree its CI.
+2026-11-25 unit that gave the BIOS its keyboard.
 Everything below is a claim with a source; anything marked **UNRESOLVED** is
 a real open item, not a reminder.
 
-## Where the 2026-11-26 work is
+## Where the 2026-12-01 work is
 
-**The tree checks itself.** The unit the maintainer chose on 2026-11-26 is
-the CI: two GitHub Actions workflows, on the branch `feat/ci`, cut from
-`feat/gui`'s tip — so the first run proves the **whole** workspace, the
-GUI included, and the tree stays green: the local goldens were recorded
-against the BIOS's tree, and `main` shows that one gate red today. The
-plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9).
+**The history carries no trailers, and the hashes moved.** The maintainer
+audited the commits on 2026-12-01 and chose to strip the `Co-Authored-By`
+and the `Signed-off-by` trailer from the whole history. The older rule
+said a commit never carries a `Co-Authored-By` -- not even one that says
+"none" -- and the newer one said the trailer names the model that wrote
+the change. The older rule stands, and the `Signed-off-by` joins it: it
+duplicates the author's identity and asserts a sign-off nobody asked for.
 
-- **The everyday gate** (`.github/workflows/ci.yml`) is the maintainer's own
-  three commands, unchanged — `cargo fmt --all --check`, `cargo clippy
-  --workspace --all-targets --all-features -- -D warnings`, `cargo nextest
-  run --workspace` — plus the release build (the release profile carries
-  thin LTO and `panic = "abort"`), the CLI's usage and the TUI's screenshot
-  example, so the program runs and not only its tests.
-- **The floor is a job of its own**, and it **names** the version the
-  workspace declares: the manifest says `rust-version = "1.95"`, and the
-  job installs `dtolnay/rust-toolchain@1.95` by hand. The spec wants the
-  job to **read** that declaration out of `Cargo.toml` instead, so it
-  follows the claim when the claim moves, and that clause is still
-  **unmet** (item 16). Nothing on the maintainer's machine ever checked
-  it — the machine's toolchains are 1.97.1, 1.99.1 and 1.100.
-- **The matrix covers the three platforms the README promises.** Linux is
-  the gate's own runner; Windows and macOS build the release binaries and
-  run the suite. **This is the untested part**: the project has only ever
-  been built on Linux, and the first run on either platform is a finding
-  about the project rather than about the workflow.
-- **The GUI's build needs its system packages**, and they are named:
-  `pkg-config`, `libwayland-dev`, `libwayland-bin` and `libxkbcommon-dev`.
-  The Wayland bindings generate their code with the `wayland-scanner`
-  *program*, and `odd/tasks/gui.md` L1 had already recorded this before
-  anything detected it.
-- **The transcription gates run in CI too**: `verify_opcodes.py` (the shape
-  of the opcode grid and the flag table) and
-  `test_extraction_contract.py` (the two rules the capture extraction
-  depends on). Both are standard library only and both exit non-zero when
-  they find something.
-- **The deep gate is its own workflow** (`.github/workflows/hardware-gate.yml`):
-  all **646 000** captures, on a weekly schedule, on every push to `main`,
-  and on demand. The captures are **pinned** to `e71c68d…` — the commit the
-  committed oracle's own header names — through `CAPTURES_BASE`, because
-  the captures live on a `main` that moves and a gate that follows it is not
-  a gate. The extraction is the slow part: the 646 000 cases run in **76
-  seconds** in Rust, and the 160 MB of captures have to be fetched and
-  parsed first.
-- **The everyday suite does NOT cover the deep gate in CI**: the gate
-  stands aside when the generated oracle is absent, and the oracle is
-  generated and gitignored. The local run covers it because the file is on
-  this machine (224 MB, generated 2026-10-23).
-- **The corpus-backed gates stand aside in CI too**: the eighty-five
-  reference examples and the DOS programs live under `re/extracted*/`,
-  which is gitignored because it is derived from a proprietary binary.
-  Those tests return early when the corpus is absent, so the CI's green
-  is not a claim about them.
-- **The advisories job is informational**: it reports and it does not stop
-  the pipeline. The one advisory the lock file touches is
-  `RUSTSEC-2022-0048` (`xml-rs`, "unmaintained", **withdrawn** on
-  2023-05-04), and `xml-rs` is a build-dependency of `gl_generator`, so it
-  is in no binary.
-- **The tree is 903 passed, 0 failed** (the deep gate among them), clippy
-  clean, fmt clean.
-- **The first run found a real defect.** The Gate (linux, stable), the
-  Floor (rust 1.95), the Portability (macos-latest), The transcribed
-  tables and the Advisories all passed — and the **Windows job failed**,
-  and not with a workflow's bug: `crates/cli/src/main.rs` called
-  `emo8067_core::transport::socket::DeviceServer::bind`, and that module
-  is behind `#[cfg(unix)]`, so **the tree did not compile on Windows at
-  all**. The README promises Windows; only Linux had ever been built.
-  The maintainer chose to fix it at once (`cfa28f0`): the option behind
-  `#[cfg(unix)]`, the CLI refusing it with a clear message elsewhere, and
-  the usage not offering it there.
-- **What is now proved that never was**: the declared floor (**1.95**)
-  builds the tree and passes the suite, and so does **macOS**.
+- **Fifty-four commits carried a trailer** -- forty-nine with both, five
+  with only the `Signed-off-by` -- and **fifty-six were recreated**: those
+  fifty-four and the descendants that had to be re-created because their
+  parents moved. The other **190 keep their hash and their signature**,
+  untouched.
+- **The trees did not move.** Every branch's content is byte for byte
+  what it was, so a clone of this history shares its whole past with a
+  clone of the old one up to 2026-11-24, where the trailers started.
+- **The pointers in the plans and here were fixed** -- forty-five of them,
+  in four files -- and the three commit messages that named a hash the
+  rewrite kills now name the thing in words, because a message cannot
+  carry the hash of a commit that does not exist yet.
+- **The branches were force-pushed** to GitHub and Codeberg with an
+  explicit lease, and the tips are `main` 78dcb3a, `feat/bios-keyboard`
+  c03097b, `feat/graphics-modes` 0daaa4a, `feat/gui` be629d2, `feat/ci`
+  56c3037 and `feat/tui-memory-window` 8d404e4.
+- **The CI is green on the rewritten history**, Windows included.
+- **T5a landed in the same stretch**: the debugger's actions moved out of
+  the TUI's `App` and into `emo8067-debug` as a shared `Debugger` that the
+  TUI reaches through a `Deref`. It is verified by an independent
+  verifier, and the native assessment left it under budget, so no native
+  review was due. **T5b** (the GUI's actions on that controller) and
+  **T5c** (the guest's keys through the BIOS's `push_key` door, and the
+  docs) are what follow.
 
 ## Where the 2026-11-25 work is
 
@@ -818,8 +778,7 @@ wins, so a device that writes a port byte does not reach the program.
     seven panels' widgets, the model's contract, and **the guest's screen
     drawn as real pixels** — the framebuffer's 320×200 as one texture with
     the DAC's own colours, and the text modes as the character grid. **943
-    passed, 0 failed** at the unit's close (the tree carries **954**
-    today), clippy clean, fmt clean, the 646 000-capture gate
+    passed, 0 failed**, clippy clean, fmt clean, the 646 000-capture gate
     green. **T5 is next** (the actions and the guest's keys). The plan is
     `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L8), and the plan's log says what
     each unit still owes. The unit's open advisories are in that log too,
@@ -887,62 +846,12 @@ wins, so a device that writes a port byte does not reach the program.
     crate's loader), which agree today and should be one; and `#MEM=`,
     the memory the reference's `.binf` file can carry, which both
     frontends ignore.
-16. **The CI is in** (2026-11-26), on the branch `feat/ci`, cut from
-    `main`. Two workflows: the everyday gate (the maintainer's own three
-    commands, the release build, the floor on 1.95, the Windows and macOS
-    matrix, the transcription gates, the advisories) and the deep gate over
-    all 646 000 captures against pinned captures. The plan is
-    `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9), and its log records what the
-    unit rested on. **What is left of it**: the packaging — the
-    cross-compiled binaries per platform — is the other half of T17, and
-    **Codeberg has no CI of its own**, because Codeberg does not run
-    GitHub Actions; the mirror is covered by the GitHub side only.
-    **The matrix has earned its keep twice.** The first run found that the
-    tree did not compile on Windows at all — the CLI's device socket sat
-    behind the core's `#[cfg(unix)]` — and the fix (`cfa28f0`) is in.
-    The **second** run found a second, different defect behind the first:
-    the tree compiles and 910 tests run on Windows, and the CLI's runner
-    dies with **STATUS_STACK_OVERFLOW** (`0xC00000FD`), because
-    `Memory::new()` built the one-mebibyte address space with
-    `Box::new([0; ADDR_SPACE])` and `Box::new` builds its argument **on
-    the stack** — and a Windows main thread has exactly one mebibyte of
-    stack. The fix is in the core: the address space is a `Box<[u8]>`
-    allocated and zeroed on the heap. The reproduction is the project's
-    own: `ulimit -s 1024` gives a process the stack Windows gives it, and
-    the abort it produces is the RED of the new probe
-    `crates/core/tests/the_machine_starts_on_a_stack_smaller_than_windows_gives.rs`.
-    **The Windows job's verdict is given**: the run `46717951422` on the
-    branch's push is green on **all six jobs** — the Gate, the Floor
-    (1.95), macOS, **Windows**, the transcribed tables and the advisories.
-    **The unit is verified.** The independent verifier ran over the range
-    `4286efb..4b67775` with the whole plan, and it found **no blocker**.
-    It established the cause by itself, from the disassembly: the
-    baseline's `Memory::new` does `sub $0x100000,%r11` and a
-    `sub $0x1000,%rsp` probe loop (1 048 576 bytes of stack) and memsets
-    the stack temporary, where the change does `sub $0x78,%rsp` (120
-    bytes) and memsets the heap. A scan of every frame of 4 KiB or more
-    found the tree's **only** megabyte-class frame at the baseline and
-    **none** after it. The measured boundary: the baseline's debug build
-    needs more than 1024 KiB and works at 1056; the baseline's release
-    build works at 40 KiB (the optimiser elides the temporary); the
-    change works at 48 KiB in both. The whole suite under a one-mebibyte
-    stack fails **21 of 951 tests** at the baseline and passes the whole
-    suite after it. The tree carries **954** tests today — three more
-    than the tree that was measured, because one probe became the
-    verifier's four. **Four probes are in the tree** (the machine on a
-    sixteenth of Windows' stack, the debugger's startup, the assembler,
-    and the runner's own path), and the plan's log says all of it (L8).
-    **One spec is unmet and stays open**: S2 says the floor job must
-    read `rust-version` out of `Cargo.toml`, and the job **names** the
-    version instead (`dtolnay/rust-toolchain@1.95`), so the next raise of
-    the floor would need a hand edit.
 
 ## Files worth reading first
 
 | Path | What |
 |---|---|
 | `odd/tasks/emu8067-foss.md` | specs, every decision, the U1..U8 plan, audit items, and the log |
-| `odd/tasks/ci.md` | the CI plan: S1-S9, T1-T3, L1-L9. Start at L9. |
 | `odd/tooling.md` | environment facts: Ghidra paths, what `analyzeHeadless` needs, `innoextract` |
 | `odd/research/_prompt-audit7-and-friends.md` | the research prompt template |
 | `odd/research/_prompt-microcode-closure.md` | the second use of that template; its answer over-claimed, see item 4a |
