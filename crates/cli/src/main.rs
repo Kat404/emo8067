@@ -802,3 +802,51 @@ fn hexdump(cpu: &Cpu, addr: u32, len: usize) {
         println!("{base:08X}  {:<47}  |{ascii}|", hex.join(" "));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The runner's own path, on the stack Windows gives a main thread.
+    //!
+    //! The runner builds a machine, and the machine's address space is a
+    //! mebibyte. On the tree before the fix that address space was built
+    //! on the stack, and a Windows main thread has exactly one mebibyte of
+    //! stack, so the runner died on Windows with STATUS_STACK_OVERFLOW
+    //! before it ran anything.
+    //!
+    //! The probe runs the runner's own path on a thread with exactly the
+    //! stack Windows gives a main thread: the program is assembled, loaded,
+    //! run, and the memory it left is printed.
+
+    use std::path::PathBuf;
+    use std::thread;
+
+    use super::run_command;
+
+    /// The stack Windows gives a main thread: one mebibyte.
+    const WINDOWS_MAIN_THREAD_STACK: usize = 1024 * 1024;
+
+    /// A scratch directory outside the worktree, for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("emo8067-cli-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_runner_runs_a_program_on_a_windows_sized_stack() {
+        let dir = scratch("windows-sized-stack");
+        let source = dir.join("program.asm");
+        std::fs::write(&source, "org 100h\nmov ax, 1234h\nhlt\n").unwrap();
+
+        let args = [source.to_str().unwrap().to_string(), "--golden".to_string()];
+        let code = thread::Builder::new()
+            .stack_size(WINDOWS_MAIN_THREAD_STACK)
+            .spawn(move || run_command(&args))
+            .expect("the thread starts")
+            .join()
+            .expect("the thread ends");
+
+        assert!(code.is_ok(), "the runner ran the program: {code:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
