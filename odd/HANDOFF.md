@@ -14,7 +14,7 @@ a real open item, not a reminder.
 **The BIOS has a keyboard.** The unit the maintainer chose on 2026-11-25
 is closed: `INT 16h`, the BIOS's other half, in the core, with the host's
 door, the TUI's forwarding and the runner's `--keys` script. Branch
-`feat/bios-keyboard`, cut from `main` at `5e4a702`. The plan is
+`feat/bios-keyboard`, cut from `main` at `a4b155f`. The plan is
 `odd/tasks/video-bios.md` (T2, S12-S21, L5-L6).
 
 - **The `INT 16h` is the 8086's `INT`**, like the `INT 10h`: it pushes
@@ -70,7 +70,7 @@ door, the TUI's forwarding and the runner's `--keys` script. Branch
   Four lenses, a refuter and a targeted validator. It found one CRITICAL —
   the size word the guest writes could take the ring's end out of the
   segment and overflow the `u16` addition, which killed the emulator the
-  same way the stack pointer had — and it is fixed in `3c5741e`, with the
+  same way the stack pointer had — and it is fixed in `36f2a3f`, with the
   targeted validator passing both its criteria. The acknowledgement was
   the exact one the bound STATUS named. The advisories are not corrections:
   the review says so itself, and the follow-up commit took the ones that
@@ -680,7 +680,7 @@ wins, so a device that writes a port byte does not reach the program.
     T18 (the GUI, the last stage).
 14. **What is left besides that.** **The keyboard of the BIOS
     (`INT 16h`)** is **done**: closed on 2026-11-25 on the branch
-    `feat/bios-keyboard`, cut from `main` at `5e4a702`. The reference
+    `feat/bios-keyboard`, cut from `main` at `a4b155f`. The reference
     documents exactly two functions — `00h` gets a keystroke and removes
     it from the buffer, `01h` checks for one and leaves it — and its own
     memory map gives the keyboard buffer **no** home, but it **does** name

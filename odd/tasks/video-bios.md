@@ -568,10 +568,10 @@ registers with no state of its own.
     `re/docs-txt/8086_bios_and_dos_interrupts.txt`, and its map gives the
     page's home.
   - **Where the work stands.** Branch `feat/bios-keyboard`, pushed to
-    GitHub and Codeberg at `4809944`: the unit (`47d2b4e`), the
-    verification round's log (`b112196`), the native review's correction
-    (`3c5741e`), the advisories' follow-up (`030756a`) and this log
-    (`4809944`). **822 passed, 0 failed**; clippy clean; `cargo fmt
+    GitHub and Codeberg at `5e78b27`: the unit (`8f9ea49`), the
+    verification round's log (`d237f1d`), the native review's correction
+    (`36f2a3f`), the advisories' follow-up (`f417994`) and this log
+    (`5e78b27`). **822 passed, 0 failed**; clippy clean; `cargo fmt
     --all --check` exits 0; the full gate over all 646 000 captures passes
     with no family added. The unit's own native review is closed and its
     authority burned; the follow-up commit's review is the one this
@@ -595,7 +595,7 @@ registers with no state of its own.
     is what S14 asks of every value the BIOS reads from that area. The probe
     `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` pins it:
     RED (the overflow panic on the unfixed code) and GREEN (19/19). The
-    commit is `3c5741e`, and the targeted validator passed both
+    commit is `36f2a3f`, and the targeted validator passed both
     `original_criteria` and `correction_regression`.
   - **The review is closed and its authority burned**: the acknowledgement
     was the exact one the bound STATUS named, and the envelope says
@@ -641,7 +641,7 @@ registers with no state of its own.
     guest whose `SP` starts at 2..5 puts the frame's flags word across the
     segment's end — and the addition panics, "attempt to add with
     overflow", killing the emulator. The verifier reproduced it with
-    `--sp 3`; the baseline `5e4a702` stops with "took INT 0x16" and does
+    `--sp 3`; the baseline `a4b155f` stops with "took INT 0x16" and does
     not panic. **The fix is `wrapping_add(4)`**: the frame's flags word is
     at the wrapped address, which is where the push put it.
   - **The verifier's S15 verdict does not stand.** It ruled the scan-code
@@ -745,8 +745,8 @@ registers with no state of its own.
     runner has an instruction budget (`100_000` by default) and no input
     channel, and spending the budget is not a failure.
   - **Where the work stands.** Branch `feat/bios-keyboard`, cut from `main`
-    at `5e4a702`; `main` and the merged feature branch have the same tree,
-    and both remotes carry `main` at `5e4a702`.
+    at `a4b155f`; `main` and the merged feature branch have the same tree,
+    and both remotes carry `main` at `a4b155f`.
 
 - **L4 (2026-11-25).** The session ends here, on the maintainer's word:
   "deja de construir por hoy".
