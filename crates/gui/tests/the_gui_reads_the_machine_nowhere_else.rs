@@ -34,11 +34,13 @@ fn sources() -> Vec<(String, String)> {
 /// The forbidden names are the doors of a second reading: the
 /// disassembler, the evaluator, the decoder, the machine's memory and
 /// the machine itself. **The machine is the controller's**: the GUI
-/// reaches it through the controller's own actions, and the field that
-/// opens the door to it is the one the GUI must not name — a name of it
-/// in the GUI's own source is a second door, whatever it is used for. A
-/// panel model's own names are not forbidden, and the GUI's own rows are
-/// built from the model's own lines.
+/// reaches it through the controller's own actions, and a name of the
+/// machine in the GUI's own source is a second door, whatever it is used
+/// for — so the machine's name is forbidden **in any spelling**, the
+/// field's and the type's alike. The controller's own step is not the
+/// machine's, and it is not forbidden. A panel model's own names are not
+/// forbidden, and the GUI's own rows are built from the model's own
+/// lines.
 #[test]
 fn the_gui_reads_the_machine_nowhere_else() {
     let forbidden = [
@@ -49,11 +51,6 @@ fn the_gui_reads_the_machine_nowhere_else() {
         "mem.read",
         "mem.write",
         "exec(",
-        // The machine itself: every door into it, the machine's own step
-        // among them. The controller reads the machine and the GUI calls
-        // the controller — so the controller's own step is not the
-        // machine's, and it is not forbidden.
-        ".cpu",
         "run(",
     ];
     for (name, text) in sources() {
@@ -63,6 +60,13 @@ fn the_gui_reads_the_machine_nowhere_else() {
                 "{name} reads the machine itself: it holds `{needle}`"
             );
         }
+        // The machine's name, in any spelling: the field is `cpu` and the
+        // type is `Cpu`, and the GUI's source must hold neither. A machine
+        // held under another name is caught by the type as well.
+        assert!(
+            !text.to_lowercase().contains("cpu"),
+            "{name} names the machine itself: it holds a name of it"
+        );
     }
 }
 
