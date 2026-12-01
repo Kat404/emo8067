@@ -438,7 +438,7 @@ red is a watchpoint.
 
 ## Log
 
-- **L21 (2026-11-24).** The independent verifier's round on `48a0882`.
+- **L21 (2026-11-24).** The independent verifier's round on `735f224`.
   - **The verdict.** All six specs are met: S37 (the panel is a function
     of the machine's state and the UI's state), S38 (the page is eighty
     columns by twenty-five rows, two bytes a cell, `B800:0000` by

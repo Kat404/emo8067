@@ -622,13 +622,13 @@ registers with no state of its own.
 
 - **L10 (2026-11-25).** The graphics modes are in: W1 is the BIOS and W2
   the panel, and the work corrected three of the parent's own sentences.
-  - **W1, the BIOS** (`d677321`): the mode `13h` is a mode the machine has
+  - **W1, the BIOS** (`d106b9c`): the mode `13h` is a mode the machine has
     (S22), the mode is one byte at `0040:0049` (S27), the framebuffer is
     the published one (S23), and the two pixel functions are the
     reference's own (S24, S25) and answer only in the graphics mode (S26).
     The BIOS keeps no state of its own: the mode is read out of the data
     area every time, the way the geometry is.
-  - **W2, the panel** (`e3f8a2a`): the panel reads the framebuffer and
+  - **W2, the panel** (`7c42aba`): the panel reads the framebuffer and
     draws it scaled, each cell a block of pixels coloured with the average
     of the block's colours (S28), and the palette is the VGA's own DAC,
     transcribed from the published table — with the project's sixteen now
@@ -764,10 +764,10 @@ registers with no state of its own.
     `re/docs-txt/8086_bios_and_dos_interrupts.txt`, and its map gives the
     page's home.
   - **Where the work stands.** Branch `feat/bios-keyboard`, pushed to
-    GitHub and Codeberg at `4809944`: the unit (`47d2b4e`), the
-    verification round's log (`b112196`), the native review's correction
-    (`3c5741e`), the advisories' follow-up (`030756a`) and this log
-    (`4809944`). **822 passed, 0 failed**; clippy clean; `cargo fmt
+    GitHub and Codeberg at `5e78b27`: the unit (`8f9ea49`), the
+    verification round's log (`d237f1d`), the native review's correction
+    (`36f2a3f`), the advisories' follow-up (`f417994`) and this log
+    (`5e78b27`). **822 passed, 0 failed**; clippy clean; `cargo fmt
     --all --check` exits 0; the full gate over all 646 000 captures passes
     with no family added. The unit's own native review is closed and its
     authority burned; the follow-up commit's review is the one this
@@ -791,7 +791,7 @@ registers with no state of its own.
     is what S14 asks of every value the BIOS reads from that area. The probe
     `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` pins it:
     RED (the overflow panic on the unfixed code) and GREEN (19/19). The
-    commit is `3c5741e`, and the targeted validator passed both
+    commit is `36f2a3f`, and the targeted validator passed both
     `original_criteria` and `correction_regression`.
   - **The review is closed and its authority burned**: the acknowledgement
     was the exact one the bound STATUS named, and the envelope says
@@ -837,7 +837,7 @@ registers with no state of its own.
     guest whose `SP` starts at 2..5 puts the frame's flags word across the
     segment's end — and the addition panics, "attempt to add with
     overflow", killing the emulator. The verifier reproduced it with
-    `--sp 3`; the baseline `5e4a702` stops with "took INT 0x16" and does
+    `--sp 3`; the baseline `a4b155f` stops with "took INT 0x16" and does
     not panic. **The fix is `wrapping_add(4)`**: the frame's flags word is
     at the wrapped address, which is where the push put it.
   - **The verifier's S15 verdict does not stand.** It ruled the scan-code
@@ -941,8 +941,8 @@ registers with no state of its own.
     runner has an instruction budget (`100_000` by default) and no input
     channel, and spending the budget is not a failure.
   - **Where the work stands.** Branch `feat/bios-keyboard`, cut from `main`
-    at `5e4a702`; `main` and the merged feature branch have the same tree,
-    and both remotes carry `main` at `5e4a702`.
+    at `a4b155f`; `main` and the merged feature branch have the same tree,
+    and both remotes carry `main` at `a4b155f`.
 
 - **L4 (2026-11-25).** The session ends here, on the maintainer's word:
   "deja de construir por hoy".
@@ -953,15 +953,15 @@ registers with no state of its own.
     own map does **not** document, and the two decisions the next
     session has to make before it writes the specs.
   - **Where the work stands.** Four commits on
-    `feat/tui-memory-window`: `dbc45f4` (the BIOS and the `INT` that is
-    the chip's), `be6d568` (the scroll moves the cells), `a894cb3` (the
-    guest's geometry is bounded by the hardware) and `2562881` (this
+    `feat/tui-memory-window`: `aff7422` (the BIOS and the `INT` that is
+    the chip's), `90366ae` (the scroll moves the cells), `931b10a` (the
+    guest's geometry is bounded by the hardware) and `44741c8` (this
     log). **781 passed, 0 failed**; the clippy run is clean in every
     crate; `cargo fmt --all --check` exits 0; **the full gate over all
     646 000 captures passes with no disagreement**, and the examples'
     gate is green with the recorded states recorded again. Both remotes
     carry the branch, and the branch went into `main` through pull request
-    #1 (merge commit `11422fb`); **the next unit takes a fresh branch from
+    #1 (merge commit `73aa208`); **the next unit takes a fresh branch from
     `main`**, and `main` and the branch have the same tree.
   - **The native review of this unit is closed and its authority burned.**
     Three lenses, a refuter and a targeted validator; one CRITICAL found
@@ -1001,7 +1001,7 @@ registers with no state of its own.
     of the source row and wrote it to **every** column of the destination row,
     so scrolling a window of text replaced each row with one repeated
     character. The suite could not see it: the scroll cases seeded and
-    asserted only the first cell of each row. It is fixed in `be6d568`, and
+    asserted only the first cell of each row. It is fixed in `90366ae`, and
     the case now gives every cell of the window a character of its own.
   - **The refuter's two verdicts, and why one of them is the interesting
     one.** The refuter **corroborated** the scroll and **refuted** a second
