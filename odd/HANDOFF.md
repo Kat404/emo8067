@@ -26,11 +26,12 @@ plan is `odd/tasks/ci.md` (S1-S9, T1-T3, L1-L9).
   thin LTO and `panic = "abort"`), the CLI's usage and the TUI's screenshot
   example, so the program runs and not only its tests.
 - **The floor is a job of its own**, and it **names** the version the
-  workspace declares: `dtolnay/rust-toolchain@1.95`. The spec wants it
-  **read out of `Cargo.toml`** instead, so it follows the declaration when
-  it moves, and that clause is still **unmet** (item 16). Nothing on the
-  maintainer's machine ever checked it — the machine's toolchains are
-  1.97.1, 1.99.1 and 1.100.
+  workspace declares: the manifest says `rust-version = "1.95"`, and the
+  job installs `dtolnay/rust-toolchain@1.95` by hand. The spec wants the
+  job to **read** that declaration out of `Cargo.toml` instead, so it
+  follows the claim when the claim moves, and that clause is still
+  **unmet** (item 16). Nothing on the maintainer's machine ever checked
+  it — the machine's toolchains are 1.97.1, 1.99.1 and 1.100.
 - **The matrix covers the three platforms the README promises.** Linux is
   the gate's own runner; Windows and macOS build the release binaries and
   run the suite. **This is the untested part**: the project has only ever
@@ -816,8 +817,9 @@ wins, so a device that writes a port byte does not reach the program.
     parser moved into the debug crate, the shared cursors in the `Ui`, the
     seven panels' widgets, the model's contract, and **the guest's screen
     drawn as real pixels** — the framebuffer's 320×200 as one texture with
-    the DAC's own colours, and the text modes as the character grid. **954
-    passed, 0 failed**, clippy clean, fmt clean, the 646 000-capture gate
+    the DAC's own colours, and the text modes as the character grid. **943
+    passed, 0 failed** at the unit's close (the tree carries **954**
+    today), clippy clean, fmt clean, the 646 000-capture gate
     green. **T5 is next** (the actions and the guest's keys). The plan is
     `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L8), and the plan's log says what
     each unit still owes. The unit's open advisories are in that log too,
@@ -925,8 +927,9 @@ wins, so a device that writes a port byte does not reach the program.
     build works at 40 KiB (the optimiser elides the temporary); the
     change works at 48 KiB in both. The whole suite under a one-mebibyte
     stack fails **21 of 951 tests** at the baseline and passes the whole
-    suite after it — **954** today, the four probes of this unit among
-    them. **Four probes are in the tree** (the machine on a
+    suite after it. The tree carries **954** tests today — three more
+    than the tree that was measured, because one probe became the
+    verifier's four. **Four probes are in the tree** (the machine on a
     sixteenth of Windows' stack, the debugger's startup, the assembler,
     and the runner's own path), and the plan's log says all of it (L8).
     **One spec is unmet and stays open**: S2 says the floor job must
