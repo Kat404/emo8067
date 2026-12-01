@@ -77,7 +77,7 @@ What the workflow adds over the hand run, and nothing else:
   captures live on a `main` that moves and a gate that follows it is not a
   gate.
 - **S7** — The advisories job is **informational**: it reports, and it does
-  not stop the pipeline. The lock file's 411 crates are scanned by hand in
+  not stop the pipeline. The lock file's 442 crates are scanned by hand in
   every unit; this is the same scan, every push.
 - **S8** — The workflow needs no secret, no self-hosted runner and no
   credential: `permissions: contents: read`, and the only things it
