@@ -46,9 +46,12 @@ duplicates the author's identity and asserts a sign-off nobody asked for.
   `Deref` **without any compiler warning** (the tree catches it — six of
   the TUI's tests fail — and the new test says so in the durable form),
   and `app.clone()` now resolves to the controller's clone, where the
-  baseline had no `clone` at all. **T5b** (the GUI's actions on that
-  controller) and **T5c** (the guest's keys through the BIOS's `push_key`
-  door, and the docs) are what follow.
+  baseline had no `clone` at all. **T5b** is in too: the GUI holds the
+  same controller the TUI holds and derefs to it the same way, so it can
+  drive the machine — every action is a delegation and a rebuild of the
+  snapshot, never a second implementation — and they are buttons in the
+  header, with the TUI's own keys kept beside them. The guest's keys and
+  the docs are **T5c**.
 
 ## Where the 2026-11-25 work is
 
