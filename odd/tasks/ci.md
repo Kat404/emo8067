@@ -97,6 +97,40 @@ What the workflow adds over the hand run, and nothing else:
   **done**.
 - **T3** — the plan's mirror, the handoff, and the commit. Route: inline.
   Status: **done**.
+- **T4** — **the thirteen advisories the native review left open**, the
+  ones L9 lists as A1 to A13. The unit is the CI's own tooling, so it
+  lives in the CI's slice: the two workflows, the CLI's `--device-socket`
+  arm (A2's dead increment on a non-unix target), the socket test's
+  scratch directory and its missing device (A3 and A4), and the capture
+  pin and the fetch that has no retry (A10 and A11).
+  - **A1** — the floor job **reads** `rust-version` out of `Cargo.toml`
+    instead of naming a version, so it follows the declaration when the
+    declaration moves. This is **S2**, the only clause the unit never
+    met.
+  - **A2** — the `#[cfg(not(unix))]` arm of `--device-socket` returns, so
+    the argument increment after it is dead on Windows and macOS, and
+    the warning lands in a job that never lints.
+  - **A3 and A4** — the socket test's scratch directory is keyed only by
+    the process id and is never removed, and the unix half never
+    connects a device to the bus.
+  - **A5** — the system-package block is copied into both Linux jobs.
+  - **A6** — every action and the `@stable` toolchain float.
+  - **A7** — no job of `ci.yml` has a `timeout-minutes`.
+  - **A8** — the release binaries are built and never run.
+  - **A9** — the deep gate never runs on a pull request.
+  - **A10 and A11** — the capture pin is written in two files that are
+    never checked against each other, and the deep gate's 160 MB fetch
+    has no retry.
+  - **A12** — `pull_request` runs a fork's code on the runner, with
+    `contents: read` and no secret. Nothing to change: the permission set
+    is already the safe one, and the boundary is what the handoff says.
+  - **A13** — the crate count in the workflow's own comment rots, and the
+    same figure lives in two files.
+  Route: delegated to `gentle-ai-worker`. Trigger evidence: the
+  **parallelism** reason does not apply -- the unit is one unit of
+  behaviour in one slice -- but the **context backstop** does: this
+  session's parent context is long, and T4 is the next bounded unit to
+  keep thin. The parent owns the commits.
 
 ## Log
 
