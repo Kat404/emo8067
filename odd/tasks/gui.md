@@ -203,6 +203,50 @@ that: "That is the main UI lesson to invert" (§4.2).
 
 ## Log
 
+- **L12 (2026-12-02).** **The correction is in: a prompt takes the keyboard, and
+  the letters are characters.**
+  - **Two advisories, and both were this project's own errors.** The
+    independent verifier that T5c owed found **no blocker** and every
+    spec met, but it measured two things the unit got wrong.
+  - **A prompt that is up is modal.** The edit and the goto ask egui for
+    the keyboard while they are up, and the app routes the characters into
+    the prompt that is open, so the guest's keyboard never gets a word of
+    what the user types into it. Before, the prompt's text stayed empty
+    and **the guest received the keystrokes instead**: the rule was the
+    TUI's and the consequence was not, because the TUI's prompts are
+    modal and egui focuses a field when it is clicked.
+  - **The console's command line is deliberately not modal.** It is always
+    on screen, so a standing request for the keyboard would take it from
+    the guest for the whole session, and the guest's keys would never
+    arrive — the feature T5c exists for. It keeps egui's own focus, and
+    the app's guard gives it its keys while it has the keyboard.
+  - **The debugger's letters are decided by the CHARACTER**, the way the
+    TUI decides them. **One list** now, from which both the keymap and
+    the text path are derived: there is no second list to drift, and a
+    shifted letter is the guest's character and does nothing to the
+    debugger. Before, shift+W set the watchpoint **and** reached the
+    guest, because the keymap bound the key and the text path excluded
+    the character.
+  - **The keys probe now asserts what the keys DO** instead of reading the
+    GUI's source text: F8 steps and counts on the controller, F6 steps
+    back, F9 sets a breakpoint, w sets a watchpoint, e opens the edit, g
+    opens the goto, x opens the guest's screen, and none of them reaches
+    the guest. The previous version pinned the literal `egui::Key::W =>`
+    arm, which constrained the **implementation** rather than the
+    behaviour, and would have broken any one-list refactor. **A probe of
+    one unit dictating the shape of the next** is on the record twice now,
+    and this is the fix for the second time.
+  - **The RED and the GREEN.** The two measurements fail first — the
+    prompt's text is empty and the guest has the four keystrokes; the
+    shifted letter sets the watchpoint and reaches the guest. Both pass
+    now, the GUI's crate is 92 passed and 0 failed, and the whole suite
+    is **993 passed and 0 failed**. The TUI's suite passes unedited and
+    its source is not touched at all, and the six lines its baseline
+    probe prints are byte-identical to the verifier's recorded baseline.
+  - **The verifier's three probes are in the tree**, copied unedited: the
+    guest's keys take the BIOS's own door, the scan codes are the set 1,
+    and the TUI's keys are the baseline's keys.
+
 - **L11 (2026-12-01).** **T5c is in: the guest's keys reach the guest, and the
   docs moved with it.** The GUI unit is closed.
   - **The door is the BIOS's, and it is one.** The keystroke goes into the
