@@ -473,12 +473,23 @@ the front ends         the TUI (ratatui) and the GUI (egui) are two
                          and they drive ONE controller: the machine, the
                          breakpoints, the console, the actions and the
                          BIOS's own door into the guest's keyboard
-HEAD                   a1ea322 (the guest's keys reach the guest through
-                         the BIOS's own door), 494e446 (the log's own claim
-                         was wrong, and the verifier measured it), 3629377
-                         (the X key waits for the text field), d56d487 (the
-                         GUI drives the machine), 8026d5d (T5a is verified);
-                         every commit is GPG-signed and every one is pushed
+HEAD                   87da559 (the correction, and the probe that was
+                         dictating the shape), c982b58 (a prompt takes the
+                         keyboard, and the letters are characters), a1ea322
+                         (the guest's keys reach the guest through the
+                         BIOS's own door); every commit is GPG-signed and
+                         every one is pushed
+the delivery           four stacked pull requests, one unit each, all
+                         mergeable: #2 the BIOS's keyboard (feat/bios-keyboard
+                         -> main), #4 the graphics modes (feat/graphics-modes
+                         -> feat/bios-keyboard), #5 the GUI (feat/gui ->
+                         feat/graphics-modes), #3 the CI (feat/ci ->
+                         feat/gui). The merge order is bottom-up. CodeRabbit
+                         is installed and evaluates them; the CI gates only
+                         #3, because GitHub runs a pull request's workflow
+                         from its merge commit and only feat/ci carries the
+                         workflows -- that hole is the maintainer's call and
+                         it stands
 ```
 
 Eight gates. Seven run in the everyday tree; the eighth is the research gate
