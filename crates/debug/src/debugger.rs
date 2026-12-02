@@ -199,6 +199,24 @@ impl Debugger {
         SourceView::of(program, &self.cpu, count)
     }
 
+    /// Put a keystroke into the guest's keyboard, through the BIOS's door.
+    ///
+    /// The door is the core's own: the keystroke goes into the buffer the
+    /// BIOS keeps in its data area, and never into the machine's memory by
+    /// another way. The scan code is the IBM PC's set 1, and the ASCII
+    /// character is what the guest reads.
+    ///
+    /// Both front ends put their keys in through here, so the guest's
+    /// keyboard is filled the same way whichever face the user is looking
+    /// at.
+    ///
+    /// The answer says whether the keystroke was taken: a full ring drops
+    /// the keystroke, and so does a buffer whose ends the guest scribbled
+    /// on.
+    pub fn push_key(&mut self, scan_code: u8, ascii: u8) -> bool {
+        self.cpu.push_key(scan_code, ascii)
+    }
+
     /// One instruction.
     ///
     /// It is `true` when the machine stopped at a watchpoint: the write

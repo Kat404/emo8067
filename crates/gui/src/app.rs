@@ -14,6 +14,11 @@
 
 use std::path::PathBuf;
 
+use emo8067_core::bios::{
+    SCAN_BACKSPACE, SCAN_DELETE, SCAN_DOWN, SCAN_END, SCAN_ENTER, SCAN_ESCAPE, SCAN_FUNCTION_FIRST,
+    SCAN_HOME, SCAN_INSERT, SCAN_LEFT, SCAN_PAGE_DOWN, SCAN_PAGE_UP, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
+    scan_code,
+};
 use emo8067_debug::breakpoints::Entry;
 use emo8067_debug::debugger::Debugger;
 use emo8067_debug::panels::{Edit, Flag, Goto, Panels, Register};
@@ -285,12 +290,13 @@ impl App {
     /// What a key does.
     ///
     /// The keys are the debugger's own, and they are the TUI's: the five
-    /// function keys and the three letters. The GUI keeps them beside the
-    /// buttons, and it does not replace them (S6).
+    /// function keys and the four letters. **A key the debugger does not
+    /// bind is the guest's**, the way it is in the TUI: the guest's
+    /// keyboard gets every key the debugger does not want.
     ///
     /// The guest's screen is egui's own window and its flag lives in
-    /// egui's memory, so its key is read in [`eframe::App::logic`], where
-    /// the context is.
+    /// egui's memory, so the `X` key is read in
+    /// [`eframe::App::logic`], where the context is.
     pub fn key(&mut self, key: egui::Key) {
         match key {
             egui::Key::F5 => self.run_to_the_next_breakpoint(),
@@ -303,7 +309,47 @@ impl App {
             egui::Key::W => self.toggle_watchpoint(),
             egui::Key::E => self.open_edit(),
             egui::Key::G => self.open_goto(),
-            _ => {}
+            // Every other key is the guest's.
+            _ => self.guest_key(key),
+        }
+    }
+
+    /// Put the key into the guest's keyboard.
+    ///
+    /// The door is the debugger's, and the door is the BIOS's own: the
+    /// keystroke goes into the buffer the BIOS keeps in its data area,
+    /// with the scan code of the IBM PC's set 1 and the ASCII character
+    /// the guest reads.
+    ///
+    /// A key the set has no code for is not a keystroke: it would reach
+    /// the guest as a NUL, and the guest cannot tell it from a real one.
+    fn guest_key(&mut self, key: egui::Key) {
+        let Some((scan_code, ascii)) = key_of(key) else {
+            return;
+        };
+        self.debugger.push_key(scan_code, ascii);
+    }
+
+    /// Put the characters into the guest's keyboard.
+    ///
+    /// The characters arrive as text, and the scan code is the core's own
+    /// table: the code of the key the character is on, so that a character
+    /// the shift made carries the code of the key it was made on.
+    ///
+    /// A character that is not ASCII is not a keystroke, and a character
+    /// the debugger binds is the debugger's and never the guest's: the
+    /// guest's keyboard would get a character for a key the debugger
+    /// consumed.
+    fn guest_text(&mut self, text: &str) {
+        for character in text.chars() {
+            if !character.is_ascii() || is_debugger_letter(character) {
+                continue;
+            }
+            let Ok(ascii) = u8::try_from(character) else {
+                continue;
+            };
+            let scan = scan_code(ascii);
+            self.debugger.push_key(scan, ascii);
         }
     }
 }
@@ -332,6 +378,81 @@ fn is_function_key(key: egui::Key) -> bool {
     )
 }
 
+/// The letters the debugger binds, and that never reach the guest.
+///
+/// The debugger's own letters are the TUI's: `w` is the watchpoint, `e`
+/// the edit, `g` the goto and `x` the guest's screen. A letter the
+/// debugger binds is the debugger's and not the guest's: the guest's
+/// keyboard would get a character for a key the debugger consumed.
+fn is_debugger_letter(character: char) -> bool {
+    matches!(character, 'w' | 'e' | 'g' | 'x')
+}
+
+/// The scan code and the ASCII character of a key.
+///
+/// The scan code is the IBM PC's set 1 — the core's own table — and the
+/// ASCII character is what the guest reads. The letters are not here: they
+/// arrive as text, and the text carries them.
+///
+/// A key the set has no code for is not a keystroke: it would reach the
+/// guest as a NUL, and the guest cannot tell it from a real one.
+fn key_of(key: egui::Key) -> Option<(u8, u8)> {
+    match key {
+        egui::Key::Enter => Some((SCAN_ENTER, b'\r')),
+        egui::Key::Escape => Some((SCAN_ESCAPE, 0x1B)),
+        egui::Key::Backspace => Some((SCAN_BACKSPACE, 0x08)),
+        egui::Key::Tab => Some((SCAN_TAB, b'\t')),
+        egui::Key::ArrowUp => Some((SCAN_UP, 0)),
+        egui::Key::ArrowDown => Some((SCAN_DOWN, 0)),
+        egui::Key::ArrowLeft => Some((SCAN_LEFT, 0)),
+        egui::Key::ArrowRight => Some((SCAN_RIGHT, 0)),
+        egui::Key::Home => Some((SCAN_HOME, 0)),
+        egui::Key::End => Some((SCAN_END, 0)),
+        egui::Key::PageUp => Some((SCAN_PAGE_UP, 0)),
+        egui::Key::PageDown => Some((SCAN_PAGE_DOWN, 0)),
+        egui::Key::Insert => Some((SCAN_INSERT, 0)),
+        egui::Key::Delete => Some((SCAN_DELETE, 0)),
+        _ => {
+            let number = function_number(key)?;
+            Some((function_scan_code(number), 0))
+        }
+    }
+}
+
+/// The number of a function key, when the key is one.
+///
+/// The set names `F1` through `F12`: the ten of the original keyboard and
+/// the two the enhanced one added. A key past them is not a keystroke, and
+/// neither is the key before the first.
+fn function_number(key: egui::Key) -> Option<u8> {
+    match key {
+        egui::Key::F1 => Some(1),
+        egui::Key::F2 => Some(2),
+        egui::Key::F3 => Some(3),
+        egui::Key::F4 => Some(4),
+        egui::Key::F5 => Some(5),
+        egui::Key::F6 => Some(6),
+        egui::Key::F7 => Some(7),
+        egui::Key::F8 => Some(8),
+        egui::Key::F9 => Some(9),
+        egui::Key::F10 => Some(10),
+        egui::Key::F11 => Some(11),
+        egui::Key::F12 => Some(12),
+        _ => None,
+    }
+}
+
+/// The scan code of a function key: the ten the IBM's keyboard has, and
+/// the two the enhanced one added.
+fn function_scan_code(number: u8) -> u8 {
+    match number {
+        1..=10 => SCAN_FUNCTION_FIRST + number - 1,
+        11 => 0x57,
+        12 => 0x58,
+        _ => 0,
+    }
+}
+
 impl eframe::App for App {
     /// The state update, once before every frame.
     ///
@@ -339,42 +460,50 @@ impl eframe::App for App {
     /// and the widely copied form does not compile there
     /// (`odd/research/documentation-guide.md:834`-`:851`).
     ///
-    /// The debugger's keys are read here, and they are the TUI's: the
-    /// five function keys and the three letters. One key per press, the
-    /// way the TUI's keymap does it, and the letters wait while a text
-    /// field has the keyboard.
+    /// The keys are read here, and they are the TUI's: the five function
+    /// keys and the four letters. **Every key the debugger does not bind
+    /// is the guest's**, the way it is in the TUI, and the guest's
+    /// keyboard is filled through the BIOS's own door.
+    ///
+    /// A text field that has the keyboard keeps its keys: the console's
+    /// command line, the edit and the goto. The function keys are the
+    /// debugger's own, and they are taken even then.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let pressed = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
+        let events: Vec<egui::Event> = ctx.input(|input| input.events.clone());
+        // A text field that has the keyboard keeps its keys.
+        let typing = ctx.egui_wants_keyboard_input();
+        for event in events {
+            match event {
                 egui::Event::Key {
                     key, pressed: true, ..
-                } => Some(*key),
-                _ => None,
-            })
-        });
-        let Some(key) = pressed else {
-            return;
-        };
-        // A letter typed in a text field is a letter, and not a command:
-        // the text field has the keyboard, and the debugger waits. The
-        // function keys are the debugger's own, and they are taken even
-        // then.
-        if ctx.egui_wants_keyboard_input() && !is_function_key(key) {
-            return;
-        }
-        // The guest's screen is a window of egui's own, and its flag lives
-        // in egui's memory: it is the one action that needs the context.
-        // The TUI's `x` toggles it, and the GUI's `X` does the same.
-        if key == egui::Key::X {
-            let open = crate::ui::screen_window_open(ctx);
-            if !open {
-                crate::ui::open_screen_window(ctx);
-            } else {
-                crate::ui::close_screen_window(ctx);
+                } => {
+                    if typing && !is_function_key(key) {
+                        continue;
+                    }
+                    // The guest's screen is a window of egui's own, and its
+                    // flag lives in egui's memory: it is the one action
+                    // that needs the context. The TUI's `x` toggles it, and
+                    // the GUI's `X` does the same.
+                    if key == egui::Key::X {
+                        let open = crate::ui::screen_window_open(ctx);
+                        if !open {
+                            crate::ui::open_screen_window(ctx);
+                        } else {
+                            crate::ui::close_screen_window(ctx);
+                        }
+                        continue;
+                    }
+                    self.key(key);
+                }
+                egui::Event::Text(text) => {
+                    if typing {
+                        continue;
+                    }
+                    self.guest_text(&text);
+                }
+                _ => {}
             }
-            return;
         }
-        self.key(key);
     }
 
     /// The window: the debugger's panels, drawn from the rows.
