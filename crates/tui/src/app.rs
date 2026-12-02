@@ -300,6 +300,9 @@ impl App {
     /// the listing. A ring that is full drops the keystroke, and the status
     /// line says so — the door answers whether it took the key, and the TUI
     /// reads the answer.
+    ///
+    /// The door is the debugger's, and the door is the BIOS's own: both
+    /// front ends put their keys into the guest's keyboard the same way.
     fn forward_to_guest(&mut self, key: KeyEvent) {
         if !self.cpu.asking_for_a_key() {
             return;
@@ -307,7 +310,7 @@ impl App {
         let Some((scan_code, ascii)) = key_of(key.code) else {
             return;
         };
-        if !self.cpu.push_key(scan_code, ascii) {
+        if !self.debugger.push_key(scan_code, ascii) {
             self.status =
                 Some("the guest's keyboard buffer is full: the key was dropped".to_string());
         }
