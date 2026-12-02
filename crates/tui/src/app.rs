@@ -285,11 +285,14 @@ impl App {
     /// The scan code is the IBM PC's set 1, and the ASCII character is what
     /// the guest reads. A character that is not ASCII is not a keystroke:
     /// it is skipped.
+    ///
+    /// The door is the debugger's, and the door is the BIOS's own: both
+    /// front ends put their keys into the guest's keyboard the same way.
     fn forward_to_guest(&mut self, key: KeyEvent) {
         let Some((scan_code, ascii)) = key_of(key.code) else {
             return;
         };
-        self.cpu.push_key(scan_code, ascii);
+        self.debugger.push_key(scan_code, ascii);
     }
 
     /// The other pane, for `Tab`.

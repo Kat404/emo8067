@@ -1,20 +1,51 @@
-# emo8067 — the TUI's design
+# emo8067 — the debugger's design
 
-The design of the terminal debugger: the tokens, the shape and the rules.
-The colours' **meanings** are the research's (`features-and-ux.md` §4.4);
-this document settles the **values**.
+The design of the debugger: the tokens, the shape and the rules. There
+are **two faces** of it — the terminal one and the windowed one — and they
+draw the same model. The colours' **meanings** are the research's
+(`features-and-ux.md` §4.4); this document settles the **values**.
 
 ## Overview
 
-The terminal debugger for an 8086 machine: the product's primary face,
-drawn from the panel model `emo8067-debug` holds. The people who use it
-are reading an old machine's memory, and the north star is **a debugger
-that reads like an IDE**: dense, calm, and every fact in one place.
+The debugger for an 8086 machine: the product's primary face is the
+terminal one, and the second is a window. Both are drawn from the panel
+model `emo8067-debug` holds. The people who use it are reading an old
+machine's memory, and the north star is **a debugger that reads like an
+IDE**: dense, calm, and every fact in one place.
+
+## The panel model is the product
+
+The debugger's panels — the disassembly, the registers and the flags, the
+memory window, the stack, the conditions, the console and the source strip
+— are **one model**, and the model lives in `emo8067-debug`. It is a pure
+function of the machine's state and of a small state struct beside it, and
+**nothing in it reads a terminal**.
+
+The research settled the shape: the GUI "should be built as a *view layer
+over the same panel model the TUI defines*, not as a separate design. If
+the panel model is wrong, a GUI makes it wrong twice as expensively.
+**The panel model is the product; ratatui and egui are two renderers of
+it**" (`features-and-ux.md` §4.3).
+
+So there are two faces and one debugger:
+
+- **The terminal one** (`crates/tui`) — ratatui, the product's primary
+  face, and the one that works over SSH and in CI.
+- **The windowed one** (`crates/gui`) — egui, the same panels in a window
+  a person can click, with the guest's screen drawn as real pixels.
+
+**Neither of them owns the machine.** The machine, the breakpoints, the
+console and the actions live in the **controller** (`Debugger`, in
+`emo8067-debug`), and both faces hold one and call it. The actions are
+**moved, not duplicated**: a defect in the shared contract shows in both
+faces at once, and the guest's keys reach the guest through one door —
+the BIOS's own — whichever face the user is looking at.
 
 ## Colors
 
 The roles, and where each one appears. The values are the tokens in
-`crates/tui/src/theme.rs`.
+`crates/tui/src/theme.rs` and in `crates/gui/src/theme.rs`: the two faces
+share the roles and the values, and only the toolkit's own type differs.
 
 | Role | Value | Where |
 |---|---|---|
@@ -79,7 +110,7 @@ one thing that matters in a section is the only bright thing in it.
 
 ## Layout
 
-The bands, top to bottom:
+The terminal's bands, top to bottom:
 
 1. **The header** — one row: the product, the program's name, and the
    state.
@@ -119,12 +150,44 @@ cell's colour is the average of the block's colours. The colours are the
 DAC's own. The page has no text cursor: the cursor belongs to the text
 page.
 
+## The window
+
+The windowed face (`crates/gui`) is one window with the panels laid out
+around it, and **every panel is on the screen at once**: the disassembly
+in the middle, the registers and the flags on the left, the memory
+window, the stack and the conditions on the right, the console at the
+bottom, and the source strip under the listing.
+
+**The header** carries the program's name, the machine's state and the
+**actions as buttons**: step, step back, step over, run to the next
+breakpoint, the breakpoint, the watchpoint and the guest's screen. Every
+action is one click away, and the TUI's own keys are kept beside the
+buttons and not instead of them — `F5` to `F9`, `W`, `E`, `G` and `X`.
+
+**The prompts** are the TUI's own — the edit and the goto — and they are
+text fields in the header, under the buttons. The console's command line
+is a text field too, at the bottom, and the words it takes are the
+reference's own: the same ten commands and the same five refusals.
+
+**The guest's screen** is a window of its own, over the panels: the
+windowed face's mirror of the TUI's takeover. It is open by default, it
+can be closed, and the `X` key opens it again. In the graphical mode the
+picture is the framebuffer's own pixels, one to a pixel, with the DAC's
+colours; in the text modes it is the character grid, as the TUI draws it.
+
+**The keys the debugger does not bind are the guest's**, the way they are
+in the TUI: every key the debugger does not want goes into the guest's
+keyboard through the BIOS's own door, with the scan code of the IBM PC's
+set 1 and the ASCII character the guest reads. A text field that has the
+keyboard keeps its keys, and the debugger waits.
+
 ## Surfaces
 
-The canvas is the ground. The header and the bottom band are one step
-above it (the surface colour). The sections are separated by a thin rule
-— a horizontal one between the bands, a vertical one between the bottom
-band's sections — and by nothing else. **No panel is framed with a box.**
+The terminal's canvas is the ground. The header and the bottom band are
+one step above it (the surface colour). The sections are separated by a
+thin rule — a horizontal one between the bands, a vertical one between the
+bottom band's sections — and by nothing else. **No panel is framed with a
+box.**
 
 **The Rule Rule.** Two sections are separated by a rule, and only by a
 rule. A box is a card, and a card per fact is noise.
@@ -146,6 +209,8 @@ One family, geometric:
 "here", and nothing else ever means "here".
 
 ## Components
+
+The terminal's components:
 
 - **The header**: the product dim, the program's name in the value
   colour, the state with its glyph. Nothing else.
