@@ -1,0 +1,177 @@
+# yaml-language-server: $schema=https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
+#
+# CodeRabbit's settings for this repository.
+#
+# The file overrides every setting CodeRabbit would otherwise take from the
+# web interface, so it is the whole truth for this repository: what is not
+# here is CodeRabbit's own default, not the organization's policy.
+#
+# The severity thresholds of the organization's V3 review policy
+# (`min_blocking_severity`, `max_merge_risk`) exist only in that policy and
+# have no equivalent here. The effect they ask for is kept by NOT enabling
+# the request-changes workflow: a human approves every pull request, and
+# CodeRabbit never approves one on its own.
+
+language: en-US
+early_access: false
+
+reviews:
+  # The assertive profile: the review that says what is wrong, not what
+  # could be nicer.
+  profile: assertive
+
+  # A human approves every pull request. CodeRabbit proposes and never
+  # approves.
+  request_changes_workflow: false
+
+  high_level_summary: true
+  poem: false
+  review_status: true
+  commit_status: true
+  fail_commit_status: false
+  collapse_walkthrough: false
+  changed_files_summary: true
+  estimate_code_review_effort: true
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  auto_assign_reviewers: false
+  abort_on_close: true
+  disable_cache: false
+
+  # The corpus of the reference implementation and the research notes are
+  # not this project's code: a review of them is noise.
+  path_filters:
+    - "re/**"
+    - "odd/research/**"
+    - "target/**"
+    - "**/*.lock"
+
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: >
+        This is a Rust workspace with no unsafe code in the core, no
+        dependencies in the core or the assembler, and a dependency-free
+        value-type CPU. The test runner is `cargo nextest run
+        --workspace`, never `cargo test`; the gates are clippy with
+        `-D warnings` and `cargo fmt --all --check`. A change that
+        duplicates an existing helper instead of reusing it is a finding.
+    - path: ".github/workflows/**"
+      instructions: >
+        These are the tree's own gates: the maintainer's three commands,
+        the release build, the declared floor read out of Cargo.toml, the
+        Windows and macOS matrix, and the deep gate over the hardware
+        captures. A job that can report green while the tree is broken is
+        the finding to look for.
+    - path: "odd/**"
+      instructions: >
+        The plans of record, the handoff and the research notes. Every
+        claim in them has a source, and a claim that the tree does not
+        support is a finding.
+    - path: "design/**"
+      instructions: >
+        The design document states the shape the code must have: one panel
+        model, two renderers, and the model is the product.
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches: []
+
+  # Only the tools that this tree can fail. The rest of the catalogue
+  # belongs to languages this project does not have.
+  tools:
+    clippy:
+      enabled: true
+    shellcheck:
+      enabled: true
+    yamllint:
+      enabled: true
+    actionlint:
+      enabled: true
+    markdownlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    semgrep:
+      enabled: true
+    checkov:
+      enabled: true
+    ast-grep:
+      enabled: true
+      rule_dirs: []
+      util_dirs: []
+      essential_rules: true
+      packages: []
+    detekt:
+      enabled: false
+    pmd:
+      enabled: false
+    phpstan:
+      enabled: false
+    psalm:
+      enabled: false
+    php_codesniffer:
+      enabled: false
+    phpmd:
+      enabled: false
+    golangci-lint:
+      enabled: false
+    revive:
+      enabled: false
+    eslint:
+      enabled: false
+    flake8:
+      enabled: false
+    rubocop:
+      enabled: false
+    buf:
+      enabled: false
+    sqlfluff:
+      enabled: false
+    prisma:
+      enabled: false
+    pylint:
+      enabled: false
+    oxc:
+      enabled: false
+    swiftlint:
+      enabled: false
+    hadolint:
+      enabled: false
+    biome:
+      enabled: false
+    gitleaks:
+      enabled: true
+    ruff:
+      enabled: false
+    languagetool:
+      enabled: false
+    circleci:
+      enabled: false
+    brakeman:
+      enabled: false
+    dotenvLint:
+      enabled: false
+    htmlhint:
+      enabled: false
+    checkmake:
+      enabled: false
+    luacheck:
+      enabled: false
+    shopifyThemeCheck:
+      enabled: false
+    regal:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns: []
