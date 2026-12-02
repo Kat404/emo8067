@@ -54,9 +54,17 @@ duplicates the author's identity and asserts a sign-off nobody asked for.
   verifier found **two blockers** in it — the `X` key was handled before
   the guard that lets a text field keep the keyboard, and the scanner
   that watches the GUI's source had been weakened — and both are fixed,
-  with the verifier's six probes (eleven tests) now in the tree. The
-  guest's keys and the docs are **T5c**; the GUI's cursor, which decides
-  where the breakpoint and the watchpoint land, is the unit after it.
+  with the verifier's six probes (eleven tests) now in the tree.
+  **T5c** closed the unit: the guest's keys reach the guest through the
+  BIOS's own door, the controller's `push_key`, and the TUI's
+  `forward_to_guest` calls that same door, so the two front ends fill the
+  guest's keyboard one way and not two. `design/DESIGN.md` is the
+  debugger's design now, and it says that the panel model is the product.
+  **The GUI unit (T18) is closed.** What is left of it: the GUI's
+  cursor, which decides where the breakpoint and the watchpoint land,
+  and the keys the two front ends must agree on and do not — the arrows
+  are the one that matters, because the TUI's takeover sends them to the
+  guest and the GUI's cursor unit is what settles it.
 
 ## Where the 2026-11-25 work is
 
@@ -451,7 +459,7 @@ the two plans above.
 ## Where the tree stands
 
 ```
-cargo nextest run --workspace            751 passed, 0 failed
+cargo nextest run --workspace            973 passed, 0 failed
 cargo clippy --workspace --all-targets   0 warnings, 0 errors
 cargo fmt --all --check                 exit 0
 python3 odd/research/verify_opcodes.py   OK: 16 rows x 16 cells
@@ -460,10 +468,17 @@ the examples' gate      85 of 85 assemble; the runner's gate pins the state
 the full capture gate  646000 captures, no disagreement; the two CD 10
                          captures among them agree with the chip on the
                          stack, the flags, the landing place and the memory
-HEAD                     90366ae (the scroll moves the cells), aff7422 (the
-                         video BIOS), 735f224 (the guest's screen), 295dbc7
-                         (the step back), d1a624f (the bounded journal);
-                         every commit is GPG-signed and none is pushed
+the front ends         the TUI (ratatui) and the GUI (egui) are two
+                         renderers of ONE panel model, in emo8067-debug,
+                         and they drive ONE controller: the machine, the
+                         breakpoints, the console, the actions and the
+                         BIOS's own door into the guest's keyboard
+HEAD                   a1ea322 (the guest's keys reach the guest through
+                         the BIOS's own door), 494e446 (the log's own claim
+                         was wrong, and the verifier measured it), 3629377
+                         (the X key waits for the text field), d56d487 (the
+                         GUI drives the machine), 8026d5d (T5a is verified);
+                         every commit is GPG-signed and every one is pushed
 ```
 
 Eight gates. Seven run in the everyday tree; the eighth is the research gate
