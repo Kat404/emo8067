@@ -290,13 +290,16 @@ impl App {
     /// What a key does.
     ///
     /// The keys are the debugger's own, and they are the TUI's: the five
-    /// function keys and the four letters. **A key the debugger does not
-    /// bind is the guest's**, the way it is in the TUI: the guest's
-    /// keyboard gets every key the debugger does not want.
+    /// function keys. The debugger's **letters** are decided by the
+    /// character, the way the TUI decides them, and they are not here:
+    /// egui delivers them as text.
+    ///
+    /// **Every other key is the guest's**, the way it is in the TUI: the
+    /// guest's keyboard gets every key the debugger does not want.
     ///
     /// The guest's screen is egui's own window and its flag lives in
-    /// egui's memory, so the `X` key is read in
-    /// [`eframe::App::logic`], where the context is.
+    /// egui's memory, so the `X` key is read where the character is read,
+    /// in [`eframe::App::logic`], where the context is.
     pub fn key(&mut self, key: egui::Key) {
         match key {
             egui::Key::F5 => self.run_to_the_next_breakpoint(),
@@ -306,11 +309,31 @@ impl App {
                 self.step();
             }
             egui::Key::F9 => self.toggle_breakpoint(),
-            egui::Key::W => self.toggle_watchpoint(),
-            egui::Key::E => self.open_edit(),
-            egui::Key::G => self.open_goto(),
             // Every other key is the guest's.
             _ => self.guest_key(key),
+        }
+    }
+
+    /// The debugger's own letter, and what it does.
+    fn letter(&mut self, letter: Letter, ctx: &egui::Context) {
+        match letter {
+            Letter::Watchpoint => self.toggle_watchpoint(),
+            Letter::Edit => self.open_edit(),
+            Letter::Goto => self.open_goto(),
+            Letter::Screen => self.toggle_screen(ctx),
+        }
+    }
+
+    /// Open the guest's screen, or close it again.
+    ///
+    /// The TUI's `x` toggles the guest's screen, and the GUI's `X` does
+    /// the same: the window is egui's own, its close button closes it,
+    /// and its flag lives in egui's memory, between the frames.
+    pub fn toggle_screen(&mut self, ctx: &egui::Context) {
+        if crate::ui::screen_window_open(ctx) {
+            crate::ui::close_screen_window(ctx);
+        } else {
+            crate::ui::open_screen_window(ctx);
         }
     }
 
@@ -330,26 +353,44 @@ impl App {
         self.debugger.push_key(scan_code, ascii);
     }
 
-    /// Put the characters into the guest's keyboard.
+    /// Put the character into the guest's keyboard.
     ///
-    /// The characters arrive as text, and the scan code is the core's own
-    /// table: the code of the key the character is on, so that a character
-    /// the shift made carries the code of the key it was made on.
+    /// The scan code is the core's own table: the code of the key the
+    /// character is on, so that a character the shift made carries the
+    /// code of the key it was made on.
     ///
-    /// A character that is not ASCII is not a keystroke, and a character
-    /// the debugger binds is the debugger's and never the guest's: the
-    /// guest's keyboard would get a character for a key the debugger
-    /// consumed.
-    fn guest_text(&mut self, text: &str) {
-        for character in text.chars() {
-            if !character.is_ascii() || is_debugger_letter(character) {
-                continue;
-            }
-            let Ok(ascii) = u8::try_from(character) else {
-                continue;
-            };
-            let scan = scan_code(ascii);
-            self.debugger.push_key(scan, ascii);
+    /// A character that is not ASCII is not a keystroke.
+    fn guest_character(&mut self, character: char) {
+        if !character.is_ascii() {
+            return;
+        }
+        let Ok(ascii) = u8::try_from(character) else {
+            return;
+        };
+        let scan = scan_code(ascii);
+        self.debugger.push_key(scan, ascii);
+    }
+
+    /// Whether a prompt is open.
+    ///
+    /// The edit and the goto are the debugger's prompts, and they are the
+    /// TUI's: they take every key while they are open, and the guest's
+    /// keyboard does not get a word of it.
+    fn prompt_is_up(&self) -> bool {
+        self.ui.edit.is_some() || self.ui.goto.is_some()
+    }
+
+    /// Put the character into the prompt that is open.
+    ///
+    /// The prompt holds the text the user is typing, and the text is the
+    /// prompt's and not the guest's.
+    fn prompt_character(&mut self, character: char) {
+        if let Some(edit) = self.ui.edit.as_mut() {
+            edit.text_mut().push(character);
+            return;
+        }
+        if let Some(goto) = self.ui.goto.as_mut() {
+            goto.text.push(character);
         }
     }
 }
@@ -378,14 +419,44 @@ fn is_function_key(key: egui::Key) -> bool {
     )
 }
 
-/// The letters the debugger binds, and that never reach the guest.
+/// The debugger's own letters, and what each of them does.
 ///
-/// The debugger's own letters are the TUI's: `w` is the watchpoint, `e`
-/// the edit, `g` the goto and `x` the guest's screen. A letter the
-/// debugger binds is the debugger's and not the guest's: the guest's
-/// keyboard would get a character for a key the debugger consumed.
-fn is_debugger_letter(character: char) -> bool {
-    matches!(character, 'w' | 'e' | 'g' | 'x')
+/// The letters are the TUI's, and the TUI decides them by the
+/// **character**: `w` is the watchpoint, `e` the edit, `g` the goto and
+/// `x` the guest's screen. A shifted letter is another character and
+/// another key: it is the guest's, the way it is in the TUI.
+///
+/// **The list is the one the whole GUI keeps.** The keymap and the text
+/// path are both derived from it, so a letter the debugger binds cannot
+/// be one thing here and another there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Letter {
+    /// The watchpoint on the byte under the memory cursor.
+    Watchpoint,
+    /// The edit of the register, the flag or the byte under the cursor.
+    Edit,
+    /// The goto to an address.
+    Goto,
+    /// The guest's screen.
+    Screen,
+}
+
+impl Letter {
+    /// Every letter, and what it does.
+    const ALL: [(char, Letter); 4] = [
+        ('w', Letter::Watchpoint),
+        ('e', Letter::Edit),
+        ('g', Letter::Goto),
+        ('x', Letter::Screen),
+    ];
+
+    /// The letter's action, when the character is one of the debugger's.
+    fn of(character: char) -> Option<Letter> {
+        Self::ALL
+            .iter()
+            .find(|(letter, _)| *letter == character)
+            .map(|(_, letter)| *letter)
+    }
 }
 
 /// The scan code and the ASCII character of a key.
@@ -480,26 +551,29 @@ impl eframe::App for App {
                     if typing && !is_function_key(key) {
                         continue;
                     }
-                    // The guest's screen is a window of egui's own, and its
-                    // flag lives in egui's memory: it is the one action
-                    // that needs the context. The TUI's `x` toggles it, and
-                    // the GUI's `X` does the same.
-                    if key == egui::Key::X {
-                        let open = crate::ui::screen_window_open(ctx);
-                        if !open {
-                            crate::ui::open_screen_window(ctx);
-                        } else {
-                            crate::ui::close_screen_window(ctx);
-                        }
-                        continue;
-                    }
                     self.key(key);
                 }
                 egui::Event::Text(text) => {
                     if typing {
                         continue;
                     }
-                    self.guest_text(&text);
+                    for character in text.chars() {
+                        // The text is the prompt's when a prompt is up: the
+                        // user is typing into it, and the guest's keyboard
+                        // does not get a word of it.
+                        if self.prompt_is_up() {
+                            self.prompt_character(character);
+                            continue;
+                        }
+                        // The debugger's own letters are decided by the
+                        // character, the way the TUI decides them: a
+                        // shifted letter is the guest's.
+                        if let Some(letter) = Letter::of(character) {
+                            self.letter(letter, ctx);
+                            continue;
+                        }
+                        self.guest_character(character);
+                    }
                 }
                 _ => {}
             }
