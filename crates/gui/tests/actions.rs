@@ -70,9 +70,13 @@ fn the_panels_the_gui_draws_are_the_panels_of_the_machine_that_moved() {
 /// Every key the GUI takes is the controller's action.
 ///
 /// The keys are the TUI's own, and the state they move is the
-/// controller's: the step, the step back, the breakpoint and the
-/// watchpoint all land on the one controller's machine and on its
-/// counters.
+/// controller's: the step, the step back and the breakpoint all land on
+/// the one controller's machine and on its counters.
+///
+/// The debugger's **letters** are not keys here: they are decided by the
+/// character, the way the TUI decides them, and they are driven through
+/// the window's own loop — `crates/gui/tests/guest_keys.rs` and
+/// `crates/gui/tests/prompts_and_letters.rs` cover them.
 #[test]
 fn every_key_reaches_the_one_controller() {
     let mut app = app();
@@ -101,14 +105,6 @@ fn every_key_reaches_the_one_controller() {
         app.debugger.breakpoints.breakpoints().len(),
         1,
         "`F9` set it on the controller's breakpoints"
-    );
-
-    // `W` puts a watchpoint on the controller's watchpoints.
-    app.key(egui::Key::W);
-    assert_eq!(
-        app.debugger.breakpoints.watchpoints().len(),
-        1,
-        "`W` set it on the controller's watchpoints"
     );
 }
 
