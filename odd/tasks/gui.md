@@ -203,6 +203,61 @@ that: "That is the main UI lesson to invert" (§4.2).
 
 ## Log
 
+- **L11 (2026-12-01).** **T5c is in: the guest's keys reach the guest, and the
+  docs moved with it.** The GUI unit is closed.
+  - **The door is the BIOS's, and it is one.** The keystroke goes into the
+    keyboard buffer the BIOS keeps in its data area, with the scan code
+    of the IBM PC's set 1 and the ASCII character the guest reads —
+    **never a write to the machine's memory to fake a keystroke** (S9).
+    The door is the controller's new `push_key`, and the TUI's
+    `forward_to_guest` calls that same door instead of the machine's, so
+    the two front ends fill the guest's keyboard one way and not two.
+  - **The GUI's rule is the TUI's**: a key the debugger does not bind is
+    the guest's. The characters arrive as egui's text events and each
+    ASCII character is the guest's, with the core's own scan code, so a
+    shifted character carries the code of the key it was made on. The
+    special keys are the TUI's table mirrored, and every constant comes
+    from the core. A key the set has no code for is skipped, as the TUI
+    skips it: it would reach the guest as a NUL the guest cannot tell
+    from a real one.
+  - **The RED and the GREEN.** The new test fails four of four at the
+    baseline — the keystroke is not waiting in the BIOS's buffer, the
+    character does not carry the set 1 scan code, the guest's `INT 16h`
+    reads no scan code, and the debugger's own key did not even reach the
+    debugger, because the old `logic` took only the first key of a frame.
+    Four of four pass now, and they observe the door **the way the guest
+    does**: the buffer's ASCII and scan code at `0040:001E` and `001F`,
+    the **tail advanced** — which a hand-written buffer would not do —
+    and the guest's `INT 16h` reading `AH` as the scan code and `AL` as
+    the character.
+  - **The PRESERVE.** The suite is **973 passed and 0 failed**, the
+    verifier's six probe files still pass unedited, the TUI's suite is
+    untouched and passes unedited, and the core, the assembler and the
+    CLI are not touched at all (S12).
+  - **The docs (S13).** `design/DESIGN.md` is the debugger's design now:
+    it gained the section that says **the panel model is the product**
+    — ratatui and egui are two renderers of it — and the section that
+    draws the window's shape, and the TUI's own sections are kept,
+    because they are still true. The handoff's "Where the tree stands"
+    carries the second front end.
+  - **The keys the two front ends must agree on and do not.** In the GUI,
+    `q`, `?`, `1`–`5`, `b`, `:`, `Tab`, `Esc`, the arrows and `PageUp`
+    and `PageDown` reach the guest, because the GUI binds none of them:
+    it has no panes, no focus and no windows. Most of that follows from
+    what the GUI is; **the arrows are the one that matters**, because
+    the TUI's takeover sends them to the guest precisely because the
+    guest wants them most. The GUI's cursor is what settles it.
+  - **Two advisories the writer raised himself, and they are the shape's
+    price.** The keymap binds the debugger's **keys** while the text
+    path excludes its **characters**, so a fifth debugger letter would
+    have to be added to both lists; and shift+letter does both in the
+    GUI — the watchpoint *and* the guest's character — where the TUI
+    gives only the guest's character. The second is the previous unit's
+    keys probe holding the shape: it pins the `egui::Key::W` arm, so the
+    keymap could not be folded into one list without breaking it. **A
+    probe of one unit dictating the shape of the next** is the pattern
+    to watch, and it is now twice on the record.
+
 - **L10 (2026-12-01).** **T5b is in: the GUI drives the machine.**
   - **The gap T5a left.** The GUI could draw the panels and nothing else:
     no step, no breakpoint, no edit, no goto, no console. It held the
