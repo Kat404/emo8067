@@ -651,16 +651,25 @@ fn edit_prompt(ui: &mut egui::Ui, app: &mut App) {
     let mut text = edit.text().to_string();
     let mut commit = false;
     let mut cancel = false;
+    let mut field = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).color(theme::TEXT_SECONDARY));
-        ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .id_salt("edit")
-                .desired_width(160.0),
+        field = Some(
+            ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .id_salt("edit")
+                    .desired_width(160.0),
+            ),
         );
         commit = ui.button("commit").clicked();
         cancel = ui.button("cancel").clicked();
     });
+    // The prompt takes the keyboard the moment it is up: the keys go to
+    // the field, and not to the guest. The TUI's prompts are modal, and
+    // this one is too.
+    if let Some(field) = field {
+        field.request_focus();
+    }
     // The text goes back into the prompt every frame: the widget edits a
     // copy, and the copy is the prompt's. A copy that went back only when
     // the prompt was committed would lose what was typed.
@@ -683,16 +692,24 @@ fn goto_prompt(ui: &mut egui::Ui, app: &mut App) {
     let mut text = goto.text.clone();
     let mut go = false;
     let mut cancel = false;
+    let mut field = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new("goto").color(theme::TEXT_SECONDARY));
-        ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .id_salt("goto")
-                .desired_width(160.0),
+        field = Some(
+            ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .id_salt("goto")
+                    .desired_width(160.0),
+            ),
         );
         go = ui.button("go").clicked();
         cancel = ui.button("cancel").clicked();
     });
+    // The prompt takes the keyboard the moment it is up: the keys go to
+    // the field, and not to the guest.
+    if let Some(field) = field {
+        field.request_focus();
+    }
     // The address goes back into the prompt every frame: the widget edits
     // a copy, and the copy is the prompt's.
     if let Some(goto) = app.ui.goto.as_mut() {
