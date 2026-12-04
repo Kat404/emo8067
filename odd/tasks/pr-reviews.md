@@ -16,9 +16,9 @@ Source: the audit comment's must-fix 2. `crates/tui/src/app.rs` `forward_to_gues
 Acceptance: with eight stale keys queued, a further keystroke is not lost without a signal: the user is told, and the guest is not lied to. The test goes through `forward_to_guest`'s public surface and asserts the signal.
 Check: `cargo nextest run --workspace`.
 
-**S3 — keys typed while the guest is stopped are not delivered later (PR #2).**
-Source: the audit comment's must-fix 3; the maintainer's decision: "Reenviar solo con la máquina corriendo". `crates/tui/src/app.rs` forwards unbound keys even when the machine is not running, so browsing the disassembly with `a s d f` leaves four keystrokes the guest reads on its first `INT 16h`.
-Acceptance: keys are forwarded only while the machine is running. The choice is recorded where S18 and `design/DESIGN.md` state the forwarding rule.
+**S3 — keys typed while the guest is not asking for one are not delivered (PR #2).**
+Source: the audit comment's must-fix 3; the maintainer's decision: "Reenviar solo con la máquina corriendo"; and CodeRabbit's thread `4804194476` on this document, which found that "started and not finished" still lets a browsing key through after the first step. The maintainer's decision of 2026-12-04, verbatim: "Solo cuando el guest pide una tecla".
+Acceptance: a key is forwarded only while the guest is asking for one — the machine sits at the BIOS keyboard's entry `F400:01C0` with nothing waiting in the buffer. A key typed while browsing the listing never reaches the buffer, before or after the first step. The rule is recorded where S18, `design/DESIGN.md` and `odd/HANDOFF.md` state the forwarding rule.
 Check: `cargo nextest run --workspace`.
 
 **S4 — the keyboard unit's tests and documents say what is true (PR #2).**
@@ -106,6 +106,16 @@ The maintainer's decisions: "Sí, rebase y force-push a ambos remotos" and "Sí,
 Acceptance: after the last unit of a pull request, the branches above it are rebased onto it, every branch is pushed to GitHub (`origin`) and Codeberg, and every CodeRabbit thread of that pull request is answered with the commit that corrects it — or with the reason it was skipped — and marked resolved.
 Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 
+**S21 — the takeover does not forward the debugger's execution keys (PR #2).**
+Source: CodeRabbit's thread `4804194464` (Major) on `crates/tui/src/app.rs:533`; the maintainer's decision, verbatim: "En la toma, las teclas de ejecución no se reenvían". In the takeover every key was forwarded, so `F8` stepped the machine and then wrote a keystroke into the guest's buffer, and that write threw the journal's records away: the next `F6` could not undo the step, and a second `F6` deleted what was left.
+Acceptance: in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded; characters and arrows still reach the guest, and `Ctrl-C` still quits. Repeated rewinds work while the takeover is open. The documents that state the takeover's rule say what the code does.
+Check: `cargo nextest run --workspace`.
+
+**S22 — the malformed-layout tests cannot pass on an ordinary empty buffer (PR #2).**
+Source: CodeRabbit's thread `4804194457` on `crates/core/tests/verify_keyboard.rs:298-344`. The size loop never queued a key, so each case reported empty because the buffer started empty, and removing the size validation would not have changed the results; most malformed-offset cases set the head and the tail equal, which the read path treats as empty.
+Acceptance: a key is queued before one layout field is corrupted; each invalid layout asserts that the service reports empty and that `push_key` returns `false`; `0x0012` stays as a valid control that still returns the queued key.
+Check: `cargo nextest run --workspace`.
+
 ## Tasks
 
 | ID | Spec | Route | Status | Commit |
@@ -131,6 +141,9 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 | T19 | S18 | inline | pending | — |
 | T20 | S19 | inline | pending | — |
 | T21 | S20 (PR #3) | inline | pending | — |
+| T22 | S3 (amended) | delegated (gentle-ai-worker) | pending | — |
+| T23 | S21 | delegated (gentle-ai-worker) | pending | — |
+| T24 | S22 | delegated (gentle-ai-worker) | pending | — |
 
 ## Log
 
@@ -163,3 +176,11 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 **L10** — follow-ups the verifier found, 2026-12-04. All six were reproduced identically at the baseline `1d8a01c`, so none is T3's defect, and none is in the sixty-five findings this plan was cut from: (1) closing the takeover with `x` or `Esc` also delivers that key to a running guest; (2) while the help or the goto prompt is open in the takeover `Ctrl-C` is swallowed, so "`Ctrl-C` is the way out" holds only with no prompt open — worth its own unit, because A1 made `Ctrl-C` the only exit; (3) `q` in the takeover of a machine that takes no keys neither quits nor arrives, and the status bar's hint covers it; (4) a budget spent at the keyboard's entry with a key waiting returns `0`, which is what `odd/tasks/headless-runner.md` says; (5) `odd/tasks/tui.md:916` and `odd/HANDOFF.md:270` still say "`q` quits" unqualified, in dated history; (6) `odd/tasks/video-bios.md:643` is still accurate.
 
 **L11** — the second writer, 2026-12-04. `feat/gui` moved to `b2814e8` (`test(gui): the X key toggles the guest's screen`) and `feat/ci` to `8b041ac` (`docs: T4 is covered by the pull requests' review plan`): another session is working from this same document on PRs #5 and #3. `feat/bios-keyboard` and `feat/graphics-modes` have not moved. **T4 is therefore narrowed**: this plan lands only PR #2's batch on `feat/bios-keyboard` — a branch nobody else touches — and answers and resolves PR #2's CodeRabbit thread; the rebase and force-push of the upper branches is not done, because it would overwrite that session's commits.
+
+**L12** — CodeRabbit re-reviewed PR #2, 2026-12-04, after `c27ba52` landed on both remotes. Thread `4789826128` is marked addressed and resolved. Three new threads, and this plan's answer to each:
+
+- `4804194457` (Minor, `crates/core/tests/verify_keyboard.rs:298-344`) — the malformed-layout tests pass on an ordinary empty buffer, because the size loop never queued a key and most malformed-offset cases set the head and the tail equal. **T24**, spec **S22**. Test quality, corrected without a decision.
+- `4804194464` (**Major**, `crates/tui/src/app.rs:533`) — in the takeover the debugger's execution keys were forwarded, and each successful `push_key` threw the journal's records away, so a repeated rewind broke. The maintainer's decision, verbatim: *"En la toma, las teclas de ejecución no se reenvían"*. **T23**, spec **S21**.
+- `4804194476` (**Major**, `odd/tasks/pr-reviews.md:113`) — `the_guest_is_running` excluded only the state before the first step, so a key typed while browsing still reached the guest afterwards. The maintainer's decision, verbatim: *"Solo cuando el guest pide una tecla"* — the machine sits at the BIOS keyboard's entry `F400:01C0` with nothing waiting. **T22**, and **S3 is amended** to say it.
+
+T1's journal choice stands; the takeover's forwarding of the execution keys is what made it visible, and T23 removes that.
