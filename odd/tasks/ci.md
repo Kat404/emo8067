@@ -131,6 +131,11 @@ What the workflow adds over the hand run, and nothing else:
   behaviour in one slice -- but the **context backstop** does: this
   session's parent context is long, and T4 is the next bounded unit to
   keep thin. The parent owns the commits.
+  **Status: superseded by `odd/tasks/pr-reviews.md`.** The CodeRabbit
+  review of the open pull requests covered the same ground with more
+  detail and with the maintainer's decisions: its S16 is A1, its S17 is
+  A10 and A11, and its S18 is A2 to A9. That plan is the record of
+  record for the work, and this task is closed as covered by it.
 
 ## Log
 
