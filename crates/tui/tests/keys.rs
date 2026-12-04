@@ -762,7 +762,8 @@ fn the_refusal_says_that_a_bulk_write_threw_the_history_away() {
 /// A key the TUI binds to a debugger command is the debugger's, and every
 /// other key goes to the guest's keyboard buffer. When the guest's screen
 /// has the focus — the takeover the `x` key gives it — the keys go to the
-/// guest instead, all of them but the TUI's quit keys.
+/// guest instead, all of them but `Ctrl-C`: `q` and `:` are the guest's
+/// keys there.
 #[test]
 fn s18_the_tui_forwards_the_keys_to_the_guest() {
     let mut app = app_of("keys-to-guest", "org 100h\nnop\nnop\nhlt\n");
@@ -805,13 +806,14 @@ fn s18_the_tui_forwards_the_keys_to_the_guest() {
         "the key reached the guest's keyboard once"
     );
 
-    // And the quit keys are the TUI's own, in every mode.
+    // And in the takeover `q` is the guest's key: a guest reading a line of
+    // text needs that letter.
     press(&mut app, &[KeyCode::Char('q')]);
-    assert!(app.quit, "the user asked to quit");
+    assert!(!app.quit, "and q does not quit in the takeover");
     assert_eq!(
         app.cpu.keys_waiting(),
-        3,
-        "and the quit key did not reach the guest"
+        4,
+        "the key reached the guest's keyboard"
     );
 }
 

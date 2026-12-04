@@ -123,7 +123,7 @@ pub const KEYS: [&str; 25] = [
     "4    the flags",
     "5    the stack (5 again closes it)",
     "b    the conditions (b again closes it)",
-    ":    the console (: again closes it)",
+    ":    the console (not in the screen)",
     "e    edit the value under the cursor",
     "g    jump to an address, label, segment",
     "w    a watchpoint at the cursor",
@@ -135,7 +135,7 @@ pub const KEYS: [&str; 25] = [
     "Backspace erase the last character",
     "Esc  cancel the edit, close a window",
     "?    helps (? again closes it)",
-    "q    quits",
+    "q    quits, or Ctrl-C in the screen",
 ];
 
 /// The glyph of a breakpoint.
@@ -1241,7 +1241,12 @@ fn status(app: &App, frame: &mut Frame, area: Rect) {
         );
         return;
     }
-    let hints = "q quits · ? helps";
+    // In the takeover `q` is the guest's key, so the way out is `Ctrl-C`.
+    let hints = if app.screen_open {
+        "Ctrl-C quits · ? helps"
+    } else {
+        "q quits · ? helps"
+    };
     let numbers = format!(
         "IP {:04X} · STEP {} · BREAK {} · WATCH {}",
         app.cpu.regs.ip,

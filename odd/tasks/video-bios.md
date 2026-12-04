@@ -238,6 +238,14 @@ registers with no state of its own.
     step budget still bounds the run and the TUI still gets its turn between
     steps. The wait never spins inside a single step. The 646 000-capture
     gate is the judge of the shape (L2).
+  - **A long wait costs the rewind journal its earlier records.** Every step
+    of the wait re-enters the service at the same address, and each of those
+    steps is a record the journal keeps; a run that spends a whole budget
+    waiting for a key fills the journal with retries at `F400:01C0` and the
+    oldest records are dropped to make room. `F6` can then rewind through
+    the wait, but not back to the state the machine was in before it began.
+    This is a limit of the journal's bound and it is left as it is: the
+    journal's policy is not this unit's to change.
 - **S17** — `AH = 01h` never waits. With an empty buffer it sets ZF = 1 and
   returns; with a keystroke it sets ZF = 0 and returns the pair **without**
   removing the keystroke, and the next `AH = 00h` returns the same one. The
@@ -253,16 +261,26 @@ registers with no state of its own.
     good, takes no keys, so browsing the listing never leaves keystrokes
     waiting in the buffer. **When the guest's screen has the focus — the
     takeover the `x` key gives it — the keys reach the guest as well, all
-    of them but the TUI's quit keys.** The takeover **adds** the guest's
-    keys, it does not take the debugger's away: the design document says
-    the debugger's own keys keep working while the takeover is open
-    (`design/DESIGN.md:90`-`:99`) and the tree's own tests pin it. The
-    arrows are the guest's most wanted key: `snake.asm` reads `48h`, `4Bh`,
-    `4Dh` and `50h`.
+    of them but `Ctrl-C`.** `q` and `:` are the guest's keys in the
+    takeover: a guest reading a line of text needs the first, and a console
+    opened behind the guest's back would swallow every key after it, so
+    the console is reached by closing the takeover first (`x` or `Esc`).
+    Outside the takeover `q` quits and `:` opens the console, as before.
+    The takeover **adds** the guest's keys, it does not take the
+    debugger's away: the design document says the debugger's own keys keep
+    working while the takeover is open (`design/DESIGN.md:90`-`:99`) and
+    the tree's own tests pin it. The arrows are the guest's most wanted
+    key: `snake.asm` reads `48h`, `4Bh`, `4Dh` and `50h`.
   - **The headless runner takes the keys from a script** on the command line
     (`--keys`), and it feeds the script as the guest consumes it, so a
     script longer than the buffer works. With no script the runner has no
     keyboard at all, and the guest waits (S16).
+  - **A budget spent while the guest waits has an exit code of its own.**
+    The runner ends with `0` when the program halted, `1` when the run
+    failed, `2` when the command line is wrong, and `3` when the step
+    budget ran out while the guest was waiting for a key. The machine
+    waits at the keyboard's own entry with nothing in the buffer, so the
+    case is told from a program that ended.
 - **S19** — The core's one door: a keystroke goes into the BIOS data area's
   buffer, and the BIOS reads it from there. The BIOS module owns the
   buffer's layout, so the door it offers is the pair of the scan code and
@@ -272,8 +290,8 @@ registers with no state of its own.
 - **S20** — The recorded states move. The programs that ask the BIOS for a
   key now run past it, and the ones that wait for a key that never comes end
   with the step budget spent ("step budget exhausted"), which is not a
-  failure. The recorded states are this project's own (S9), so they are
-  recorded again.
+  failure: it is the exit code `3` of S18. The recorded states are this
+  project's own (S9), so they are recorded again.
 - **S21** — The help and the docs move with the change: the CLI's `--keys`
   option is in the CLI's own help, and the TUI's help says which keys reach
   the guest.

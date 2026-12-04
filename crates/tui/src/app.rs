@@ -132,8 +132,8 @@ const HALTED: &str = "the machine is halted";
 ///
 /// The handler binds these, and the help names them: a key that is bound
 /// and not named is a key the user does not know about. The quit shortcut
-/// `Ctrl-C` is bound and not named: it is a shortcut and not a key of
-/// the screen.
+/// `Ctrl-C` is bound and named beside `q`: it is a shortcut and not a key
+/// of the screen.
 pub const BOUND_KEYS: [&str; 28] = [
     "F5",
     "F6",
@@ -445,17 +445,19 @@ impl App {
             self.console_key(key);
             return;
         }
-        // The quit keys are the TUI's own, in every mode: they quit, and
-        // they never reach the guest.
+        // And the takeover has the focus: the keyboard is the guest's.
+        let takeover = self.screen_open;
+        // The quit keys are the TUI's own. `q` quits, and so does `Ctrl-C`
+        // — and in the takeover `q` is the guest's key instead, for a guest
+        // reading a line of text needs that letter, and `Ctrl-C` is the way
+        // out.
         let quitting = match key.code {
-            KeyCode::Char('q') => true,
+            KeyCode::Char('q') => !takeover,
             KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
             _ => false,
         };
-        // And the takeover has the focus: the keyboard is the guest's.
-        let takeover = self.screen_open;
         match key.code {
-            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('q') if !takeover => self.quit = true,
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Char('1') => self.take_listing(),
@@ -464,7 +466,10 @@ impl App {
             KeyCode::Char('4') => self.focus = Focus::Flags,
             KeyCode::Char('5') => self.toggle_stack(),
             KeyCode::Char('b') => self.toggle_conditions(),
-            KeyCode::Char(':') => self.toggle_console(),
+            // The console is not opened in the takeover: `:` is the guest's
+            // key there, and closing the takeover is how the console is
+            // reached.
+            KeyCode::Char(':') if !takeover => self.toggle_console(),
             KeyCode::Char('x') => self.toggle_screen(),
             KeyCode::Char('e') => self.open_edit(),
             KeyCode::Char('g') => self.open_goto(),
@@ -491,8 +496,8 @@ impl App {
             _ if !takeover => self.forward_to_guest(key),
             _ => {}
         }
-        // And in the takeover the keys go to the guest, all of them but the
-        // quit keys: in that mode the user is typing to the guest, and the
+        // And in the takeover the keys go to the guest, all of them but
+        // `Ctrl-C`: in that mode the user is typing to the guest, and the
         // arrows are the guest's most wanted key.
         if takeover && !quitting {
             self.forward_to_guest(key);

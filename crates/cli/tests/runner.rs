@@ -553,3 +553,37 @@ fn the_keys_option_leaves_a_program_that_asks_for_no_key_alone() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A run that spends its step budget while the guest waits for a key is
+/// neither a success nor a failure: it has an exit code of its own.
+#[test]
+fn a_run_that_spends_its_budget_waiting_for_a_key_has_its_own_exit_code() {
+    let dir = scratch("budget-waiting");
+    let source = dir.join("program.asm");
+    // A program that asks for a key that never comes.
+    std::fs::write(&source, "org 100h\nmov ah, 0\nint 16h\nhlt\n").unwrap();
+
+    let (out, err, code) = run(&["run", "--max", "5", source.to_str().unwrap()]);
+    assert_eq!(
+        code, 3,
+        "the budget ran out while the guest waited for a key: {out}{err}"
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A run that spends its budget without waiting for a key is still a
+/// success: only the wait has a code of its own.
+#[test]
+fn a_run_that_spends_its_budget_without_waiting_for_a_key_is_still_a_success() {
+    let dir = scratch("budget-spinning");
+    let source = dir.join("program.asm");
+    // A program that never stops and never asks for a key.
+    std::fs::write(&source, "org 100h\nagain:\njmp again\n").unwrap();
+
+    let (out, _err, code) = run(&["run", "--max", "10", source.to_str().unwrap()]);
+    assert_eq!(code, 0, "the guest was not waiting for a key: {out}");
+    assert!(out.contains("step budget exhausted"), "{out}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

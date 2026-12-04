@@ -147,10 +147,10 @@ fn s18_in_the_takeover_the_keys_go_to_the_guest() {
     );
 }
 
-/// S18 - the quit keys are the TUI's own, in every mode: they never reach
-/// the guest.
+/// S18 - the quit keys: `q` quits outside the takeover and is the guest's
+/// inside it, and `Ctrl-C` quits in every mode and never reaches the guest.
 #[test]
-fn s18_the_quit_keys_never_reach_the_guest() {
+fn s18_q_quits_outside_the_takeover_and_is_the_guests_inside_it() {
     let mut app = app_of("quit", "org 100h\nhlt\n");
     press(&mut app, &[KeyCode::Char('q')]);
     assert!(app.quit, "the user asked to quit");
@@ -160,16 +160,57 @@ fn s18_the_quit_keys_never_reach_the_guest() {
         "and the quit key did not reach the guest"
     );
 
-    let mut app = app_of("quit-takeover", "org 100h\nhlt\n");
+    // In the takeover `q` is the guest's key: a guest reading a line of
+    // text needs that letter, and `Ctrl-C` is the way out.
+    let mut app = app_of("quit-takeover", "org 100h\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "the machine is running");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(!app.quit, "and q does not quit in the takeover");
+    assert_eq!(app.cpu.keys_waiting(), 1, "it is the guest's key");
+    assert_eq!(
+        at_head(&app),
+        (b'q', 0x10),
+        "and it carries the set 1 scan code of 'q'"
+    );
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app.quit, "the user asked to quit with Ctrl-C");
     assert_eq!(
         app.cpu.keys_waiting(),
-        0,
+        1,
         "and the quit key did not reach the guest either"
     );
+}
+
+/// S18 - in the takeover `:` is the guest's key: the console is not opened
+/// there, and closing the takeover is how the console is reached.
+#[test]
+fn s18_in_the_takeover_the_console_key_is_the_guests() {
+    let mut app = app_of("takeover-console", "org 100h\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "the machine is running");
+    press(&mut app, &[KeyCode::Char('x')]);
+    assert!(app.screen_open, "the takeover is open");
+
+    press(&mut app, &[KeyCode::Char(':')]);
+    assert!(
+        !app.console_open,
+        "the console does not open in the takeover"
+    );
+    assert_eq!(app.cpu.keys_waiting(), 1, "the key is the guest's");
+    assert_eq!(
+        at_head(&app),
+        (b':', 0x27),
+        "and it carries the set 1 scan code of ':'"
+    );
+
+    // And closing the takeover gives the console back.
+    press(&mut app, &[KeyCode::Char('x')]);
+    assert!(!app.screen_open, "the takeover is closed");
+    press(&mut app, &[KeyCode::Char(':')]);
+    assert!(app.console_open, "and the console opens outside it");
 }
 
 /// S18 - the takeover keeps the debugger's own keys: the tree's own

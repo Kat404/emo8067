@@ -48,11 +48,12 @@ door, the TUI's forwarding and the runner's `--keys` script. Branch
   budget still bounds the run. `AH = 01h` never waits and never removes.
 - **The keys come from the host.** The TUI forwards the terminal's keys —
   a key the debugger binds is the debugger's, and in the takeover every
-  key but the two quit keys reaches the guest as well, without taking the
-  debugger's keys away. The headless runner takes a script: `--keys
-  SCRIPT`, where the text is the keys and `\n`, `\r`, `\e`, `\b`, `\t`,
-  `\\`, `\up`, `\down`, `\left` and `\right` name the ones a character
-  cannot.
+  key but `Ctrl-C` reaches the guest as well, without taking the
+  debugger's keys away: `q` and `:` are the guest's keys there, and the
+  console is reached by closing the takeover first. The headless runner
+  takes a script: `--keys SCRIPT`, where the text is the keys and `\n`,
+  `\r`, `\e`, `\b`, `\t`, `\\`, `\up`, `\down`, `\left` and `\right` name
+  the ones a character cannot.
 - **The tree is 821 passed, 0 failed**, the clippy run is clean in every
   crate, `cargo fmt --all --check` exits 0, and the full gate over all
   646 000 captures passes with no family added.

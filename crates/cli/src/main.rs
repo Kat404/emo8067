@@ -17,8 +17,8 @@ use std::process::ExitCode;
 use emo8067_asm::disasm;
 use emo8067_asm::program::{self, Error};
 use emo8067_core::bios::{
-    SCAN_BACKSPACE, SCAN_DOWN, SCAN_ENTER, SCAN_ESCAPE, SCAN_LEFT, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
-    scan_code,
+    ENTRY_SEGMENT, KEYBOARD_ENTRY_OFFSET, SCAN_BACKSPACE, SCAN_DOWN, SCAN_ENTER, SCAN_ESCAPE,
+    SCAN_LEFT, SCAN_RIGHT, SCAN_TAB, SCAN_UP, scan_code,
 };
 use emo8067_core::flags::{AF, CF, DF, Flags, IF, OF, PF, SF, TF, ZF};
 use emo8067_core::regs::{Reg8, Reg16, Seg};
@@ -26,6 +26,11 @@ use emo8067_core::{Cpu, StopReason};
 
 /// The size of a page of memory, in bytes.
 const PAGE: usize = 4096;
+
+/// The exit code of a run that spent its step budget while the guest was
+/// waiting for a key: `0` is success, `1` is a failed run and `2` is a
+/// command line the runner cannot read.
+const EXIT_WAITING_FOR_A_KEY: u8 = 3;
 
 /// How many pages of memory there are.
 const PAGES: usize = (1 << 20) / PAGE;
@@ -58,6 +63,12 @@ DISASM OPTIONS:
     --count N          how many instructions to list   (default: all of them)
     --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)
     --include DIR      look for includes in DIR        (repeatable)
+
+EXIT CODES:
+    0  the program halted
+    1  the run failed
+    2  the command line is wrong
+    3  the step budget ran out while the guest waited for a key
 ";
 
 fn main() -> ExitCode {
@@ -342,8 +353,21 @@ fn run_command(args: &[String]) -> Result<ExitCode, String> {
     if let Some((addr, len)) = dump {
         hexdump(&cpu, addr, len);
     }
+    // A budget that ran out while the guest was waiting for a key is not a
+    // failure and not a success either: it has an exit code of its own, for
+    // a caller that has to tell a program that ended from one that is still
+    // asking for a key. The machine waits at the keyboard's own entry with
+    // nothing in the buffer.
+    let waiting_for_a_key = failure.is_none()
+        && executed >= max
+        && !cpu.halted
+        && cpu.regs.segment(Seg::Cs) == ENTRY_SEGMENT
+        && cpu.regs.ip == KEYBOARD_ENTRY_OFFSET
+        && cpu.keys_waiting() == 0;
     Ok(if failure.is_some() {
         ExitCode::FAILURE
+    } else if waiting_for_a_key {
+        ExitCode::from(EXIT_WAITING_FOR_A_KEY)
     } else {
         ExitCode::SUCCESS
     })

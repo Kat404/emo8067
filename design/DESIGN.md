@@ -96,13 +96,17 @@ open — the machine still runs, still steps and still halts. The keys that
 act on the listing do not: the takeover holds the whole screen and the
 listing's cursor is not on it, and a cursor nobody can see is not one to
 move or to set a breakpoint at. The takeover **adds** the guest's keys and
-does not take the debugger's away: every key but the quit keys reaches the
+does not take the debugger's away: every key but `Ctrl-C` reaches the
 guest's keyboard, the arrows most of all, for the guest is the one that
-wants them. The guest's keys reach a guest that is **running**: a machine
-that has not started, or one that has stopped for good, takes no keys, so
-browsing the listing never leaves keystrokes waiting in the buffer. The
-page carries the cursor the machine's BIOS set, and the
-cursor is drawn where the BIOS says it is.
+wants them. `q` and `:` are the guest's keys in the takeover — a guest
+reading a line of text needs the first, and a console opened behind the
+guest's back would swallow every key after it — so the console is reached
+by closing the takeover first, and `Ctrl-C` is the way out of it. Outside
+the takeover `q` quits and `:` opens the console. The guest's keys reach a
+guest that is **running**: a machine that has not started, or one that has
+stopped for good, takes no keys, so browsing the listing never leaves
+keystrokes waiting in the buffer. The page carries the cursor the machine's
+BIOS set, and the cursor is drawn where the BIOS says it is.
 
 ## Surfaces
 
