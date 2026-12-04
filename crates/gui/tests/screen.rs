@@ -9,7 +9,8 @@ use emo8067_core::Cpu;
 use emo8067_debug::panels::{Panels, Ui};
 use emo8067_gui::app::App;
 use emo8067_gui::ui::{
-    Screen, screen, screen_texture, screen_window, screen_window_id, text_cells, window,
+    Screen, screen, screen_texture, screen_window, screen_window_id, screen_window_open,
+    text_cells, window,
 };
 
 /// The segment the text page lives in.
@@ -74,6 +75,31 @@ fn headless_frames(
         output.drop_without_applying_deltas();
     }
     frames
+}
+
+/// Run a frame with the given events, the way the window's own loop runs
+/// them: the keys are read in `App::logic`, before the frame is drawn.
+fn press(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
+    let mut raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(960.0, 640.0),
+        )),
+        predicted_dt: 1.0,
+        ..egui::RawInput::default()
+    };
+    raw.events = events;
+    let mut frame = eframe::Frame::_new_kittest();
+    let output = ctx.run_ui(raw, |ui| {
+        <App as eframe::App>::logic(app, ui.ctx(), &mut frame);
+        window(ui, app);
+    });
+    output.drop_without_applying_deltas();
+}
+
+/// The event of some text that was typed.
+fn text(text: &str) -> egui::Event {
+    egui::Event::Text(text.to_string())
 }
 
 /// The guest's grid, as the biggest galley on the screen.
@@ -309,6 +335,30 @@ fn the_guest_s_screen_window_can_be_closed() {
         !drawn(&frames[1]),
         "and nothing of it is drawn once the window is closed"
     );
+}
+
+/// The `X` key toggles the guest's screen, the way the TUI's `x` does.
+///
+/// The key opens the window and closes it again: a key that only opens
+/// leaves the user with no key to close the guest's screen with, and the
+/// TUI's `x` toggles.
+#[test]
+fn the_x_key_toggles_the_guest_s_screen() {
+    let mut app = App::new(None).expect("the machine is empty");
+    let ctx = egui::Context::default();
+
+    // The window is closed, so that the key can open it.
+    ctx.memory_mut(|memory| memory.data.insert_temp(screen_window_id(), false));
+    assert!(!screen_window_open(&ctx), "the screen window is closed");
+
+    press(&ctx, &mut app, vec![text("x")]);
+    assert!(
+        screen_window_open(&ctx),
+        "the key opened the guest's screen"
+    );
+
+    press(&ctx, &mut app, vec![text("x")]);
+    assert!(!screen_window_open(&ctx), "and the key closed it again");
 }
 
 /// The texture is kept while the picture is, and a changed picture is a new
