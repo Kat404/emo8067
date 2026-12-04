@@ -110,7 +110,7 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 
 | ID | Spec | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S1, S2, S3 | inline | pending | — |
+| T1 | S1, S2, S3 | inline | done | `dfb7efc` |
 | T2 | S4 | inline | pending | — |
 | T3 | S5 | inline | pending | — |
 | T4 | S20 (PR #2) | inline | pending | — |
@@ -153,3 +153,5 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 **L5** — forecast. About 3 000 authored changed lines across 21 tasks, well over the 400-line heuristic; the units are cut by behaviour, not by size, and the delivery strategy is `ask-on-risk` on the existing stack — no new pull request is opened.
 
 **L6** — a known environmental failure, 2026-12-04. `emo8067-cli::examples every_example_leaves_the_state_it_is_pinned_to` fails on `feat/bios-keyboard` with all 85 examples reported as changed. It fails identically with every change of this unit stashed, so it is not this unit's: the pinned state and the local goldens (`re/extracted/`, gitignored) disagree. The audit did not see it because its sandbox had no goldens and the gate stood aside. The gate is not this plan's to fix, and every unit reports it as pre-existing.
+
+**L7** — T1 is in, 2026-12-04. The three must-fix items of PR #2, in `dfb7efc`. **The journal choice**: CodeRabbit allowed either recording the host's three writes in the journal or discarding the records that precede a successful `push_key`; this tree takes the second, because recording them would make `Cpu::step_back` undo a write that was not an instruction, and the TUI's `step_back` would then decrement `steps` and drop an execution mark for a keypress. The rewind refuses instead, and the status line says `the history was discarded by a key the host wrote`. **The running rule**: the machine executes only inside `step` and `run_to_the_next_breakpoint`, and neither polls the keyboard, so "running" is `steps > 0 && !finished` — the state the guest is left in between two of the user's runs. **Evidence**: RED at `c03097b` on the three new tests; GREEN 827 of 828, `cargo fmt --all --check` exit 0, `cargo clippy --workspace --all-targets --all-features -- -D warnings` exit 0, the 646 000-capture gate green. The suite's existing S18 tests were updated to the new rule: a machine that has not started takes no keys.
