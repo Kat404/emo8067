@@ -1,0 +1,153 @@
+# The four open pull requests' review findings — verify, correct, publish
+
+Objective: correct every comment, observation and correction signalled on the four open stacked pull requests, each in its own pull request, before any further construction outside them. Branches: `feat/bios-keyboard` (#2), `feat/graphics-modes` (#4), `feat/gui` (#5), `feat/ci` (#3). Delivery: the existing stack — every unit is a commit on its own pull request's head branch, no new pull request; strategy `ask-on-risk`. Test runner: `cargo nextest run --workspace`, with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` as gates; the 85-example gate and the 646 000-capture gate stand aside (their inputs are gitignored).
+
+Test-first policy for every unit: write the RED test for the finding first. A finding whose test does not go red is false — it is skipped with its reason in the Log, never "fixed" anyway. Every commit is GPG-signed and carries no `Co-Authored-By` and no `Signed-off-by` trailer.
+
+## Specs
+
+**S1 — the keyboard's host writes are visible to the rewind (PR #2).**
+Sources: CodeRabbit thread `4789826128` on `crates/tui/src/app.rs:518`; the audit comment's must-fix 1. `Cpu::push_key` writes three BIOS data bytes outside the journal (`crates/core/src/bios.rs` `push_key`), and `Cpu::step_back` restores only `undo.writes` (`crates/core/src/lib.rs` `step_back`), so after a rewind the guest's read is undone while the host's write survives and the ring can re-deliver a consumed keystroke or hide a queued one from `keys_waiting()`.
+Acceptance: a test that pushes a key, steps until the guest reads it with `AH = 00h`, rewinds one step, and asserts head, tail, the eight entries and `keys_waiting()` are consistent — through `push_key` and `step_back`, never the buffer internals. Normal rewinds without intervening input keep working.
+Check: `cargo nextest run --workspace`.
+
+**S2 — a full ring does not drop host keys silently (PR #2).**
+Source: the audit comment's must-fix 2. `crates/tui/src/app.rs` `forward_to_guest` discards the `bool` that `push_key` returns when the nine-slot ring is full; the CLI already checks it (`crates/cli/src/main.rs`).
+Acceptance: with eight stale keys queued, a further keystroke is not lost without a signal: the user is told, and the guest is not lied to. The test goes through `forward_to_guest`'s public surface and asserts the signal.
+Check: `cargo nextest run --workspace`.
+
+**S3 — keys typed while the guest is stopped are not delivered later (PR #2).**
+Source: the audit comment's must-fix 3; the maintainer's decision: "Reenviar solo con la máquina corriendo". `crates/tui/src/app.rs` forwards unbound keys even when the machine is not running, so browsing the disassembly with `a s d f` leaves four keystrokes the guest reads on its first `INT 16h`.
+Acceptance: keys are forwarded only while the machine is running. The choice is recorded where S18 and `design/DESIGN.md` state the forwarding rule.
+Check: `cargo nextest run --workspace`.
+
+**S4 — the keyboard unit's tests and documents say what is true (PR #2).**
+Source: the audit comment's should-fix list. (1) "the corpus is the evidence in the repository" is false — `re/extracted/` is gitignored — at `crates/core/src/bios.rs:136`, `crates/tui/src/app.rs:1534`, `crates/core/tests/bios.rs:1184`, `odd/tasks/video-bios.md:209`, `odd/HANDOFF.md:44` and `:693`; say "local gold, not committed". (2) `crates/core/tests/verify_keyboard.rs:333` lists `0x0012` — the valid size — among the invalid sizes, and the buffer is empty there, so the case asserts nothing and its message is false. (3) `crates/core/tests/bios.rs:133-148`'s `press()` writes the buffer internals and re-implements the wrap arithmetic instead of calling `Cpu::push_key`. (4) There is no core-level wrap-around test: add one that pushes 8, reads 1, pushes 1 and asserts the tail wrapped back to `0040:001E`. (5) `crates/core/src/bios.rs` `set_zero_flag` writes `SS:SP+4` unconditionally — correct for a real `INT` frame, but a guest reaching `F400:01C0` without an `INT` writes into arbitrary guest stack memory: document or guard it. (6) `crates/cli/src/main.rs:329`'s "N of the script's keys never reached the guest" counts only the unpushed tail; keys still waiting in the buffer are not counted. (7) A character with no set-1 code gets scan code 0 (`crates/core/src/bios.rs:390`, `crates/cli/src/main.rs:432`); state it in the `--keys` help. (8) `crates/core/src/bios.rs:119` and `odd/tasks/video-bios.md:191` say "seven entries, all of video" — two of the seven are not video (`0040:0010` equipment list, `0040:0013` memory size).
+Acceptance: each of the eight claims is either corrected in the tree or, where the correction is a documented decision, recorded in this document's Log.
+Check: `cargo nextest run --workspace`, plus `cargo fmt --all --check` and clippy.
+
+**S5 — the keyboard unit's advisories (PR #2).**
+Source: the audit comment's advisory list. (1) `crates/tui/src/app.rs:459`: `'q'` never reaches the guest, so a guest reading a line of text can never receive that letter. (2) `crates/tui/src/app.rs:435-441`: in the takeover `':'` opens the console, which then swallows every later key. (3) The CLI's exit status cannot distinguish "the step budget ran out while waiting for a key" from success. (4) A run that exhausts its budget waiting for input can fill the rewind journal with retries at the same BIOS address and evict earlier records, so `F6` cannot recover the pre-wait state.
+Acceptance: each advisory is corrected or recorded as a decision with its reason in the Log.
+Check: `cargo nextest run --workspace`.
+
+**S6 — the graphics unit's test and documents say what is true (PR #4).**
+Sources: CodeRabbit thread `4789826715` on `crates/core/tests/verify_graphics.rs:404`; the audit comment's should-fix 1, 2, 3, 5, 6. (1) The S27 test writes `13h` to `0040:0063` on one machine and then asserts the pixel service on a **fresh** machine from `calls`, so the assertion would pass even if writing `13h` at `0040:0063` did make the machine graphical: move the `CRTC_PORT` write into the `calls` setup callback and run the pixel service on that same machine. (2) The mode byte's **value** `13h` (`crates/core/src/bios.rs:639`) is presented as the IBM's own in the doc comment at `:145`, `odd/HANDOFF.md:89` and the PR body, while the offset is already declared an assumption at `bios.rs:148-150`: cite a source that shows `13h`, or state plainly that the value is this project's convention. (3) `0040:0063` is described as a port address at `odd/tasks/video-bios.md:320` and `odd/HANDOFF.md:753-754`; it is the byte that holds the CRTC base port number. (4) `odd/tasks/video-bios.md:330` (S28) still says "16 evenly spaced gray shades" while the shipped table is the VGA ladder. (5) Three undocumented fidelity gaps: a mode set does not clear the text page nor home the cursor; the text services are not gated on the mode; a guest that scribbles `13h` at `0040:0049` without `AH = 00h` gets the pixel functions with the text geometry of 80 columns — document each as a deliberate divergence or implement the IBM behaviour.
+Acceptance: the S27 test runs the pixel service on the machine that carries `13h` at `0040:0063`; the four documentation claims are corrected; the three fidelity gaps are documented as deliberate divergences or implemented.
+Check: `cargo nextest run --workspace`.
+
+**S7 — the TUI's palette oracle is independent of the implementation (PR #4).**
+Source: the audit comment's should-fix 4. `crates/tui/tests/verify_graphics.rs:80-337` is a byte-for-byte copy of `crates/tui/src/theme.rs:78-330`, so a transcription error present in both is invisible.
+Acceptance: the oracle is transcribed independently, as `crates/core/tests/vga_dac_published.rs` already does, and a mutation of the implementation's table fails the oracle.
+Check: `cargo nextest run --workspace`, plus a mutation check of one entry.
+
+**S8 — the screen panel does not copy the framebuffer byte by byte (PR #4).**
+Source: the audit comment's should-fix 7 and 8. `crates/debug/src/panels.rs:650-656` copies the 64 000-byte framebuffer one `read_u8` at a time; `Panels::of` builds `ScreenView` unconditionally, so in mode `13h` a 64 000-byte read and allocation happens even when a key handler only needs the disassembly length.
+Acceptance: the framebuffer is copied in one slice; the screen view is not built when nothing reads it, or the cost is documented as deliberate.
+Check: `cargo nextest run --workspace`.
+
+**S9 — the right panel keeps every condition reachable (PR #5).**
+Sources: the audit comment's blocker 1; CodeRabbit thread `4789871628` on `crates/gui/src/ui.rs:848`. `crates/gui/src/ui.rs:796-800` computes `below = (stack.len() + conditions.len() + 4) as f32 * row_height` and `height = (ui.available_height() - below).max(MEMORY_MINIMUM)`, so when `below` exceeds the available height the content becomes taller than the panel and the `SidePanel`'s clip rect cuts the stack and the conditions away; the comment above the code claims the opposite and `crates/gui/tests/verifier_independent_layout_probe.rs:139-146` only ever adds one breakpoint.
+Acceptance: the stack and the conditions get their own bounded scroll area (or `below` is capped and scrolled inside it); a probe adds **20** breakpoints and watchpoints at 960x640 and 800x600 and asserts every condition row is inside the panel's clip rect and reachable by scrolling; short lists stay visible without scrolling.
+Check: `cargo nextest run --workspace`.
+
+**S10 — the GUI can move a panel cursor (PR #5).**
+Sources: the audit comment's blocker 2; CodeRabbit thread `4789871619` (Major) on `crates/gui/src/ui.rs:766`. `crates/gui/src/app.rs` reads `ui.register_cursor`, `ui.flag_cursor` and `ui.condition_cursor` but nothing in `crates/gui/src` writes them; the register and flag grids draw their rows as plain labels. Register edits always target the first register, flag edits the first flag, condition edits the first condition, and `F9` can only toggle a breakpoint at the current instruction.
+Acceptance: a click on a register, flag or condition row sets the matching shared cursor to that row's index, and the existing edit paths then target that row. `odd/tasks/gui.md` S9's "the GUI's actions mirror the TUI's" becomes true as written.
+Check: `cargo nextest run --workspace`, plus a probe that selects a row and edits it.
+
+**S11 — the controller's bookkeeping survives rewinds and loads (PR #5).**
+Sources: CodeRabbit threads `4789871474`, `4789871490`, `4789871509` and `4789871521`; verified by the explorer. (1) `Debugger::load` (`crates/debug/src/debugger.rs:124-132`) keeps `finished`, `steps`, `executed`, `last_ran`, `status` from the previous program and `step` early-returns on `finished`, so a load after a halt never runs instruction one; a failed load leaves the old program intact. (2) `step_back` takes `last_ran` and retains away that address, so a second rewind removes nothing and one rewind of a loop's latest visit deletes the single deduped mark an earlier visit still justifies. (3) `steps` is incremented only in the `Ok` arm while `step_back` always decrements, so rewinding a faulted instruction decrements a step that was never counted. (4) `Edit::Condition { segment, offset, text }` (`crates/debug/src/panels.rs:120-127`) carries no kind or index, so a prompt opened on a watchpoint commits to the first breakpoint at that address, and two entries sharing an address are indistinguishable.
+Acceptance: (1) `load` resets the execution state and the stop status after a successful load and keeps the old machine intact on a failed one. (2) Execution marks track every visit and a rewind removes only the last occurrence, leaving the marks unchanged when the CPU refuses a rewind — the maintainer's decision: "arreglar las marcas". (3) `steps` is decremented only for a step that was counted. (4) A condition prompt refuses a non-breakpoint entry, is bound to the selected breakpoint, and rejects the commit if that breakpoint was removed or replaced; an edit to an unchanged breakpoint still succeeds and the row preview stays scoped to that breakpoint.
+Check: `cargo nextest run --workspace`.
+
+**S12 — the GUI's input routing is correct (PR #5).**
+Sources: CodeRabbit threads `4789871555`, `4789871563`, `4789871574` and `4789871582`; verified by the explorer. (1) `guest_key` (`crates/gui/src/app.rs:353`) and `guest_character` (`:371`) call `push_key` without `self.refresh()`, so the snapshot is stale. (2) `logic` (`:543`) clones `input.events` and dispatches all of them, and eframe 0.36.2's `update_logic_only` saves and re-prepends the raw input, so a hidden pass handles a retained `F8` and the next pass handles it again. (3) The key arm's guard (`:551`) uses `typing` captured once before the loop and omits `prompt_is_up()`, so in one batch `Text("g")` opens the goto and `ArrowLeft` still reaches the guest. (4) `crates/gui/src/ui.rs:235` returns a window-relative cursor while `:809` compares it with the row index `0..7`, so after a goto no byte is highlighted.
+Acceptance: (1) the panels refresh after accepted guest input in both paths. (2) Events are dispatched only on a real UI pass, so a logic-only pass cannot execute a retained key twice, while a new visible pass still processes a new `F8`. (3) `prompt_is_up()` joins the non-function-key guard, preserving the explicit function-key exception. (4) The row cursor is row-relative and the first row still highlights.
+Check: `cargo nextest run --workspace`.
+
+**S13 — the GUI unit's tests prove what their names claim (PR #5).**
+Sources: CodeRabbit threads `4789871527` and `4789871541`; the audit comment's should-fix list. (1) `crates/debug/tests/framebuffer_is_row_major.rs:107-114` uses the symmetric coordinate (1,1) and never pins offset 201, and its doc comment's column-major arithmetic is wrong. (2) `crates/debug/tests/the_shared_state_is_the_debug_crate_s.rs:199-205` describes `missing an operand` as both the project's and the reference's wording while the reference list says `stack overflow`. (3) `crates/tui/tests/verifier_t5c_the_tui_s_keys_are_the_baseline_s.rs` contains zero `assert` statements, so the S12 differential is not a gate. (4) `crates/tui/tests/shared_controller.rs:135-160` compares two hardcoded name lists, so adding a field to `App` tomorrow passes the test and shadows the controller's field through the `Deref`.
+Acceptance: (1) an asymmetric coordinate with the marker asserted at the expected offset only, and the wrong arithmetic corrected. (2) The comment states the difference. (3) The baseline is written to a golden file in the tree, or the six values are asserted. (4) The guard detects a real shadowing field.
+Check: `cargo nextest run --workspace`, plus one mutation per guard.
+
+**S14 — the GUI does not rebuild its picture every frame, and its panels stay reachable (PR #5).**
+Sources: the audit comment's should-fix list; CodeRabbit thread `4789871642`. (1) `crates/gui/src/ui.rs:552-556` and `:481-504` allocate and fill a fresh `Vec<Color32>` of 64 000 entries every frame, compare the whole slice against the cached `Arc` and copy the pixels twice more on change; `text_galley` (`:604-640`) rebuilds and re-shapes a 2000-cell `LayoutJob` every frame in text mode. (2) `ui.rs:906`'s disassembly `ScrollArea` is unbounded, so the source strip is pushed out of the central panel below the opening window size. (3) The header's "screen" button calls `open_screen_window` (open only) while `X` toggles, so the guest's screen cannot be closed with the mouse.
+Acceptance: (1) the pixels and the galley are cached by framebuffer hash or frame id and reused. (2) The source strip's height is reserved before the disassembly is laid out, or both live in one scroll container. (3) The mouse can close the guest's screen.
+Check: `cargo nextest run --workspace`, plus the layout probe at 960x640, 800x600 and 1400x1000.
+
+**S15 — the GUI unit's claims match the tree (PR #5).**
+Source: the audit comment's should-fix list and nits. (1) The PR body says the TUI's suite passes "unedited — its twelve pre-existing test files are byte-identical to the baseline's"; there are ten pre-existing files and two were edited with mechanical field-path renames. (2) "Nothing is written twice" is not literally true: `condition_entry()` exists twice, byte-identical (`crates/tui/src/app.rs:583`, `crates/gui/src/app.rs:246`), and the edit-prompt payload is built twice. (3) `odd/HANDOFF.md:462` says "973 passed" while `odd/tasks/gui.md:243` says "993 passed" for the same tree. (4) `crates/gui/Cargo.toml:22` requires `tracing-subscriber = "0.3.20"` while `gui.md` L3 says 0.3.23. (5) `crates/gui/src/app.rs:227-233`: `open_edit` with the Condition target and no breakpoints returns silently. (6) `crates/gui/tests/verifier_the_shadows_keep_the_controllers_signatures.rs:37-96` parses the GUI's source and pins implementation shape. (7) `crates/debug/src/panels.rs:58`: `Ui::screen_page` is unreachable through the controller. (8) The workspace build compiles Wayland on every gate run; `odd/tasks/gui.md` L3 overstates the requirement and `odd/tooling.md:128` still says `rust-version = 1.85` while `Cargo.toml:15` says 1.95.
+Acceptance: every claim is corrected in the PR body, the documents or the tree, or recorded as a decision with its reason in the Log.
+Check: `cargo nextest run --workspace`, plus a read-back of the corrected claims.
+
+**S16 — the floor job follows the declared MSRV (PR #3).**
+Sources: CodeRabbit thread `4789799286` on `.github/workflows/ci.yml:96`; the audit comment's should-fix 1. The job is named `Floor (rust 1.95)` and uses `dtolnay/rust-toolchain@1.95`: it names the version and never reads `rust-version` from `Cargo.toml`, so `odd/tasks/ci.md` S2 is unmet, `ci.md:106` (T4/A1) describes behaviour the file does not have, T4 carries no `Status:` line, and the PR body's claim is false.
+Acceptance: the job reads the workspace `rust-version` after checkout and passes that value to the toolchain installation and to the job's displayed version; `ci.md` S2/T4, T4's `Status:` line and the PR body say what the file does.
+Check: `cargo nextest run --workspace` is unaffected; the workflow file is read back and the claim is checked against it.
+
+**S17 — the capture cache cannot mix sources (PR #3).**
+Sources: CodeRabbit thread `4789799297` on `odd/research/extract_capture_oracle.py:75`; the audit comment's should-fix 2. The cache accepts captures by filename and gzip signature before the selected URL is consulted, `main` is a silent fallback at `:73-75`, and `:78` keeps a second independent copy of the same commit, so a local pinned rerun can reuse captures from a previous source and still report the fixed source commit.
+Acceptance: the cache is namespaced by the complete base URL, the script fails loudly when `CAPTURES_BASE` is unset under CI, and it asserts `BASE.endswith(SOURCE_COMMIT)`; cache reuse is preserved when the base URL stays the same.
+Check: the script's own tests or a run against two different bases.
+
+**S18 — the workflows are hardened (PR #3).**
+Source: the audit comment's should-fix 3 to 8. (1) No job in `ci.yml` has a timeout, so a hung `cargo nextest run --workspace` or the screenshot step holds a runner for GitHub's six-hour default. (2) Every action is pinned by mutable tag and `dtolnay/rust-toolchain@stable` floats the compiler, while `taiki-e/install-action@v2` installs the newest nextest. (3) `hardware-gate.yml` triggers on `push: branches: [main]`, a weekly cron and `workflow_dispatch` — there is no `pull_request`, so a pull request that breaks the 646 000-case gate merges green. (4) `ci.yml:167` sets `continue-on-error` at job level on `advisories`, so a tool-install failure leaves the run green. (5) The release binaries are built and never executed: the "program runs" step runs the debug profile and the matrix builds release while running the debug suite. (6) `ci.yml:15` `push:` has no filter, `hardware-gate.yml` has no `concurrency`, the apt block is duplicated verbatim in both Linux jobs, and nextest does not run doctests.
+Acceptance: each item is corrected in the workflow files, or recorded as a decision with its reason in the Log.
+Check: the workflow files are read back; `actionlint` if it is available.
+
+**S19 — the CI unit's documents match the tree (PR #3).**
+Source: the audit comment's should-fix 9. `odd/tasks/ci.md:126-129` says "the fetch that has no retry (A10 and A11)" while `extract_capture_oracle.py:164-176` already retries three times; `odd/tooling.md:128` says `rust-version = 1.85` while `Cargo.toml:13` says 1.95.
+Acceptance: both statements are corrected.
+Check: a read-back of both documents against the tree.
+
+**S20 — each pull request is published after its own batch.**
+The maintainer's decisions: "Sí, rebase y force-push a ambos remotos" and "Sí, responder y resolver".
+Acceptance: after the last unit of a pull request, the branches above it are rebased onto it, every branch is pushed to GitHub (`origin`) and Codeberg, and every CodeRabbit thread of that pull request is answered with the commit that corrects it — or with the reason it was skipped — and marked resolved.
+Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
+
+## Tasks
+
+| ID | Spec | Route | Status | Commit |
+|---|---|---|---|---|
+| T1 | S1, S2, S3 | inline | pending | — |
+| T2 | S4 | inline | pending | — |
+| T3 | S5 | inline | pending | — |
+| T4 | S20 (PR #2) | inline | pending | — |
+| T5 | S6 | inline | pending | — |
+| T6 | S7 | inline | pending | — |
+| T7 | S8 | inline | pending | — |
+| T8 | S20 (PR #4) | inline | pending | — |
+| T9 | S9 | inline | pending | — |
+| T10 | S10 | inline | pending | — |
+| T11 | S11 | inline | pending | — |
+| T12 | S12 | inline | pending | — |
+| T13 | S13 | inline | pending | — |
+| T14 | S14 | inline | pending | — |
+| T15 | S15 | inline | pending | — |
+| T16 | S20 (PR #5) | inline | pending | — |
+| T17 | S16 | inline | pending | — |
+| T18 | S17 | inline | pending | — |
+| T19 | S18 | inline | pending | — |
+| T20 | S19 | inline | pending | — |
+| T21 | S20 (PR #3) | inline | pending | — |
+
+## Log
+
+**L1** — the maintainer's request, verbatim:
+
+> Verifica los comentarios, observaciones y correciones señaladas en cada uno de los PRs abiertos dentro de nuestro proyecto.
+> Planea la correción y aplicación de cada una de ellas en su respectivo PR antes de seguir progresando con la construcción del proyecto fuera de estos PRs.
+
+**L2** — verification, 2026-12-04. The four heads are unchanged since the audit (`c03097b` #2, `0daaa4a` #4, `18cfdd7` #5, `f46afc8` #3), so every audited finding still stands; all 17 CodeRabbit review threads are `resolved=false` and `outdated=false`. The 11 findings of #5 that the audit had left unverified were verified by a read-only explorer: 9 confirmed, 1 partially true (the symmetric coordinate in `framebuffer_is_row_major.rs:107-114`, whose asymmetric cases are already pinned at `:74-98`), 1 **false** — the "Enter delivered twice" claim, because egui-winit 0.36.2 never emits `Event::Text("\r")` (`is_printable_char` rejects control characters). The three must-fix items of #2 were re-confirmed by reading `c03097b`. Nothing was executed: the explorer had `bash` denied, so the empirical proof of every "reasoned, not measured" claim arrives with the RED test of its unit.
+
+**L3** — the maintainer's decisions, 2026-12-04, verbatim:
+
+> "Los tres niveles (los ~65 hallazgos)"
+> "Sí, rebase y force-push a ambos remotos"
+> "Sí, responder y resolver"
+> "Reenviar solo con la máquina corriendo + arreglar las marcas (Recomendado)"
+
+**L4** — route declaration. Every task starts inline: each unit is one understood change on its own branch, and the stack is sequential because each pull request's batch must be rebased onto the one below it. The context backstop and the parallel-writer trigger are the only reasons that will move a unit to a delegated writer; the parent owns git, the rebases and the pushes.
+
+**L5** — forecast. About 3 000 authored changed lines across 21 tasks, well over the 400-line heuristic; the units are cut by behaviour, not by size, and the delivery strategy is `ask-on-risk` on the existing stack — no new pull request is opened.
