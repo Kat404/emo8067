@@ -9,6 +9,63 @@ window, and the 2026-11-24 unit that gave it the guest's screen, and the
 Everything below is a claim with a source; anything marked **UNRESOLVED** is
 a real open item, not a reminder.
 
+## Where the 2026-12-01 work is
+
+**The history carries no trailers, and the hashes moved.** The maintainer
+audited the commits on 2026-12-01 and chose to strip the `Co-Authored-By`
+and the `Signed-off-by` trailer from the whole history. The older rule
+said a commit never carries a `Co-Authored-By` -- not even one that says
+"none" -- and the newer one said the trailer names the model that wrote
+the change. The older rule stands, and the `Signed-off-by` joins it: it
+duplicates the author's identity and asserts a sign-off nobody asked for.
+
+- **Fifty-four commits carried a trailer** -- forty-nine with both, five
+  with only the `Signed-off-by` -- and **fifty-six were recreated**: those
+  fifty-four and the descendants that had to be re-created because their
+  parents moved. The other **190 keep their hash and their signature**,
+  untouched.
+- **The trees did not move.** Every branch's content is byte for byte
+  what it was, so a clone of this history shares its whole past with a
+  clone of the old one up to 2026-11-24, where the trailers started.
+- **The pointers in the plans and here were fixed** -- forty-five of them,
+  in four files -- and the three commit messages that named a hash the
+  rewrite kills now name the thing in words, because a message cannot
+  carry the hash of a commit that does not exist yet.
+- **The branches were force-pushed** to GitHub and Codeberg with an
+  explicit lease, and the tips are `main` 78dcb3a, `feat/bios-keyboard`
+  c03097b, `feat/graphics-modes` 0daaa4a, `feat/gui` be629d2, `feat/ci`
+  56c3037 and `feat/tui-memory-window` 8d404e4.
+- **The CI is green on the rewritten history**, Windows included.
+- **T5a landed in the same stretch**: the debugger's actions moved out of
+  the TUI's `App` and into `emo8067-debug` as a shared `Debugger` that the
+  TUI reaches through a `Deref`. The independent verifier found **no
+  blocker**, the TUI's own tests passed **unedited**, and the native
+  assessment left the unit under budget, so no native review was due.
+  Two advisories stay open and both are latent: a field of the same name
+  on the TUI's `App` would shadow the controller's field through the
+  `Deref` **without any compiler warning** (the tree catches it — six of
+  the TUI's tests fail — and the new test says so in the durable form),
+  and `app.clone()` now resolves to the controller's clone, where the
+  baseline had no `clone` at all. **T5b** is in too: the GUI holds the
+  same controller the TUI holds and derefs to it the same way, so it can
+  drive the machine — every action is a delegation and a rebuild of the
+  snapshot, never a second implementation — and they are buttons in the
+  header, with the TUI's own keys kept beside them. The independent
+  verifier found **two blockers** in it — the `X` key was handled before
+  the guard that lets a text field keep the keyboard, and the scanner
+  that watches the GUI's source had been weakened — and both are fixed,
+  with the verifier's six probes (eleven tests) now in the tree.
+  **T5c** closed the unit: the guest's keys reach the guest through the
+  BIOS's own door, the controller's `push_key`, and the TUI's
+  `forward_to_guest` calls that same door, so the two front ends fill the
+  guest's keyboard one way and not two. `design/DESIGN.md` is the
+  debugger's design now, and it says that the panel model is the product.
+  **The GUI unit (T18) is closed.** What is left of it: the GUI's
+  cursor, which decides where the breakpoint and the watchpoint land,
+  and the keys the two front ends must agree on and do not — the arrows
+  are the one that matters, because the TUI's takeover sends them to the
+  guest and the GUI's cursor unit is what settles it.
+
 ## Where the 2026-11-25 work is
 
 **The BIOS has a keyboard.** The unit the maintainer chose on 2026-11-25
@@ -402,7 +459,7 @@ the two plans above.
 ## Where the tree stands
 
 ```
-cargo nextest run --workspace            751 passed, 0 failed
+cargo nextest run --workspace            973 passed, 0 failed
 cargo clippy --workspace --all-targets   0 warnings, 0 errors
 cargo fmt --all --check                 exit 0
 python3 odd/research/verify_opcodes.py   OK: 16 rows x 16 cells
@@ -411,10 +468,28 @@ the examples' gate      85 of 85 assemble; the runner's gate pins the state
 the full capture gate  646000 captures, no disagreement; the two CD 10
                          captures among them agree with the chip on the
                          stack, the flags, the landing place and the memory
-HEAD                     90366ae (the scroll moves the cells), aff7422 (the
-                         video BIOS), 735f224 (the guest's screen), 295dbc7
-                         (the step back), d1a624f (the bounded journal);
-                         every commit is GPG-signed and none is pushed
+the front ends         the TUI (ratatui) and the GUI (egui) are two
+                         renderers of ONE panel model, in emo8067-debug,
+                         and they drive ONE controller: the machine, the
+                         breakpoints, the console, the actions and the
+                         BIOS's own door into the guest's keyboard
+HEAD                   87da559 (the correction, and the probe that was
+                         dictating the shape), c982b58 (a prompt takes the
+                         keyboard, and the letters are characters), a1ea322
+                         (the guest's keys reach the guest through the
+                         BIOS's own door); every commit is GPG-signed and
+                         every one is pushed
+the delivery           four stacked pull requests, one unit each, all
+                         mergeable: #2 the BIOS's keyboard (feat/bios-keyboard
+                         -> main), #4 the graphics modes (feat/graphics-modes
+                         -> feat/bios-keyboard), #5 the GUI (feat/gui ->
+                         feat/graphics-modes), #3 the CI (feat/ci ->
+                         feat/gui). The merge order is bottom-up. CodeRabbit
+                         is installed and evaluates them; the CI gates only
+                         #3, because GitHub runs a pull request's workflow
+                         from its merge commit and only feat/ci carries the
+                         workflows -- that hole is the maintainer's call and
+                         it stands
 ```
 
 Eight gates. Seven run in the everyday tree; the eighth is the research gate
@@ -725,7 +800,56 @@ wins, so a device that writes a port byte does not reach the program.
     design pass the maintainer asked for — functions first, design last
     — is done. What is left of the TUI is T17 (packaging and CI) and
     T18 (the GUI, the last stage).
-14. **What is left besides that.** **The keyboard of the BIOS
+14. **The GUI is in flight** (T18), on the branch `feat/gui`, cut from
+    `feat/graphics-modes`. The maintainer chose it on 2026-11-25 with
+    three decisions: **"La GUI de depuración, al lado de la TUI"**,
+    **"egui 0.36.2 y el MSRV sube a 1.95"**, and **"La GUI primero"**
+    (T17, packaging and CI, after). The shape is the research's own
+    rule, already implemented: "the panel model is the product; ratatui
+    and egui are two renderers of it" — `emo8067-debug` re-exports
+    `Panels`, `ScreenView` and `Ui`, and `Panels::of` reads "Nothing
+    here reads a terminal: the same call serves the TUI and the GUI".
+    **T1, T2, T3 and T4 are closed, each with a commit and each with the
+    native review's approval and its authority burned** (`de50120`,
+    `b686c0e`, `e4f1944`, `22fccb7`, plus the follow-ups `d2ecc5a` and the
+    bounded correction `d991236`): the crate `emo8067-gui` with egui/eframe
+    0.36.2, the Vulkan-then-OpenGL fallback, the logger, the console's
+    parser moved into the debug crate, the shared cursors in the `Ui`, the
+    seven panels' widgets, the model's contract, and **the guest's screen
+    drawn as real pixels** — the framebuffer's 320×200 as one texture with
+    the DAC's own colours, and the text modes as the character grid. **943
+    passed, 0 failed**, clippy clean, fmt clean, the 646 000-capture gate
+    green. **T5 is next** (the actions and the guest's keys). The plan is
+    `odd/tasks/gui.md` (S1-S13, T1-T5, L1-L8), and the plan's log says what
+    each unit still owes. The unit's open advisories are in that log too,
+    and the native review's one CRITICAL — the egui grids that never ended a
+    row, so the registers and the flags panels could show nothing — is
+    fixed and proved by a headless layout test. **T4's review** found no
+    blocker either: the risk lens found nothing at all, and the other three
+    lenses' advisories are fixed (the attribute byte's rule is the model's
+    own, the picture is mapped only while the window is open, the texture's
+    picture is behind an `Arc`, the grid is found by its rows and proved by
+    the guest's character in it) or named as T5's (the blink, the snapshot's
+    invalidation, the window's way back).
+    **The unit is verified.** The independent verifier the unit owed has
+    run, and it found **two blockers**. **B1**: the right panel stacked
+    the memory window's thirty-two rows, the stack and the conditions with
+    **no scroll area**, and the window opened at 960×640, so the two
+    sections fell under the panel's clip rect and were **never painted** —
+    the specs S4 and S6 name, and no test of the repo's own could see it,
+    because that test checked the row builders and not the layout. **B2**:
+    S3 said eframe's features were "exactly" four and `glow` was on; the
+    log and the native review had the OpenGL fallback deliberate, so the
+    **spec** was the stale half, and S3 and S12 are amended to say what the
+    code does. Both are fixed and re-verified, with the **RED at the
+    baseline** to prove it: the verifier's own probe fails three of five
+    at the pre-correction code. **Eight probe files and thirty-nine tests
+    are in the tree**: the DAC against the published VGA palette, the
+    DAC's move out of the TUI's theme, the framebuffer's row-major layout,
+    the shared state's move into the debug crate, the guest's pixels, the
+    panels on the screen, the GUI's single reading of the machine, and the
+    verifier's own layout probe. The plan's log says all of it (L8).
+15. **What is left besides that.** **The keyboard of the BIOS
     (`INT 16h`)** is **done**: closed on 2026-11-25 on the branch
     `feat/bios-keyboard`, cut from `main` at `a4b155f`. The reference
     documents exactly two functions — `00h` gets a keystroke and removes

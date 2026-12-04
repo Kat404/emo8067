@@ -22,9 +22,10 @@
 
 use std::num::NonZeroU16;
 
-use emo8067_debug::panels::{Cell, Flag, Graphics, Line as Instruction, Panels, ScreenView};
+use emo8067_debug::bytes_of;
+use emo8067_debug::panels::{Edit, Flag, Graphics, Line as Instruction, Panels, ScreenView};
 use emo8067_debug::source::SourceView;
-use emo8067_debug::{Access, Entry, Kind};
+use emo8067_debug::{Kind, detail_of, kind_of};
 use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -32,7 +33,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
 
-use crate::app::{App, Edit, FLAGS_COLUMNS, Focus};
+use crate::app::{App, FLAGS_COLUMNS, Focus};
 
 /// The palette: the roles the screen has, and the values they hold.
 #[path = "theme.rs"]
@@ -143,47 +144,6 @@ const BREAKPOINT: &str = "◆";
 
 /// The glyph of a watchpoint.
 const WATCHPOINT: &str = "◇";
-
-/// The text of a register cell: the name of the register and its value.
-///
-/// The console prints the registers as the panel draws them, so the text
-/// is made here and used in both places: the project grows one format and
-/// not two.
-pub(crate) fn register_text(cell: &Cell) -> String {
-    format!("{} {:04X}", cell.register.name(), cell.value)
-}
-
-/// The text of a flag: the name of the flag and its value.
-///
-/// The console prints the flags as the panel draws them, so the text is
-/// made here and used in both places.
-pub(crate) fn flag_text(flag: Flag, value: bool) -> String {
-    format!("{} {}", flag.name(), if value { "1" } else { "0" })
-}
-
-/// The text of a line of the disassembly: the address, the bytes and the
-/// instruction.
-///
-/// The console says the instruction at `CS:IP` as the listing draws it,
-/// so the text is made here and used in both places.
-pub(crate) fn line_text(line: &Instruction) -> String {
-    format!(
-        "{:04X}:{:04X}  {:<12}  {}",
-        line.segment,
-        line.offset,
-        bytes_of(line),
-        line.text
-    )
-}
-
-/// The bytes of an instruction, as hex.
-fn bytes_of(line: &Instruction) -> String {
-    line.bytes
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 /// Draw the whole screen.
 pub fn draw(app: &App, frame: &mut Frame) {
@@ -476,7 +436,7 @@ fn disassembly(panels: &Panels, app: &App, frame: &mut Frame, area: Rect) {
         ..area
     };
     let rows = usize::from(body.height);
-    let first = first_line(panels.disassembly.len(), app.cursor, rows);
+    let first = first_line(panels.disassembly.len(), app.ui.cursor, rows);
     let lines = panels
         .disassembly
         .iter()
@@ -509,7 +469,7 @@ fn first_line(lines: usize, cursor: usize, rows: usize) -> usize {
 /// line the cursor is on is the accent.
 fn listing_line(app: &App, at: usize, line: &Instruction) -> Line<'static> {
     let here = is_here(app, line);
-    let cursor = at == app.cursor;
+    let cursor = at == app.ui.cursor;
     let text = if here {
         theme::accent()
     } else if app.executed.contains(&line.offset) {
@@ -731,7 +691,7 @@ fn conditions(app: &App, frame: &mut Frame, area: Rect) {
             // The entry under the cursor is edited in place, and it shows
             // what has been typed over it, the way the register under the
             // cursor does.
-            let detail = match app.edit.as_ref() {
+            let detail = match app.ui.edit.as_ref() {
                 Some(Edit::Condition {
                     segment,
                     offset,
@@ -743,7 +703,7 @@ fn conditions(app: &App, frame: &mut Frame, area: Rect) {
                 Kind::Breakpoint => (BREAKPOINT, theme::warning()),
                 Kind::Watchpoint(_) => (WATCHPOINT, theme::error()),
             };
-            let cursor = index == app.condition_cursor;
+            let cursor = index == app.ui.condition_cursor;
             let address_style = if cursor {
                 theme::label().add_modifier(Modifier::REVERSED)
             } else {
@@ -764,42 +724,6 @@ fn conditions(app: &App, frame: &mut Frame, area: Rect) {
         })
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(lines).style(theme::canvas()), body);
-}
-
-/// What an entry of the listing is called.
-///
-/// The kind is the model's own: a breakpoint is a breakpoint and a
-/// watchpoint is a watchpoint, and the pane says which is which.
-fn kind_of(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Breakpoint => "breakpoint",
-        Kind::Watchpoint(_) => "watchpoint",
-    }
-}
-
-/// What an entry of the listing carries.
-///
-/// A breakpoint carries a condition, or none at all; a watchpoint carries
-/// no condition and says what it watches instead.
-fn detail_of(entry: &Entry) -> String {
-    match entry.kind {
-        Kind::Breakpoint => match entry.condition.as_deref() {
-            Some(text) if !text.is_empty() => text.to_string(),
-            _ => "no condition".to_string(),
-        },
-        Kind::Watchpoint(access) => access_of(access).to_string(),
-    }
-}
-
-/// What a watchpoint watches, in words.
-///
-/// The access says what it watches: a write, a read, or both.
-fn access_of(access: Access) -> &'static str {
-    match access {
-        Access::Write => "write",
-        Access::Read => "read",
-        Access::Both => "read and write",
-    }
 }
 
 /// The console window: the log of what the commands said, and the command
@@ -884,13 +808,13 @@ fn registers(panels: &Panels, app: &App, frame: &mut Frame, area: Rect) {
             let name = cell.register.name();
             // The value that is being typed over the register is shown
             // in place of the one the machine holds.
-            let text = match app.edit.as_ref() {
+            let text = match app.ui.edit.as_ref() {
                 Some(Edit::Register { register, text }) if *register == cell.register => {
                     text.clone()
                 }
                 _ => format!("{:04X}", cell.value),
             };
-            let cursor = index == app.register_cursor && app.focus == Focus::Registers;
+            let cursor = index == app.ui.register_cursor && app.focus == Focus::Registers;
             let name_style = if cursor {
                 theme::accent()
             } else {
@@ -958,7 +882,7 @@ fn memory(panels: &Panels, app: &App, frame: &mut Frame, area: Rect, window: &Me
             // The byte that is being edited shows what has been typed
             // over it, the way the register under the cursor does.
             let at = view.window_at.wrapping_add((index + column) as u16);
-            let text = match app.edit.as_ref() {
+            let text = match app.ui.edit.as_ref() {
                 Some(Edit::Byte {
                     segment,
                     offset,
@@ -1131,7 +1055,7 @@ fn flags(panels: &Panels, app: &App, frame: &mut Frame, area: Rect) {
             let index = row * FLAGS_COLUMNS + column;
             // The value that is being typed over the flag is shown in
             // place of the one the machine holds.
-            let text = match app.edit.as_ref() {
+            let text = match app.ui.edit.as_ref() {
                 Some(Edit::Flag { flag: edited, text }) if edited == flag => text.clone(),
                 _ => {
                     if panels.registers.flag(*flag) {
@@ -1141,7 +1065,7 @@ fn flags(panels: &Panels, app: &App, frame: &mut Frame, area: Rect) {
                     }
                 }
             };
-            let cursor = index == app.flag_cursor && app.focus == Focus::Flags;
+            let cursor = index == app.ui.flag_cursor && app.focus == Focus::Flags;
             let name_style = if cursor {
                 theme::accent()
             } else {
@@ -1308,7 +1232,7 @@ fn average_of(graphics: &Graphics, left: usize, top: usize, right: usize, bottom
 /// the right. What the user is doing is said on its own, and it is said
 /// instead of the bar.
 fn status(app: &App, frame: &mut Frame, area: Rect) {
-    let message = match (&app.status, &app.edit, &app.goto) {
+    let message = match (&app.status, &app.ui.edit, &app.ui.goto) {
         (Some(status), _, _) => Some(status.clone()),
         (None, Some(edit), _) => Some(edit_says(edit)),
         (None, None, Some(goto)) => Some(format!("goto: {}", goto.text)),
