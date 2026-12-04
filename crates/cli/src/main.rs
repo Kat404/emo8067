@@ -46,6 +46,7 @@ RUN OPTIONS:
     --ds SEG           set DS                           (default 0100, or 0000)
     --max N            stop after N instructions       (default 100000)
     --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right
+                       a character set 1 has no code for gets scan code 0
     --include DIR      look for includes in DIR        (repeatable)
     --golden           print the memory that is not zero, page by page
     --trace            print one line per instruction
@@ -321,13 +322,16 @@ fn run_command(args: &[String]) -> Result<ExitCode, String> {
         }
     }
 
-    // A script's tail that never reached the guest is said out loud: the
+    // A script's keys that never reached the guest are said out loud: the
     // run itself is not a failure, but a script the guest did not get is
-    // not the script the user wrote.
-    if next_key < script.len() {
+    // not the script the user wrote. The count is the tail the door refused
+    // and the keys still waiting in the buffer, for a key the guest never
+    // read never reached it either.
+    let never_reached = script.len() - next_key + cpu.keys_waiting();
+    if never_reached > 0 {
         eprintln!(
             "emo8067: {} of the script's keys never reached the guest",
-            script.len() - next_key
+            never_reached
         );
     }
 

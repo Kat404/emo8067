@@ -502,8 +502,31 @@ fn a_script_that_does_not_fit_is_said_out_loud() {
     std::fs::write(&source, "org 100h\nmov ax, 1234h\nhlt\n").unwrap();
     let (out, err, code) = run(&["run", "--keys", "abcdefghij", source.to_str().unwrap()]);
     assert_eq!(code, 0, "the program halted: {out}");
+    // Eight keys wait in the ring and two were never pushed, so all ten
+    // never reached the guest.
     assert!(
-        err.contains("2 of the script's keys never reached the guest"),
+        err.contains("10 of the script's keys never reached the guest"),
+        "{err}"
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A key that is still waiting in the ring never reached the guest either,
+/// so the count names it: the script fits in the buffer and nothing was
+/// refused, and the run still says how many keys the guest never read.
+#[test]
+fn keys_left_waiting_in_the_ring_are_counted_as_keys_that_never_reached_the_guest() {
+    let dir = scratch("waiting-keys");
+    let source = dir.join("program.asm");
+    // A program that never polls the keyboard, and a script that fits in
+    // the buffer: every key of it goes in and waits there.
+    std::fs::write(&source, "org 100h\nmov ax, 1234h\nhlt\n").unwrap();
+
+    let (out, err, code) = run(&["run", "--keys", "abc", source.to_str().unwrap()]);
+    assert_eq!(code, 0, "the program halted: {out}");
+    assert!(
+        err.contains("3 of the script's keys never reached the guest"),
         "{err}"
     );
 
@@ -519,7 +542,12 @@ fn the_keys_option_leaves_a_program_that_asks_for_no_key_alone() {
     std::fs::write(&source, "org 100h\nmov ax, 1234h\nhlt\n").unwrap();
 
     let (out, err, code) = run(&["run", "--keys", "xy", source.to_str().unwrap()]);
-    assert!(err.is_empty(), "{err}");
+    // The two keys wait in the ring and the program never reads them, so
+    // the count names them; the run itself is the same.
+    assert!(
+        err.contains("2 of the script's keys never reached the guest"),
+        "{err}"
+    );
     assert_eq!(code, 0, "the program halted: {out}");
     assert!(out.contains("AX 1234"), "{out}");
 

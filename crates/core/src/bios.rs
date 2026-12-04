@@ -115,8 +115,10 @@ const ROWS: u16 = 0x0084;
 ///
 /// The **shape** is the IBM PC's — a head, a tail, a start and a size in
 /// the BIOS data area — and the **offsets** are this project's own: the
-/// reference's own map documents none of them, for it gives the area
-/// `0040:0000`-`:0084` seven entries, all of video.
+/// reference's own map documents none of them, for the seven entries it
+/// gives the area `0040:0000`-`:0084` are the equipment list at
+/// `0040:0010`, the memory size at `0040:0013` and five of video, and
+/// none of them is the keyboard's.
 const KEYBOARD_HEAD: u16 = 0x001A;
 /// The offset of the keyboard buffer's tail.
 const KEYBOARD_TAIL: u16 = 0x001C;
@@ -133,10 +135,11 @@ const KEYBOARD_RING: u16 = 0x0012;
 
 /// The IBM PC's set 1 scan codes.
 ///
-/// The set is the IBM's, and the corpus is the evidence inside the
-/// repository: `re/extracted/app/examples/snake.asm:37`-`:41` names the
-/// four arrow codes "bios key codes" (`4bh`, `4dh`, `48h`, `50h`) and
-/// compares the returned `AH` against them (`:143`, `:204`-`:211`).
+/// The set is the IBM's. The corpus is local gold, not committed:
+/// `re/extracted/` is gitignored, and
+/// `re/extracted/app/examples/snake.asm:37`-`:41` names the four arrow
+/// codes "bios key codes" (`4bh`, `4dh`, `48h`, `50h`) and compares the
+/// returned `AH` against them (`:143`, `:204`-`:211`).
 pub const SCAN_ESCAPE: u8 = 0x01;
 /// The scan code of the backspace key.
 pub const SCAN_BACKSPACE: u8 = 0x0E;
@@ -936,6 +939,13 @@ fn peek_keystroke(cpu: &mut Cpu) -> Option<(u8, u8)> {
 ///
 /// The address **wraps**: the frame's flags word is where the push put it,
 /// and a stack pointer near the segment's end puts it across the end.
+///
+/// The write is not guarded. A guest that reaches `F400:01C0` without an
+/// `INT` — a `CALL` to the entry, a vector it wrote itself — has no frame
+/// there, and the write lands on whatever its own `SS:SP+4` points at. A
+/// guard would have to tell a real `INT` frame from a guest's stack, and
+/// that is a change in the interrupt path; the service answers through
+/// the frame the `INT` pushed, and that is the case it is written for.
 fn set_zero_flag(cpu: &mut Cpu, value: bool) {
     let segment = cpu.regs.segment(Seg::Ss);
     let at = cpu.regs.word(Reg16::Sp).wrapping_add(4);

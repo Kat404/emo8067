@@ -41,8 +41,8 @@ door, the TUI's forwarding and the runner's `--keys` script. Branch
   the table at `https://www.marjorie.de/ps2/scancode-set1.htm`, the one
   Wikipedia's "Scancode" article cites. **The letters are not contiguous
   in it** — `Q = 10h`, `E = 12h`, `I = 17h`, `Z = 2Ch`, `M = 32h` — and the
-  corpus is the evidence in-repo: `snake.asm:37`-`:41` calls `4Bh`, `4Dh`,
-  `48h` and `50h` "bios key codes".
+  corpus is local gold, not committed: `snake.asm:37`-`:41` calls `4Bh`,
+  `4Dh`, `48h` and `50h` "bios key codes".
 - **`AH = 00h` waits**, one step at a time: the service stays at the
   entry, the machine comes back to it on the next step, and the step
   budget still bounds the run. `AH = 01h` never waits and never removes.
@@ -690,7 +690,7 @@ wins, so a device that writes a port byte does not reach the program.
     keystrokes come from the host's injection (the TUI forwards the
     terminal's keys, the headless runner takes a `--keys` script).
     `INT 16h/00h` waits when the buffer is empty, and the scan code is
-    the IBM's set 1 — the corpus is the evidence in-repo, `snake.asm`
+    the IBM's set 1 — the corpus is local gold, not committed, `snake.asm`
     calls `4Bh`, `4Dh`, `48h` and `50h` "bios key codes". The specs are
     S12-S21 of `odd/tasks/video-bios.md` (T2, L5-L6), and the state is in
     "Where the 2026-11-25 work is" above.

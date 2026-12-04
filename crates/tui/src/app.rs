@@ -1560,10 +1560,10 @@ const FUNCTION_KEYS: u8 = 12;
 
 /// The scan code and the ASCII character of a key.
 ///
-/// The scan code is the IBM PC's set 1: the corpus is the evidence inside
-/// the repository — `re/extracted/app/examples/snake.asm:37`-`:41` names
-/// the four arrow codes "bios key codes" and compares the returned `AH`
-/// against them.
+/// The scan code is the IBM PC's set 1. The corpus is local gold, not
+/// committed — `re/extracted/` is gitignored — and
+/// `re/extracted/app/examples/snake.asm:37`-`:41` names the four arrow
+/// codes "bios key codes" and compares the returned `AH` against them.
 ///
 /// A character that is not ASCII is not a keystroke: there is none.
 fn key_of(code: KeyCode) -> Option<(u8, u8)> {

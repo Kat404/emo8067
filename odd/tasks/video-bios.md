@@ -188,8 +188,10 @@ registers with no state of its own.
   head, the tail, the start and the size. The body is `0040:001E`-`:002F`:
   nine two-byte entries, the ASCII character and the scan code.
   **The reference's own map documents none of this**: `memory.txt` gives
-  the area `0040:0000`-`:0084` seven entries, all of video (`memory.txt:85`,
-  `:109`, `:115`, `:119`, `:123`, `:128`, `:132`). The **shape** is the IBM
+  the area `0040:0000`-`:0084` seven entries — the equipment list at
+  `0040:0010` (`memory.txt:85`), the memory size at `0040:0013` (`:109`)
+  and five of video (`:115`, `:119`, `:123`, `:128`, `:132`) — and none
+  of them is the keyboard's. The **shape** is the IBM
   PC's — a head, a tail, a start and a size in the BIOS data area — and the
   offsets are this project's own, so the code says so where it is written.
   The BIOS keeps no state of its own, as in S3: the buffer is the machine's
@@ -206,8 +208,9 @@ registers with no state of its own.
     sees an empty buffer, never a panic. The video BIOS learned this the
     hard way — the guest's geometry overflowed `u16` and killed the
     emulator — and the same rule holds here.
-- **S15** — The scan code is the IBM PC's set 1. The corpus is the evidence
-  inside the repository: `re/extracted/app/examples/snake.asm:37`-`:41`
+- **S15** — The scan code is the IBM PC's set 1. The corpus is local gold,
+  not committed — `re/extracted/` is gitignored — and
+  `re/extracted/app/examples/snake.asm:37`-`:41`
   names them "bios key codes" — `left equ 4bh`, `right equ 4dh`, `up equ
   48h`, `down equ 50h` — and compares the returned `AH` against them (`:143`,
   `:204`-`:211`); it is the only program of the eighty-five that reads `AH`

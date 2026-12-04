@@ -328,10 +328,16 @@ fn s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer() {
 
 /// S14 - the size word is the guest's own too: a size that would take the
 /// ring's end past the segment empties the buffer, and the emulator lives.
+///
+/// A keystroke is waiting in the ring before the size is scribbled, so the
+/// empty answer is the size word's doing and not the buffer's. `0012h` is
+/// not in the list: it is the size the machine ships with, and it is a
+/// ring's size.
 #[test]
 fn s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer() {
-    for scribble in [0x0000u16, 0x0001, 0x0012, 0x0014, 0xFFE2, 0xFFFE, 0xFFFF] {
+    for scribble in [0x0000u16, 0x0001, 0x0014, 0xFFE2, 0xFFFE, 0xFFFF] {
         let mut c = machine(&[0xCD, 0x16, 0xF4]);
+        assert!(c.push_key(0x1E, b'A'), "the ring takes the keystroke");
         c.mem.write_u16(DATA, SIZE, scribble);
         c.regs.set_byte(Reg8::Ah, 0x01);
         run(&mut c);

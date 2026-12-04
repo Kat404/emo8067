@@ -37,9 +37,6 @@ const TAIL: u16 = 0x001C;
 const BUFFER: u16 = 0x001E;
 /// The offset of the keyboard buffer's size, in bytes.
 const SIZE: u16 = 0x0030;
-/// The bytes one entry of the keyboard buffer takes: the ASCII character
-/// and the scan code.
-const ENTRY: u16 = 2;
 
 /// The segment the text pages live in.
 const VIDEO: u16 = 0xB800;
@@ -126,27 +123,6 @@ fn int16_twice(first: impl FnOnce(&mut Cpu), second: impl FnOnce(&mut Cpu)) -> C
     c.step().expect("the second service runs");
     run(&mut c);
     c
-}
-
-/// Put a keystroke into the keyboard buffer, the way the host's door puts
-/// it there: the ASCII character and the scan code, at the tail.
-fn press(c: &mut Cpu, scan_code: u8, ascii: u8) {
-    // The end comes from the size word, which is the guest's own: an end
-    // that would leave the segment leaves the buffer empty, the way the
-    // door leaves it. The addition is checked for the same reason.
-    let Some(end) = BUFFER.checked_add(c.mem.read_u16(DATA, SIZE)) else {
-        return;
-    };
-    let tail = c.mem.read_u16(DATA, TAIL);
-    c.mem.write_u8(DATA, tail, ascii);
-    c.mem.write_u8(DATA, tail + 1, scan_code);
-    // The tail wraps at the ring's end, the way the door's does.
-    let next = if tail + ENTRY >= end {
-        BUFFER
-    } else {
-        tail + ENTRY
-    };
-    c.mem.write_u16(DATA, TAIL, next);
 }
 
 /// The character at a cell of a page.
@@ -978,7 +954,7 @@ fn s13_the_two_services_have_the_reference_own_register_contracts() {
     // scan code. AL = ASCII character. (if a keystroke is present, it is
     // removed from the keyboard buffer)."
     let c = int16(|c| {
-        press(c, 0x1E, b'A');
+        c.push_key(0x1E, b'A');
         c.regs.set_byte(Reg8::Ah, 0x00);
     });
     assert_eq!(c.regs.byte(Reg8::Ah), 0x1E, "AH = the BIOS scan code");
@@ -994,7 +970,7 @@ fn s13_the_two_services_have_the_reference_own_register_contracts() {
     // BIOS scan code. AL = ASCII character. (if a keystroke is present, it
     // is not removed from the keyboard buffer)."
     let c = int16(|c| {
-        press(c, 0x1E, b'A');
+        c.push_key(0x1E, b'A');
         c.regs.set_byte(Reg8::Ah, 0x01);
     });
     assert_eq!(c.regs.byte(Reg8::Ah), 0x1E, "AH = the BIOS scan code");
@@ -1008,7 +984,7 @@ fn s13_the_two_services_have_the_reference_own_register_contracts() {
     // No other `AH` is answered: the reference documents no other `INT
     // 16h` function, and the corpus calls no other.
     let c = int16(|c| {
-        press(c, 0x1E, b'A');
+        c.push_key(0x1E, b'A');
         c.regs.set_byte(Reg8::Ah, 0x02);
     });
     assert_eq!(
@@ -1059,7 +1035,7 @@ fn s14_the_buffer_is_the_bios_data_area() {
     // code, and the head and the tail are the absolute offsets of the
     // entries to read and to write.
     let c = int16(|c| {
-        press(c, 0x1E, b'A');
+        c.push_key(0x1E, b'A');
         c.regs.set_byte(Reg8::Ah, 0x01);
     });
     assert_eq!(c.mem.read_u8(DATA, BUFFER), b'A', "the character is first");
@@ -1079,7 +1055,7 @@ fn s14_the_buffer_is_the_bios_data_area() {
     // fit, so that "the head equals the tail" is unambiguously empty.
     let mut c = Cpu::new();
     for _ in 0..8 {
-        press(&mut c, 0x1E, b'A');
+        c.push_key(0x1E, b'A');
     }
     assert_eq!(
         c.mem.read_u16(DATA, TAIL),
@@ -1105,6 +1081,55 @@ fn s14_the_buffer_is_the_bios_data_area() {
             "the head and the tail at {scribble:#06x} are not offsets of the ring: the buffer is empty"
         );
     }
+}
+
+/// S14 — The ring wraps: the entry after the last one is the first one.
+///
+/// Eight keystrokes fill the ring and the tail is at its last entry. The
+/// guest reads one, and the next keystroke the host gives has nowhere to
+/// go but the entry the ring starts at, so the tail wraps back to
+/// `0040:001E` and the ring holds eight again.
+#[test]
+fn s14_the_tail_wraps_back_to_the_rings_first_entry() {
+    let mut c = machine(&[0xCD, 0x16, 0xF4]); // int 16h; hlt
+    c.regs.set_byte(Reg8::Ah, 0x00);
+    for _ in 0..8 {
+        assert!(c.push_key(0x1E, b'A'), "the ring takes the keystroke");
+    }
+    assert_eq!(c.keys_waiting(), 8, "the ring holds eight keystrokes");
+    assert_eq!(
+        c.mem.read_u16(DATA, TAIL),
+        BUFFER + 16,
+        "and the tail is at the ring's last entry"
+    );
+
+    // The guest reads one: `AH = 00h` takes the head's keystroke out.
+    c.step().expect("the interrupt runs");
+    c.step().expect("the service runs");
+    assert_eq!(c.regs.byte(Reg8::Al), b'A', "the guest read a keystroke");
+    assert_eq!(c.keys_waiting(), 7, "and seven are left");
+
+    // The host gives one more: the tail is past the end, so it wraps. The
+    // keystroke goes where the tail was — the ring's last entry — and the
+    // tail itself comes back to the entry the ring starts at.
+    assert!(c.push_key(0x1F, b'B'), "the ring takes the keystroke");
+    assert_eq!(
+        c.mem.read_u16(DATA, TAIL),
+        BUFFER,
+        "the tail wrapped back to 0040:001E"
+    );
+    assert_eq!(c.keys_waiting(), 8, "and the ring holds eight again");
+    assert_eq!(
+        c.mem.read_u8(DATA, BUFFER + 16),
+        b'B',
+        "the keystroke is at the entry the tail was at"
+    );
+    assert_eq!(c.mem.read_u8(DATA, BUFFER + 17), 0x1F, "with its scan code");
+    assert_eq!(
+        c.mem.read_u16(DATA, HEAD),
+        BUFFER + 2,
+        "and the head is still at the second entry: the guest's read stands"
+    );
 }
 
 /// S16 — `AH = 00h` waits when the buffer is empty.
@@ -1138,7 +1163,7 @@ fn s16_the_get_waits_one_step_at_a_time() {
 
     // A keystroke arrives: the service answers it and the machine returns
     // the way a handler returns.
-    press(&mut c, 0x1E, b'A');
+    c.push_key(0x1E, b'A');
     c.step().expect("the service runs");
     assert_eq!(c.regs.byte(Reg8::Ah), 0x1E, "AH = the scan code");
     assert_eq!(c.regs.byte(Reg8::Al), b'A', "AL = the ASCII character");
@@ -1181,8 +1206,8 @@ fn the_video_service_still_runs_at_its_own_entry() {
 
 /// S15 — The scan code is the IBM PC's set 1.
 ///
-/// The corpus is the evidence inside the repository:
-/// `re/extracted/app/examples/snake.asm:37`-`:41` names the four arrow
+/// The corpus is local gold, not committed: `re/extracted/` is gitignored,
+/// and `re/extracted/app/examples/snake.asm:37`-`:41` names the four arrow
 /// codes "bios key codes" — `left equ 4bh`, `right equ 4dh`, `up equ
 /// 48h`, `down equ 50h` — and compares the returned `AH` against them.
 #[test]
@@ -1285,7 +1310,7 @@ fn s17_the_check_never_waits_and_never_removes() {
     // keystroke in the buffer: the next `AH = 00h` returns the same one.
     let c = int16_twice(
         |c| {
-            press(c, 0x1E, b'A');
+            c.push_key(0x1E, b'A');
             c.regs.set_byte(Reg8::Ah, 0x01);
         },
         |c| {
