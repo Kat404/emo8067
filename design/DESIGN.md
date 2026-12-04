@@ -98,7 +98,10 @@ listing's cursor is not on it, and a cursor nobody can see is not one to
 move or to set a breakpoint at. The takeover **adds** the guest's keys and
 does not take the debugger's away: every key but the quit keys reaches the
 guest's keyboard, the arrows most of all, for the guest is the one that
-wants them. The page carries the cursor the machine's BIOS set, and the
+wants them. The guest's keys reach a guest that is **running**: a machine
+that has not started, or one that has stopped for good, takes no keys, so
+browsing the listing never leaves keystrokes waiting in the buffer. The
+page carries the cursor the machine's BIOS set, and the
 cursor is drawn where the BIOS says it is.
 
 ## Surfaces

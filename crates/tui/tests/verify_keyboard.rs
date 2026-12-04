@@ -79,7 +79,8 @@ fn at_tail(app: &App) -> (u8, u8) {
 /// IBM's set 1 scan code.
 #[test]
 fn s18_an_unbound_key_is_the_guests() {
-    let mut app = app_of("unbound", "org 100h\nhlt\n");
+    let mut app = app_of("unbound", "org 100h\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
     press(&mut app, &[KeyCode::Char('a')]);
     assert_eq!(app.cpu.keys_waiting(), 1, "the key reached the guest");
     assert_eq!(
@@ -116,7 +117,9 @@ fn s18_a_bound_key_is_the_debuggers() {
 /// guest's most wanted key, and the corpus reads 48h, 4Bh, 4Dh and 50h.
 #[test]
 fn s18_in_the_takeover_the_keys_go_to_the_guest() {
-    let mut app = app_of("takeover", "org 100h\nhlt\n");
+    let mut app = app_of("takeover", "org 100h\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "the machine is running");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
 
@@ -209,5 +212,53 @@ fn s18_a_key_the_set_has_no_code_for_is_not_a_keystroke() {
         app.cpu.keys_waiting(),
         0,
         "the guest's buffer is empty: an unnamed key is not a keystroke"
+    );
+}
+
+/// S18 - a key typed while the guest has not run does not reach the guest:
+/// it would wait in the buffer until the guest's first `INT 16h`, and the
+/// user typed it to browse the listing.
+#[test]
+fn s18_a_key_typed_before_the_guest_runs_does_not_reach_it() {
+    let mut app = app_of("stopped", "org 100h\nnop\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::Char('a')]);
+    assert_eq!(
+        app.cpu.keys_waiting(),
+        0,
+        "the guest has not run: the key is not its own"
+    );
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "the guest runs");
+    press(&mut app, &[KeyCode::Char('a')]);
+    assert_eq!(app.cpu.keys_waiting(), 1, "and now the key reaches it");
+    assert_eq!(
+        at_head(&app),
+        (b'a', 0x1E),
+        "with the set 1 scan code of 'a'"
+    );
+}
+
+/// S18 - a ring that is full drops the keystroke, and the TUI says so: the
+/// key is not lost without a word.
+#[test]
+fn s18_a_full_ring_drops_the_key_and_the_tui_says_so() {
+    let mut app = app_of("full-ring", "org 100h\nnop\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
+    for _ in 0..8 {
+        press(&mut app, &[KeyCode::Char('a')]);
+    }
+    assert_eq!(app.cpu.keys_waiting(), 8, "the ring holds eight");
+    assert_eq!(
+        app.status, None,
+        "and the TUI says nothing while the ring takes them"
+    );
+    press(&mut app, &[KeyCode::Char('a')]);
+    assert_eq!(app.cpu.keys_waiting(), 8, "the ninth keystroke is dropped");
+    assert!(
+        app.status
+            .as_deref()
+            .is_some_and(|text| text.contains("full")),
+        "and the TUI says the buffer is full: {:?}",
+        app.status
     );
 }

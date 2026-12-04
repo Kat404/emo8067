@@ -511,11 +511,35 @@ impl App {
     /// The scan code is the IBM PC's set 1, and the ASCII character is what
     /// the guest reads. A character that is not ASCII is not a keystroke:
     /// it is skipped.
+    ///
+    /// The key goes to a guest that is running, and only then: a key typed
+    /// while the machine has not started would wait in the buffer until the
+    /// guest's first `INT 16h`, and the user typed it to browse the listing.
+    /// A ring that is full drops the keystroke, and the status line says so
+    /// — the door answers whether it took the key, and the TUI reads the
+    /// answer.
     fn forward_to_guest(&mut self, key: KeyEvent) {
+        if !self.the_guest_is_running() {
+            return;
+        }
         let Some((scan_code, ascii)) = key_of(key.code) else {
             return;
         };
-        self.cpu.push_key(scan_code, ascii);
+        if !self.cpu.push_key(scan_code, ascii) {
+            self.status =
+                Some("the guest's keyboard buffer is full: the key was dropped".to_string());
+        }
+    }
+
+    /// Whether the guest is running.
+    ///
+    /// The machine executes only inside `step` and `run_to_the_next_breakpoint`,
+    /// and neither polls the keyboard, so a key can never be forwarded while
+    /// the guest executes. Running is therefore the state the guest is left
+    /// in between two of the user's runs: it has executed an instruction, and
+    /// it has not stopped for good.
+    fn the_guest_is_running(&self) -> bool {
+        self.steps > 0 && !self.finished
     }
 
     /// The other pane, for `Tab`.
@@ -1422,6 +1446,11 @@ impl App {
                 // A step that wrote too much cannot be undone, and the
                 // machine's memory has moved past it.
                 "the step was too big to undo".to_string()
+            } else if self.cpu.history.discarded_by_a_host_write() {
+                // A key the host wrote landed outside the journal: undoing
+                // the guest's read would leave that key, and the buffer
+                // would read as empty with the unread keys hidden.
+                "the history was discarded by a key the host wrote".to_string()
             } else if self.cpu.history.is_discarded() {
                 // A step that wrote too much threw the recorded steps
                 // away: they cannot be undone either.

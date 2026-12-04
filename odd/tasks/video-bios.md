@@ -245,7 +245,10 @@ registers with no state of its own.
   and no queue for it.
   - **The TUI forwards the terminal's keys.** A key the TUI binds to a
     debugger command is the debugger's, and every other key goes to the
-    guest's keyboard buffer. **When the guest's screen has the focus — the
+    guest's keyboard buffer. **The keys reach the guest only while it
+    runs**: a machine that has not started, or one that has stopped for
+    good, takes no keys, so browsing the listing never leaves keystrokes
+    waiting in the buffer. **When the guest's screen has the focus — the
     takeover the `x` key gives it — the keys reach the guest as well, all
     of them but the TUI's quit keys.** The takeover **adds** the guest's
     keys, it does not take the debugger's away: the design document says

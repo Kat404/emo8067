@@ -662,3 +662,60 @@ fn s17_the_check_answers_with_any_stack_pointer() {
         );
     }
 }
+
+/// S18 - a key the host writes after the guest read one cannot be undone
+/// away from the guest: the rewind refuses, and the buffer stays what the
+/// host left. Eight keys are queued, the guest reads one, and the host
+/// writes a ninth — the tail wraps back to the first slot. A rewind that
+/// undid the guest's read while the host's write stayed would leave the
+/// head and the tail equal, and the seven unread keys would be hidden.
+#[test]
+fn s18_a_host_write_after_a_read_makes_the_rewind_refuse() {
+    let mut c = machine(&[0xCD, 0x16, 0xF4]);
+    c.enable_history();
+    for _ in 0..8 {
+        assert!(c.push_key(0x1E, b'A'), "the ring takes eight keystrokes");
+    }
+    assert_eq!(c.keys_waiting(), 8, "eight keystrokes are waiting");
+
+    // The guest reads one with `AH = 00h`, and the head moves on a slot.
+    c.regs.set_byte(Reg8::Ah, 0x00);
+    run(&mut c);
+    assert_eq!(c.keys_waiting(), 7, "the guest took one");
+    assert_eq!(c.mem.read_u16(DATA, HEAD), START + 2, "the head moved on");
+
+    // The host writes another: the ring wraps, and the tail goes back to
+    // the first slot.
+    assert!(c.push_key(0x1F, b'B'), "the host's key goes in");
+    assert_eq!(c.mem.read_u16(DATA, TAIL), START, "the tail wrapped");
+    assert_eq!(c.keys_waiting(), 8, "seven unread, and the host's own");
+
+    // The rewind must not undo the guest's read while the host's write
+    // stays.
+    assert!(
+        !c.step_back(),
+        "the rewind refuses: a host write came after the read"
+    );
+    assert_eq!(c.keys_waiting(), 8, "and the buffer is what the host left");
+    assert_eq!(
+        c.mem.read_u16(DATA, HEAD),
+        START + 2,
+        "the head is where the guest's read left it"
+    );
+    assert_eq!(
+        c.mem.read_u16(DATA, TAIL),
+        START,
+        "and the tail is where the host's write left it"
+    );
+}
+
+/// S18 - a rewind with no host write in between still undoes the step.
+#[test]
+fn s18_a_rewind_without_a_host_write_still_undoes_the_step() {
+    let mut c = machine(&[0x90, 0x90, 0xF4]);
+    c.enable_history();
+    c.step().expect("the first nop runs");
+    c.step().expect("the second nop runs");
+    assert!(c.step_back(), "the rewind undoes the second nop");
+    assert_eq!(c.regs.ip, 0x0001, "and the machine is back before it");
+}

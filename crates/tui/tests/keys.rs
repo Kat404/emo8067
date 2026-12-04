@@ -765,7 +765,9 @@ fn the_refusal_says_that_a_bulk_write_threw_the_history_away() {
 /// guest instead, all of them but the TUI's quit keys.
 #[test]
 fn s18_the_tui_forwards_the_keys_to_the_guest() {
-    let mut app = app_of("keys-to-guest", "org 100h\nhlt\n");
+    let mut app = app_of("keys-to-guest", "org 100h\nnop\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "the machine is running");
 
     // A key the TUI does not bind is the guest's.
     press(&mut app, &[KeyCode::Char('a')]);

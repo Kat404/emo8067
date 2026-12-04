@@ -330,6 +330,12 @@ impl Cpu {
     /// — one of its nine slots stays free, so that "the head equals the
     /// tail" is unambiguously empty — drops the keystroke, and so does a
     /// buffer whose ends the guest scribbled.
+    ///
+    /// A keystroke that is taken throws the journal's records away. The
+    /// host's write is not an instruction, so no record holds the bytes it
+    /// changed: a rewind over it would undo the guest's read and leave this
+    /// key, and the buffer would read as empty with the unread keys hidden.
+    /// The rewind refuses instead, and says why.
     pub fn push_key(&mut self, scan_code: u8, ascii: u8) -> bool {
         let Some((head, tail, end)) = self.keyboard_ends() else {
             // The guest scribbled where the head and the tail live: the
@@ -344,6 +350,7 @@ impl Cpu {
         self.set_data_byte(tail, ascii);
         self.set_data_byte(tail + 1, scan_code);
         self.set_data_word(KEYBOARD_TAIL, next);
+        self.history.discard_by_a_host_write();
         true
     }
 
