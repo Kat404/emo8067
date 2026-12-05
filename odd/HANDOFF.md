@@ -92,8 +92,10 @@ functions, and the screen panel that draws the framebuffer. Branch
   own cell grid, whose cells are eight pixels wide and eight pixels tall —
   the active page becomes zero, because the mode has one page, and the
   machine's mode is **one byte at `0040:0049`**, the IBM's own "40:49 byte
-  current CRT mode (hex value)". The BIOS keeps no state of its own: the
-  mode is read out of the data area every time, the way the geometry is.
+  current CRT mode (hex value)". The **value** this project stores there is
+  its own convention: `13h` is the code it chose for 320x200x256. The BIOS
+  keeps no state of its own: the mode is read out of the data area every
+  time, the way the geometry is.
 - **The framebuffer is the published one**: 320 pixels of **one byte**
   each at `A000:0000`, two hundred rows of them, and the pixel at the
   column and the row is at the offset `row * 320 + column`.
@@ -756,7 +758,7 @@ wins, so a device that writes a port byte does not reach the program.
     wrong: the framebuffer is **one byte per pixel**, the palette is the
     **VGA's own DAC** (not the `{0, 51, 102, …}` cube of Windows 3.x),
     and the mode's word is **`0040:0049`**, one byte — not `0040:0063`,
-    which is the 6845's base port. **See "Where the 2026-11-25 work is"
+    which holds the 6845's base port. **See "Where the 2026-11-25 work is"
     above.**
     `IDIV r/m16`'s `-32768h` quotient, which no capture covers; T12 a
     fondo, the eighty-five examples run with their own baseline pinned;

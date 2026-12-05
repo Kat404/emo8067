@@ -402,6 +402,10 @@ fn s27_the_mode_is_one_byte_at_0040_0049_and_not_at_0040_0063() {
         "writing 13h at 0040:0063 does not make the machine graphical"
     );
     let c = calls(1, |_, c| {
+        // The machine that carries 13h at 0040:0063 is the machine the
+        // pixel service is asked on: a machine that read the mode from
+        // there would answer, and the framebuffer would carry the pixel.
+        c.mem.write_u8(DATA, CRTC_PORT, 0x13);
         c.regs.set_byte(Reg8::Ah, 0x0C);
         c.regs.set_byte(Reg8::Al, 0x2A);
         c.regs.set_word(Reg16::Cx, 10);
@@ -410,7 +414,7 @@ fn s27_the_mode_is_one_byte_at_0040_0049_and_not_at_0040_0063() {
     assert_eq!(
         c.mem.read_u8(GRAPHICS, 20 * WIDTH + 10),
         0x00,
-        "and the pixel functions still do not answer"
+        "and the pixel functions still do not answer on that machine"
     );
 }
 

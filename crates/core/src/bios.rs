@@ -147,7 +147,10 @@ pub const DEFAULT_CURSOR_BOTTOM: u8 = 7;
 /// Ralf Brown's Interrupt List's data-area map and in `VGABIOS.TXT`'s
 /// "0:449h BYTE Video current mode"). The reference's own map documents
 /// none of it, so the offset is this project's own assumption, the way the
-/// cursor's shape at `0040:0080` already is.
+/// cursor's shape at `0040:0080` already is. The **value** this project
+/// stores for the graphical mode is `13h`, and that value is this
+/// project's own convention too: the sources name the offset and the mode
+/// codes, and `13h` is the code this project chose for 320x200x256.
 const MODE_OFFSET: u16 = 0x0049;
 /// The offset of the number of columns on screen.
 const COLUMNS: u16 = 0x004A;
@@ -651,6 +654,13 @@ pub fn service(cpu: &mut Cpu) {
 /// mode, eighty columns by twenty-five rows; and `13h` is the graphical
 /// mode, forty columns by twenty-five rows with a 320x200 framebuffer.
 /// A mode the machine does not have leaves the machine as it was.
+///
+/// Three things a mode set does **not** do, each a deliberate divergence
+/// from the IBM's own behaviour: it does not clear the text page, it does
+/// not home the cursor, and it does not gate the text services on the
+/// mode, so they still write the forty-column grid in the graphical mode.
+/// And a guest that scribbles `13h` at `0040:0049` without asking for it
+/// gets the pixel functions with the text geometry of eighty columns.
 fn set_mode(cpu: &mut Cpu) {
     let mode = cpu.regs.byte(Reg8::Al);
     let (columns, rows) = match mode {
