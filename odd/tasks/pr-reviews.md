@@ -141,9 +141,9 @@ Check: `cargo nextest run --workspace`.
 | T19 | S18 | inline | pending | — |
 | T20 | S19 | inline | pending | — |
 | T21 | S20 (PR #3) | inline | pending | — |
-| T22 | S3 (amended) | delegated (gentle-ai-worker) | pending | — |
-| T23 | S21 | delegated (gentle-ai-worker) | pending | — |
-| T24 | S22 | delegated (gentle-ai-worker) | pending | — |
+| T22 | S3 (amended) | delegated (gentle-ai-worker) | done | `4a7fb84` |
+| T23 | S21 | delegated (gentle-ai-worker) | done | `4a7fb84` |
+| T24 | S22 | delegated (gentle-ai-worker) | done | `2821aba` |
 
 ## Log
 
@@ -184,3 +184,5 @@ Check: `cargo nextest run --workspace`.
 - `4804194476` (**Major**, `odd/tasks/pr-reviews.md:113`) — `the_guest_is_running` excluded only the state before the first step, so a key typed while browsing still reached the guest afterwards. The maintainer's decision, verbatim: *"Solo cuando el guest pide una tecla"* — the machine sits at the BIOS keyboard's entry `F400:01C0` with nothing waiting. **T22**, and **S3 is amended** to say it.
 
 T1's journal choice stands; the takeover's forwarding of the execution keys is what made it visible, and T23 removes that.
+
+**L13** — T22, T23 and T24 are in, 2026-12-04. The worker that wrote them ran out of tokens in the middle of the unit; the parent finished it: the status bar's new hints were too long for the machine's state to stay visible at 40 columns (the takeover screen test caught it), clippy's `manual_range_patterns` wanted a range instead of `F(5 | 6 | 7 | 8)`, and the test file kept a helper nothing used. **T22** — the core answers "is the machine asking for a key" in one place, `Cpu::asking_for_a_key`: not halted, `CS == F400`, `IP == 01C0`, nothing waiting; the TUI forwards a key only then, and the runner's exit code 3 asks the same question. **T23** — in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded, so no keystroke is written after a step, the journal keeps its records, and a repeated rewind works with the takeover open. **T24** — each malformed layout case queues a keystroke, scribbles one field at a time so the ends are not equal, and asserts empty **and** `push_key` false; `0012h` stays the valid control. **Evidence**: RED by differential — with the three source files reverted and the new tests in place, `s18_a_key_typed_while_the_guest_is_not_asking_does_not_reach_it`, `s18_a_key_typed_while_a_key_is_waiting_does_not_reach_the_guest` and `vt3_the_debugger_keys_still_act_in_the_takeover` fail; GREEN 850 of 850, fmt and clippy exit 0. **T24's mutation**: with the size validation and the ring layout validation removed from the core, `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` and `s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer` fail — under that mutation they passed before this unit.
