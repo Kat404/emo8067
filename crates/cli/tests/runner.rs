@@ -587,3 +587,18 @@ fn a_run_that_spends_its_budget_without_waiting_for_a_key_is_still_a_success() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A run whose budget ends inside the check for a key is not a run that
+/// waited for one: `AH = 01h` answers at once and the guest carries on.
+#[test]
+fn a_run_that_spends_its_budget_in_the_key_check_is_still_a_success() {
+    let dir = scratch("budget-checking");
+    let source = dir.join("program.asm");
+    // A program that asks whether a key is there, and stops there.
+    std::fs::write(&source, "org 100h\nmov ah, 1\nint 16h\nhlt\n").unwrap();
+
+    let (out, _err, code) = run(&["run", "--max", "2", source.to_str().unwrap()]);
+    assert_eq!(code, 0, "the guest was not waiting for a key: {out}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

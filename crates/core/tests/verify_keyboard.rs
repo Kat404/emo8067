@@ -745,3 +745,24 @@ fn s18_a_rewind_without_a_host_write_still_undoes_the_step() {
     assert!(c.step_back(), "the rewind undoes the second nop");
     assert_eq!(c.regs.ip, 0x0001, "and the machine is back before it");
 }
+
+/// S18 - the machine asks for a key only when `AH = 00h` waits for one:
+/// `AH = 01h` only asks whether a key is there, and it answers at once.
+#[test]
+fn s18_the_machine_asks_for_a_key_only_when_ah_is_00h() {
+    let mut waiting = machine(&[0xCD, 0x16, 0xF4]);
+    waiting.regs.set_byte(Reg8::Ah, 0x00);
+    waiting.step().expect("the interrupt runs");
+    assert!(
+        waiting.asking_for_a_key(),
+        "the machine waits at the keyboard's entry for a key"
+    );
+
+    let mut asking = machine(&[0xCD, 0x16, 0xF4]);
+    asking.regs.set_byte(Reg8::Ah, 0x01);
+    asking.step().expect("the interrupt runs");
+    assert!(
+        !asking.asking_for_a_key(),
+        "AH = 01h only asks whether a key is there: it does not wait"
+    );
+}

@@ -17,8 +17,8 @@ use std::process::ExitCode;
 use emo8067_asm::disasm;
 use emo8067_asm::program::{self, Error};
 use emo8067_core::bios::{
-    ENTRY_SEGMENT, KEYBOARD_ENTRY_OFFSET, SCAN_BACKSPACE, SCAN_DOWN, SCAN_ENTER, SCAN_ESCAPE,
-    SCAN_LEFT, SCAN_RIGHT, SCAN_TAB, SCAN_UP, scan_code,
+    SCAN_BACKSPACE, SCAN_DOWN, SCAN_ENTER, SCAN_ESCAPE, SCAN_LEFT, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
+    scan_code,
 };
 use emo8067_core::flags::{AF, CF, DF, Flags, IF, OF, PF, SF, TF, ZF};
 use emo8067_core::regs::{Reg8, Reg16, Seg};
@@ -65,7 +65,7 @@ DISASM OPTIONS:
     --include DIR      look for includes in DIR        (repeatable)
 
 EXIT CODES:
-    0  the program halted
+    0  the run ended (halted, or the budget ran out)
     1  the run failed
     2  the command line is wrong
     3  the step budget ran out while the guest waited for a key
@@ -356,14 +356,10 @@ fn run_command(args: &[String]) -> Result<ExitCode, String> {
     // A budget that ran out while the guest was waiting for a key is not a
     // failure and not a success either: it has an exit code of its own, for
     // a caller that has to tell a program that ended from one that is still
-    // asking for a key. The machine waits at the keyboard's own entry with
-    // nothing in the buffer.
-    let waiting_for_a_key = failure.is_none()
-        && executed >= max
-        && !cpu.halted
-        && cpu.regs.segment(Seg::Cs) == ENTRY_SEGMENT
-        && cpu.regs.ip == KEYBOARD_ENTRY_OFFSET
-        && cpu.keys_waiting() == 0;
+    // asking for a key. The core answers whether the machine is asking:
+    // it waits at the keyboard's own entry with nothing in the buffer, and
+    // only `AH = 00h` waits there.
+    let waiting_for_a_key = failure.is_none() && executed >= max && cpu.asking_for_a_key();
     Ok(if failure.is_some() {
         ExitCode::FAILURE
     } else if waiting_for_a_key {

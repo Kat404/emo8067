@@ -111,7 +111,10 @@ fn vt3_the_help_names_the_four_exit_codes() {
     let (out, _, code) = run(&["--help"]);
     assert_eq!(code, 0, "the help ends well: {out}");
     assert!(out.contains("EXIT CODES:"), "{out}");
-    assert!(out.contains("0  the program halted"), "{out}");
+    assert!(
+        out.contains("0  the run ended (halted, or the budget ran out)"),
+        "{out}"
+    );
     assert!(out.contains("1  the run failed"), "{out}");
     assert!(out.contains("2  the command line is wrong"), "{out}");
     assert!(

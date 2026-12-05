@@ -154,5 +154,8 @@ state. This is what makes T13..T16 safe to change."*
   keyboard's own entry with nothing in the buffer. That last one was `0`
   before, and it is neither a success nor a failure now — a caller has to
   tell a program that ended from one that is still waiting for a key. The
-  four codes are in the runner's own `--help`.
+  four codes are in the runner's own `--help`. **`0` does not promise a
+  halt**: it is the runner's successful outcome, and a run whose budget ran
+  out anywhere else — a program that spins — ends with `0` as well, and the
+  report says the budget was exhausted.
 
