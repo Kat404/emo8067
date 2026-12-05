@@ -294,35 +294,36 @@ fn s14_one_slot_stays_free_and_the_ninth_is_dropped() {
 /// S14 - the data area is guest-writable memory, and the head and the tail
 /// are validated before they are trusted: a guest that scribbles there sees
 /// an empty buffer, never a panic.
+///
+/// A keystroke is waiting in the ring before one field is scribbled, and
+/// only one field is scribbled at a time: the ends are not equal, so the
+/// empty answer is the validation's doing and not the buffer's, and the
+/// door refuses a keystroke into it.
 #[test]
 fn s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer() {
     for scribble in [0xFFFFu16, 0x0000, 0x0001, 0x001F, 0x0030, 0x0100] {
-        let mut c = machine(&[0xCD, 0x16, 0xF4]);
-        c.mem.write_u16(DATA, HEAD, scribble);
-        c.mem.write_u16(DATA, TAIL, scribble);
-        c.regs.set_byte(Reg8::Ah, 0x01);
-        run(&mut c);
-        assert!(
-            c.regs.flags.get(flags::ZF),
-            "the ends at {scribble:#06x} are not offsets of the ring: the buffer is empty"
-        );
-        assert_eq!(c.regs.ip, 0x0003, "and the machine carried on");
+        for field in [HEAD, TAIL] {
+            let mut c = machine(&[0xCD, 0x16, 0xF4]);
+            assert!(c.push_key(0x1E, b'A'), "the ring takes the keystroke");
+            c.mem.write_u16(DATA, field, scribble);
+            c.regs.set_byte(Reg8::Ah, 0x01);
+            run(&mut c);
+            assert!(
+                c.regs.flags.get(flags::ZF),
+                "the {field:#06x} at {scribble:#06x} is not an offset of the ring: the buffer is empty"
+            );
+            assert_eq!(c.regs.ip, 0x0003, "and the machine carried on");
+            assert!(
+                !c.push_key(0x1F, b'B'),
+                "and the door refuses a keystroke into it"
+            );
+        }
     }
-    // A valid head with an invalid tail is an empty buffer too.
-    let mut c = machine(&[0xCD, 0x16, 0xF4]);
-    c.mem.write_u16(DATA, HEAD, START);
-    c.mem.write_u16(DATA, TAIL, 0xFFFF);
-    c.regs.set_byte(Reg8::Ah, 0x01);
-    run(&mut c);
-    assert!(
-        c.regs.flags.get(flags::ZF),
-        "an invalid tail empties the buffer"
-    );
     // And the door does not panic on a scribbled buffer either.
     let mut c = Cpu::new();
     c.mem.write_u16(DATA, HEAD, 0xFFFF);
     c.mem.write_u16(DATA, TAIL, 0xFFFF);
-    c.push_key(0x1E, b'A');
+    assert!(!c.push_key(0x1E, b'A'), "the door refuses the keystroke");
     assert_eq!(c.keys_waiting(), 0, "and the keystroke has nowhere to go");
 }
 
@@ -330,9 +331,10 @@ fn s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer() {
 /// ring's end past the segment empties the buffer, and the emulator lives.
 ///
 /// A keystroke is waiting in the ring before the size is scribbled, so the
-/// empty answer is the size word's doing and not the buffer's. `0012h` is
-/// not in the list: it is the size the machine ships with, and it is a
-/// ring's size.
+/// empty answer is the size word's doing and not the buffer's, and the door
+/// refuses a keystroke into it. `0012h` is not in the list: it is the size
+/// the machine ships with, and the control below shows it still answers with
+/// the queued key.
 #[test]
 fn s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer() {
     for scribble in [0x0000u16, 0x0001, 0x0014, 0xFFE2, 0xFFFE, 0xFFFF] {
@@ -346,7 +348,25 @@ fn s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer() {
             "the size {scribble:#06x} is not a ring's size: the buffer is empty"
         );
         assert_eq!(c.regs.ip, 0x0003, "and the machine carried on");
+        assert!(
+            !c.push_key(0x1F, b'B'),
+            "and the door refuses a keystroke into it"
+        );
     }
+    // The control: `0012h` is a ring's size, so the queued key is still the
+    // answer and the door still takes a keystroke.
+    let mut c = machine(&[0xCD, 0x16, 0xF4]);
+    assert!(c.push_key(0x1E, b'A'), "the ring takes the keystroke");
+    c.mem.write_u16(DATA, SIZE, 0x0012);
+    c.regs.set_byte(Reg8::Ah, 0x01);
+    run(&mut c);
+    assert!(
+        !c.regs.flags.get(flags::ZF),
+        "the size 0012h is a ring's size: the queued key is there"
+    );
+    assert_eq!(c.regs.byte(Reg8::Ah), 0x1E, "AH = the scan code");
+    assert_eq!(c.regs.byte(Reg8::Al), b'A', "AL = the ASCII character");
+    assert!(c.push_key(0x1F, b'B'), "and the door takes a keystroke");
 }
 
 /// S14 - the size word is at `0040:0030` and the buffer's body is
