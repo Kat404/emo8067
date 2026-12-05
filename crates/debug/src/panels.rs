@@ -11,7 +11,9 @@
 //! stack.
 
 use emo8067_core::Cpu;
+use emo8067_core::bios::Video;
 use emo8067_core::flags::{AF, CF, DF, IF, OF, PF, SF, TF, ZF};
+use emo8067_core::memory::Memory;
 use emo8067_core::regs::{Reg16, Seg};
 
 /// What the panels show, besides the machine's own state.
@@ -401,6 +403,21 @@ pub struct Cursor {
     pub column: usize,
 }
 
+/// The graphics page: the framebuffer of the graphical mode.
+///
+/// The mode `13h` has a page of its own, at `A000:0000`: 320 pixels of
+/// one byte each, and two hundred rows of them. The bytes are the colour
+/// indices the VGA's own DAC names.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Graphics {
+    /// The framebuffer's width, in pixels.
+    pub width: usize,
+    /// The framebuffer's height, in pixels.
+    pub height: usize,
+    /// The colour index of every pixel, row by row.
+    pub pixels: Vec<u8>,
+}
+
 /// The screen panel: the guest's text page.
 ///
 /// The page is the machine's own memory: what the guest wrote to it is
@@ -418,6 +435,11 @@ pub struct ScreenView {
     /// The rows the page has.
     pub rows: usize,
     /// The cells of the page, row by row.
+    ///
+    /// There are as many of them as the geometry claims — `columns *
+    /// rows` — in every mode, so that a consumer which maps a cell to
+    /// `row * columns + column` finds one. A graphics page has no
+    /// characters, so its cells are blank.
     pub cells: Vec<ScreenCell>,
     /// The cursor, where the BIOS says it is.
     ///
@@ -425,6 +447,11 @@ pub struct ScreenView {
     /// guest hid it, or the panel shows another page than the one the
     /// machine is on.
     pub cursor: Option<Cursor>,
+    /// The graphics page, when the machine is in the graphical mode.
+    ///
+    /// `None` in a text mode: the graphics page is a second shape of the
+    /// same thing, and the mode names which one the panel shows.
+    pub graphics: Option<Graphics>,
 }
 
 /// Every panel, drawn from the machine and the UI's state.
@@ -447,6 +474,12 @@ impl Panels {
     ///
     /// Nothing here reads a terminal: the same call serves the TUI and the
     /// GUI.
+    ///
+    /// The screen view is built every time, and in the graphical mode that
+    /// is a copy of the sixty-four thousand bytes of the framebuffer. The
+    /// cost is deliberate: the panel is a picture of the machine's own
+    /// memory, and a caller that wants only the disassembly still gets a
+    /// whole set of panels.
     #[must_use]
     pub fn of(cpu: &Cpu, ui: &Ui) -> Panels {
         let registers = Registers {
@@ -573,10 +606,15 @@ fn stack_of(cpu: &Cpu, ui: &Ui) -> StackView {
 /// pages of text memory and no more, and a page past the last one is the
 /// last one.
 fn screen_of(cpu: &Cpu, ui: &Ui) -> ScreenView {
+    let video = cpu.video();
+    if video.mode == emo8067_core::bios::MODE_GRAPHICS {
+        // The graphical mode has a page of its own, and it is the one the
+        // panel shows.
+        return graphics_of(cpu, &video);
+    }
     let page = ui.screen_page.min(SCREEN_PAGES - 1);
     // The pages of text memory are four kilobytes apart.
     let base = u16::from(page) * PAGE_STRIDE;
-    let video = cpu.video();
     let columns = usize::from(video.columns);
     let rows = usize::from(video.rows);
     let cells = (0..columns * rows)
@@ -604,8 +642,52 @@ fn screen_of(cpu: &Cpu, ui: &Ui) -> ScreenView {
         rows,
         cells,
         cursor,
+        graphics: None,
     }
 }
+
+/// The graphics page: the framebuffer the graphical mode has.
+///
+/// The framebuffer is the machine's own memory at `A000:0000`, 320 pixels
+/// of one byte each and two hundred rows of them, and the panel reads it
+/// like any other memory: what the guest drew is what the panel shows.
+fn graphics_of(cpu: &Cpu, video: &Video) -> ScreenView {
+    let width = usize::from(emo8067_core::bios::GRAPHICS_WIDTH);
+    let height = usize::from(emo8067_core::bios::GRAPHICS_HEIGHT);
+    // The framebuffer is copied in one piece: sixty-four thousand reads
+    // through the door would be sixty-four thousand times the work for
+    // the same bytes.
+    let at = Memory::physical(emo8067_core::bios::GRAPHICS_SEGMENT, 0);
+    let pixels = cpu.mem.slice(at, width * height).to_vec();
+    // The machine's own cell grid: forty columns by twenty-five rows,
+    // whose cells are eight pixels wide and eight pixels tall.
+    let columns = usize::from(video.columns);
+    let rows = usize::from(video.rows);
+    ScreenView {
+        segment: emo8067_core::bios::GRAPHICS_SEGMENT,
+        // The graphical mode has one page.
+        page: 0,
+        columns,
+        rows,
+        // The graphics page has no characters, so its cells are blank —
+        // but there are as many of them as the grid claims, so that a
+        // consumer that maps a cell to `row * columns + column` finds one.
+        cells: vec![BLANK_CELL; columns * rows],
+        // The graphics page has no text cursor.
+        cursor: None,
+        graphics: Some(Graphics {
+            width,
+            height,
+            pixels,
+        }),
+    }
+}
+
+/// A cell of a page that has no characters in it.
+const BLANK_CELL: ScreenCell = ScreenCell {
+    character: ' ',
+    attribute: 0,
+};
 
 /// The character a byte is drawn as.
 ///
@@ -617,5 +699,49 @@ fn printable(byte: u8) -> char {
         byte as char
     } else {
         ' '
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The segment the BIOS data area lives in.
+    const DATA: u16 = 0x0040;
+    /// The offset of the machine's current video mode.
+    const MODE: u16 = 0x0049;
+
+    /// The view's shape is the same in both modes: the cells are as many
+    /// as the geometry claims.
+    ///
+    /// A consumer that maps a cell to `row * columns + column` — the
+    /// mapping the text path itself uses — must find one, or the view is
+    /// not the shape it says it is.
+    #[test]
+    fn the_view_publishes_as_many_cells_as_its_geometry_claims() {
+        let cpu = Cpu::new();
+        let text = &Panels::of(&cpu, &Ui::default()).screen;
+        assert_eq!(
+            text.cells.len(),
+            text.columns * text.rows,
+            "the text page's cells are the grid's"
+        );
+
+        // And the graphics page: the machine's own cell grid, and as many
+        // cells as it claims.
+        let mut cpu = Cpu::new();
+        // The mode byte is the guest's own: the BIOS reads it out of the
+        // data area, and it keeps no copy of it.
+        cpu.mem.write_u8(DATA, MODE, 0x13);
+        let graphics = &Panels::of(&cpu, &Ui::default()).screen;
+        assert!(
+            graphics.graphics.is_some(),
+            "the panel shows the graphics page"
+        );
+        assert_eq!(
+            graphics.cells.len(),
+            graphics.columns * graphics.rows,
+            "the graphics page's cells are the grid's"
+        );
     }
 }
