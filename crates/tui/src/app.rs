@@ -8,6 +8,11 @@
 use std::path::PathBuf;
 
 use emo8067_core::Cpu;
+use emo8067_core::bios::{
+    SCAN_BACKSPACE, SCAN_DELETE, SCAN_DOWN, SCAN_END, SCAN_ENTER, SCAN_ESCAPE, SCAN_FUNCTION_FIRST,
+    SCAN_HOME, SCAN_INSERT, SCAN_LEFT, SCAN_PAGE_DOWN, SCAN_PAGE_UP, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
+    scan_code,
+};
 use emo8067_core::regs::{Reg16, Seg};
 use emo8067_debug::Access;
 use emo8067_debug::breakpoints::{Breakpoints, Entry};
@@ -127,8 +132,8 @@ const HALTED: &str = "the machine is halted";
 ///
 /// The handler binds these, and the help names them: a key that is bound
 /// and not named is a key the user does not know about. The quit shortcut
-/// `Ctrl-C` is bound and not named: it is a shortcut and not a key of
-/// the screen.
+/// `Ctrl-C` is bound and named beside `q`: it is a shortcut and not a key
+/// of the screen.
 pub const BOUND_KEYS: [&str; 28] = [
     "F5",
     "F6",
@@ -440,8 +445,19 @@ impl App {
             self.console_key(key);
             return;
         }
+        // And the takeover has the focus: the keyboard is the guest's.
+        let takeover = self.screen_open;
+        // The quit keys are the TUI's own. `q` quits, and so does `Ctrl-C`
+        // — and in the takeover `q` is the guest's key instead, for a guest
+        // reading a line of text needs that letter, and `Ctrl-C` is the way
+        // out.
+        let quitting = match key.code {
+            KeyCode::Char('q') => !takeover,
+            KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
+            _ => false,
+        };
         match key.code {
-            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('q') if !takeover => self.quit = true,
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Char('1') => self.take_listing(),
@@ -450,7 +466,10 @@ impl App {
             KeyCode::Char('4') => self.focus = Focus::Flags,
             KeyCode::Char('5') => self.toggle_stack(),
             KeyCode::Char('b') => self.toggle_conditions(),
-            KeyCode::Char(':') => self.toggle_console(),
+            // The console is not opened in the takeover: `:` is the guest's
+            // key there, and closing the takeover is how the console is
+            // reached.
+            KeyCode::Char(':') if !takeover => self.toggle_console(),
             KeyCode::Char('x') => self.toggle_screen(),
             KeyCode::Char('e') => self.open_edit(),
             KeyCode::Char('g') => self.open_goto(),
@@ -472,7 +491,19 @@ impl App {
             KeyCode::Down => self.move_cursor(0, 1),
             KeyCode::Left => self.move_cursor(-1, 0),
             KeyCode::Right => self.move_cursor(1, 0),
+            // A key the TUI does not bind is the guest's — and in the
+            // takeover the key below is the one that reaches it.
+            _ if !takeover => self.forward_to_guest(key),
             _ => {}
+        }
+        // And in the takeover the keys go to the guest, all of them but
+        // `Ctrl-C` and the four that run the machine: `F5`, `F6`, `F7` and
+        // `F8` act on the machine, and a keystroke written after a step
+        // would throw the journal's records away, so the next `F6` could
+        // not undo the step.
+        let runs_the_machine = matches!(key.code, KeyCode::F(5..=8));
+        if takeover && !quitting && !runs_the_machine {
+            self.forward_to_guest(key);
         }
         // The cursor never leaves the listing.
         let lines = self.panels().disassembly.len();
@@ -480,6 +511,31 @@ impl App {
             self.cursor = 0;
         } else {
             self.cursor = self.cursor.min(lines - 1);
+        }
+    }
+
+    /// Put the key into the guest's keyboard.
+    ///
+    /// The scan code is the IBM PC's set 1, and the ASCII character is what
+    /// the guest reads. A character that is not ASCII is not a keystroke:
+    /// it is skipped.
+    ///
+    /// The key goes to a guest that is asking for one, and only then: a key
+    /// typed while the machine is anywhere else would wait in the buffer
+    /// until the guest's next `INT 16h`, and the user typed it to browse
+    /// the listing. A ring that is full drops the keystroke, and the status
+    /// line says so — the door answers whether it took the key, and the TUI
+    /// reads the answer.
+    fn forward_to_guest(&mut self, key: KeyEvent) {
+        if !self.cpu.asking_for_a_key() {
+            return;
+        }
+        let Some((scan_code, ascii)) = key_of(key.code) else {
+            return;
+        };
+        if !self.cpu.push_key(scan_code, ascii) {
+            self.status =
+                Some("the guest's keyboard buffer is full: the key was dropped".to_string());
         }
     }
 
@@ -1387,6 +1443,11 @@ impl App {
                 // A step that wrote too much cannot be undone, and the
                 // machine's memory has moved past it.
                 "the step was too big to undo".to_string()
+            } else if self.cpu.history.discarded_by_a_host_write() {
+                // A key the host wrote landed outside the journal: undoing
+                // the guest's read would leave that key, and the buffer
+                // would read as empty with the unread keys hidden.
+                "the history was discarded by a key the host wrote".to_string()
             } else if self.cpu.history.is_discarded() {
                 // A step that wrote too much threw the recorded steps
                 // away: they cannot be undone either.
@@ -1488,6 +1549,59 @@ struct Target {
     offset: u16,
     /// The segment the window looks through, when the text named one.
     segment: Option<u16>,
+}
+
+/// The function keys the set names: the ten of the original keyboard and
+/// the two the enhanced one added. A key past them is not a keystroke.
+const FUNCTION_KEYS: u8 = 12;
+
+/// The scan code and the ASCII character of a key.
+///
+/// The scan code is the IBM PC's set 1. The corpus is local gold, not
+/// committed — `re/extracted/` is gitignored — and
+/// `re/extracted/app/examples/snake.asm:37`-`:41` names the four arrow
+/// codes "bios key codes" and compares the returned `AH` against them.
+///
+/// A character that is not ASCII is not a keystroke: there is none.
+fn key_of(code: KeyCode) -> Option<(u8, u8)> {
+    match code {
+        KeyCode::Char(character) => {
+            if !character.is_ascii() {
+                return None;
+            }
+            let ascii = u8::try_from(character).ok()?;
+            Some((scan_code(ascii), ascii))
+        }
+        KeyCode::Enter => Some((SCAN_ENTER, b'\r')),
+        KeyCode::Esc => Some((SCAN_ESCAPE, 0x1B)),
+        KeyCode::Backspace => Some((SCAN_BACKSPACE, 0x08)),
+        KeyCode::Tab => Some((SCAN_TAB, b'\t')),
+        KeyCode::Up => Some((SCAN_UP, 0)),
+        KeyCode::Down => Some((SCAN_DOWN, 0)),
+        KeyCode::Left => Some((SCAN_LEFT, 0)),
+        KeyCode::Right => Some((SCAN_RIGHT, 0)),
+        KeyCode::Home => Some((SCAN_HOME, 0)),
+        KeyCode::End => Some((SCAN_END, 0)),
+        KeyCode::PageUp => Some((SCAN_PAGE_UP, 0)),
+        KeyCode::PageDown => Some((SCAN_PAGE_DOWN, 0)),
+        KeyCode::Insert => Some((SCAN_INSERT, 0)),
+        KeyCode::Delete => Some((SCAN_DELETE, 0)),
+        KeyCode::F(number) if number <= FUNCTION_KEYS => Some((function_scan_code(number), 0)),
+        // A key the set has no code for is not a keystroke: it would reach
+        // the guest as a NUL, and the guest cannot tell it from a real one.
+        _ => None,
+    }
+}
+
+/// The scan code of a function key: the ten the IBM's keyboard has, and
+/// the two the enhanced one added.
+fn function_scan_code(number: u8) -> u8 {
+    match number {
+        1..=10 => SCAN_FUNCTION_FIRST + number - 1,
+        11 => 0x57,
+        12 => 0x58,
+        _ => 0,
+    }
 }
 
 /// Read a hexadecimal offset, the way the reference types one.

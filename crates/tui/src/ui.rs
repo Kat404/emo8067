@@ -123,11 +123,11 @@ pub const KEYS: [&str; 25] = [
     "4    the flags",
     "5    the stack (5 again closes it)",
     "b    the conditions (b again closes it)",
-    ":    the console (: again closes it)",
+    ":    the console (not in the screen)",
     "e    edit the value under the cursor",
     "g    jump to an address, label, segment",
     "w    a watchpoint at the cursor",
-    "x    the guest's screen (x closes it)",
+    "x    the guest's screen (keys if asked)",
     "↑ ↓  move the cursor",
     "← →  move the cursor (registers, flags)",
     "PgUp PgDn  a page of memory",
@@ -135,7 +135,7 @@ pub const KEYS: [&str; 25] = [
     "Backspace erase the last character",
     "Esc  cancel the edit, close a window",
     "?    helps (? again closes it)",
-    "q    quits",
+    "q    quits, or Ctrl-C in the screen",
 ];
 
 /// The glyph of a breakpoint.
@@ -1241,7 +1241,17 @@ fn status(app: &App, frame: &mut Frame, area: Rect) {
         );
         return;
     }
-    let hints = "q quits · ? helps";
+    // In the takeover `q` is the guest's key, so the way out is `Ctrl-C`,
+    // and the keys reach the guest only while it is asking for one. The
+    // hints stay short: the machine's state is on the same line, and that
+    // is what the user needs always.
+    let hints = if !app.screen_open {
+        "q quits · ? helps"
+    } else if app.cpu.asking_for_a_key() {
+        "type goes to the guest"
+    } else {
+        "F5 until it asks"
+    };
     let numbers = format!(
         "IP {:04X} · STEP {} · BREAK {} · WATCH {}",
         app.cpu.regs.ip,
@@ -1305,7 +1315,7 @@ fn help(app: &App, frame: &mut Frame, area: Rect) {
     // The overlay covers what is under it: the panels are behind it.
     frame.render_widget(Clear, area);
     let header = Line::from(Span::styled(
-        "keys",
+        "keys · the rest go to the guest",
         section_style(app.focus == Focus::Disassembly),
     ));
     frame.render_widget(

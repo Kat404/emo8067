@@ -16,9 +16,9 @@ Source: the audit comment's must-fix 2. `crates/tui/src/app.rs` `forward_to_gues
 Acceptance: with eight stale keys queued, a further keystroke is not lost without a signal: the user is told, and the guest is not lied to. The test goes through `forward_to_guest`'s public surface and asserts the signal.
 Check: `cargo nextest run --workspace`.
 
-**S3 — keys typed while the guest is stopped are not delivered later (PR #2).**
-Source: the audit comment's must-fix 3; the maintainer's decision: "Reenviar solo con la máquina corriendo". `crates/tui/src/app.rs` forwards unbound keys even when the machine is not running, so browsing the disassembly with `a s d f` leaves four keystrokes the guest reads on its first `INT 16h`.
-Acceptance: keys are forwarded only while the machine is running. The choice is recorded where S18 and `design/DESIGN.md` state the forwarding rule.
+**S3 — keys typed while the guest is not asking for one are not delivered (PR #2).**
+Source: the audit comment's must-fix 3; the maintainer's decision: "Reenviar solo con la máquina corriendo"; and CodeRabbit's thread `4804194476` on this document, which found that "started and not finished" still lets a browsing key through after the first step. The maintainer's decision of 2026-12-04, verbatim: "Solo cuando el guest pide una tecla".
+Acceptance: a key is forwarded only while the guest is asking for one — the machine sits at the BIOS keyboard's entry `F400:01C0` with nothing waiting in the buffer. A key typed while browsing the listing never reaches the buffer, before or after the first step. The rule is recorded where S18, `design/DESIGN.md` and `odd/HANDOFF.md` state the forwarding rule.
 Check: `cargo nextest run --workspace`.
 
 **S4 — the keyboard unit's tests and documents say what is true (PR #2).**
@@ -106,13 +106,38 @@ The maintainer's decisions: "Sí, rebase y force-push a ambos remotos" and "Sí,
 Acceptance: after the last unit of a pull request, the branches above it are rebased onto it, every branch is pushed to GitHub (`origin`) and Codeberg, and every CodeRabbit thread of that pull request is answered with the commit that corrects it — or with the reason it was skipped — and marked resolved.
 Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 
+**S21 — the takeover does not forward the debugger's execution keys (PR #2).**
+Source: CodeRabbit's thread `4804194464` (Major) on `crates/tui/src/app.rs:533`; the maintainer's decision, verbatim: "En la toma, las teclas de ejecución no se reenvían". In the takeover every key was forwarded, so `F8` stepped the machine and then wrote a keystroke into the guest's buffer, and that write threw the journal's records away: the next `F6` could not undo the step, and a second `F6` deleted what was left.
+Acceptance: in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded; characters and arrows still reach the guest, and `Ctrl-C` still quits. Repeated rewinds work while the takeover is open. The documents that state the takeover's rule say what the code does.
+Check: `cargo nextest run --workspace`.
+
+**S22 — the malformed-layout tests cannot pass on an ordinary empty buffer (PR #2).**
+Source: CodeRabbit's thread `4804194457` on `crates/core/tests/verify_keyboard.rs:298-344`. The size loop never queued a key, so each case reported empty because the buffer started empty, and removing the size validation would not have changed the results; most malformed-offset cases set the head and the tail equal, which the read path treats as empty.
+Acceptance: a key is queued before one layout field is corrupted; each invalid layout asserts that the service reports empty and that `push_key` returns `false`; `0x0012` stays as a valid control that still returns the queued key.
+Check: `cargo nextest run --workspace`.
+
+**S23 — only a guest that waits counts as waiting (PR #2).**
+Source: CodeRabbit's thread `4804680914` on `crates/cli/src/main.rs`. The predicate that chose exit code 3 did not ask which function the guest wanted: `AH = 01h` only asks whether a key is there and answers at once, so a run whose budget ended inside that check left with the code of a guest that was waiting.
+Acceptance: the question is asked in one place, `Cpu::asking_for_a_key`, and it is asked with `AH = 00h` in it — only that function waits on an empty buffer. The TUI's forwarding and the runner's exit code ask the same question.
+Check: `cargo nextest run --workspace`.
+
+**S24 — exit code 0 does not promise a halt (PR #2).**
+Source: CodeRabbit's thread `4804680901` on `crates/cli/src/main.rs`. A run whose budget ran out outside a keyboard wait returns `0`, so a caller can mistake an unfinished run for a completed program.
+Acceptance: `0` is described as the runner's successful outcome, which also covers a budget exhausted outside a keyboard wait, in the runner's `--help` and in `odd/tasks/headless-runner.md`.
+Check: a read-back of the help and of the document against the code.
+
+**S25 — the repository's CodeRabbit configuration parses (every PR).**
+Source: every CodeRabbit comment on every pull request carries the warning "`.coderabbit.yaml` has a parsing error and default settings were used instead", with the parser's own message: `duplicated mapping key in ".coderabbit.yaml" (145:5)`. The `gitleaks` key is written twice — once in the group of the tools that are on and once in the group of the tools that are off — so the configuration the maintainer wrote never reached the reviewer that was meant to use it.
+Acceptance: the file has no duplicated mapping key and parses; the warning is gone from the next review. The fix rides the stack, so it lands on `main` when PR #2 merges.
+Check: the file parses with a loader that refuses duplicated keys.
+
 ## Tasks
 
 | ID | Spec | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S1, S2, S3 | inline | pending | — |
-| T2 | S4 | inline | pending | — |
-| T3 | S5 | inline | pending | — |
+| T1 | S1, S2, S3 | inline | done | `48b9c93` |
+| T2 | S4 | delegated (gentle-ai-worker) | done | `7db8fe8` |
+| T3 | S5 | delegated (gentle-ai-worker) | done | `b38206d` |
 | T4 | S20 (PR #2) | inline | pending | — |
 | T5 | S6 | inline | pending | — |
 | T6 | S7 | inline | pending | — |
@@ -131,6 +156,12 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 | T19 | S18 | inline | pending | — |
 | T20 | S19 | inline | pending | — |
 | T21 | S20 (PR #3) | inline | pending | — |
+| T22 | S3 (amended) | delegated (gentle-ai-worker) | done | `4a7fb84` |
+| T23 | S21 | delegated (gentle-ai-worker) | done | `4a7fb84` |
+| T24 | S22 | delegated (gentle-ai-worker) | done | `2821aba` |
+| T25 | S23 | inline (parent) | done | `a946017` |
+| T26 | S24 | inline (parent) | done | `a946017` |
+| T27 | S25 | inline (parent) | done | — |
 
 ## Log
 
@@ -151,3 +182,29 @@ Check: `gh pr view <n> --json headRefOid,mergeable` and the thread states.
 **L4** — route declaration. Every task starts inline: each unit is one understood change on its own branch, and the stack is sequential because each pull request's batch must be rebased onto the one below it. The context backstop and the parallel-writer trigger are the only reasons that will move a unit to a delegated writer; the parent owns git, the rebases and the pushes.
 
 **L5** — forecast. About 3 000 authored changed lines across 21 tasks, well over the 400-line heuristic; the units are cut by behaviour, not by size, and the delivery strategy is `ask-on-risk` on the existing stack — no new pull request is opened.
+
+**L6** — a known environmental failure, 2026-12-04. `emo8067-cli::examples every_example_leaves_the_state_it_is_pinned_to` fails on `feat/bios-keyboard` with all 85 examples reported as changed. It fails identically with every change of this unit stashed, so it is not this unit's: the pinned state and the local goldens (`re/extracted/`, gitignored) disagree. The audit did not see it because its sandbox had no goldens and the gate stood aside. The gate is not this plan's to fix, and every unit reports it as pre-existing.
+
+**L7** — T1 is in, 2026-12-04. The three must-fix items of PR #2, in `48b9c93`. **The journal choice**: CodeRabbit allowed either recording the host's three writes in the journal or discarding the records that precede a successful `push_key`; this tree takes the second, because recording them would make `Cpu::step_back` undo a write that was not an instruction, and the TUI's `step_back` would then decrement `steps` and drop an execution mark for a keypress. The rewind refuses instead, and the status line says `the history was discarded by a key the host wrote`. **The running rule**: the machine executes only inside `step` and `run_to_the_next_breakpoint`, and neither polls the keyboard, so "running" is `steps > 0 && !finished` — the state the guest is left in between two of the user's runs. **Evidence**: RED at `c03097b` on the three new tests; GREEN 827 of 828, `cargo fmt --all --check` exit 0, `cargo clippy --workspace --all-targets --all-features -- -D warnings` exit 0, the 646 000-capture gate green. The suite's existing S18 tests were updated to the new rule: a machine that has not started takes no keys.
+
+**L8** — T2 is in, 2026-12-04, in `7db8fe8`, written by a delegated worker in the isolated worktree `pr2-reviews` (the main checkout is shared with a second writer and is not touched). All eight findings of S4: the corpus claim in six places, the two non-video entries of the BIOS data area, the valid size `0x0012` out of the invalid list (with a keystroke waiting in the ring before the size is scribbled), `press()` gone in favour of `Cpu::push_key`, the new wrap-around test, `set_zero_flag` documented rather than guarded, the CLI's count now the refused tail plus `keys_waiting()`, and the `--keys` help's scan code 0. **Evidence**: RED on `keys_left_waiting_in_the_ring_are_counted_as_keys_that_never_reached_the_guest` (empty stderr before the count changed); GREEN 830 of 830, fmt and clippy exit 0. **Native assessment** over the diff: `risk: medium`, `review_due: false`, `review_due_reason: under_budget` — no review started, and the boundary stays where it is. In this worktree `re/extracted/` is absent, so the 85-example gate has no inputs and stands aside; the pre-existing failure of L6 therefore does not appear here.
+
+**L9** — T3 is verified, 2026-12-04. S5's four advisories, written by a delegated worker and checked by an independent verifier, because the unit names high-risk item 3: the runner's exit status is a contract others consume. **A1** — in the takeover `q` is the guest's key and `Ctrl-C` quits; **A2** — `:` is the guest's key there, and the console is reached by closing the takeover first; **A3** — the runner returns `3` when the step budget ran out while the guest was asking for a key, `0` for a budget spent without waiting for one, and `1` and `2` are unchanged; **A4** — a documented limit in `odd/tasks/video-bios.md`, and no journal policy changed. **The verifier's own evidence**: 833 of 833 and 239 of 239 green, fmt and clippy exit 0, seventeen probes of its own — sixteen green on the candidate and eight RED at the baseline `1d8a01c` — and nine pre-existing runner command forms byte-identical on both binaries, only the exit code and the `--help` block differing. **No blockers.** The native assessment reads the diff as `risk: medium`, `review_due: false`, `review_due_reason: under_budget`. The verifier's probes are added to the tree as `crates/tui/tests/verifier_t3_s5_takeover_keys.rs` and `crates/cli/tests/verifier_t3_s5_exit_codes.rs`, less the one probe whose premise was false.
+
+**L10** — follow-ups the verifier found, 2026-12-04. All six were reproduced identically at the baseline `1d8a01c`, so none is T3's defect, and none is in the sixty-five findings this plan was cut from: (1) closing the takeover with `x` or `Esc` also delivers that key to a running guest; (2) while the help or the goto prompt is open in the takeover `Ctrl-C` is swallowed, so "`Ctrl-C` is the way out" holds only with no prompt open — worth its own unit, because A1 made `Ctrl-C` the only exit; (3) `q` in the takeover of a machine that takes no keys neither quits nor arrives, and the status bar's hint covers it; (4) a budget spent at the keyboard's entry with a key waiting returns `0`, which is what `odd/tasks/headless-runner.md` says; (5) `odd/tasks/tui.md:916` and `odd/HANDOFF.md:270` still say "`q` quits" unqualified, in dated history; (6) `odd/tasks/video-bios.md:643` is still accurate.
+
+**L11** — the second writer, 2026-12-04. `feat/gui` moved to `b2814e8` (`test(gui): the X key toggles the guest's screen`) and `feat/ci` to `8b041ac` (`docs: T4 is covered by the pull requests' review plan`): another session is working from this same document on PRs #5 and #3. `feat/bios-keyboard` and `feat/graphics-modes` have not moved. **T4 is therefore narrowed**: this plan lands only PR #2's batch on `feat/bios-keyboard` — a branch nobody else touches — and answers and resolves PR #2's CodeRabbit thread; the rebase and force-push of the upper branches is not done, because it would overwrite that session's commits.
+
+**L12** — CodeRabbit re-reviewed PR #2, 2026-12-04, after `c27ba52` landed on both remotes. Thread `4789826128` is marked addressed and resolved. Three new threads, and this plan's answer to each:
+
+- `4804194457` (Minor, `crates/core/tests/verify_keyboard.rs:298-344`) — the malformed-layout tests pass on an ordinary empty buffer, because the size loop never queued a key and most malformed-offset cases set the head and the tail equal. **T24**, spec **S22**. Test quality, corrected without a decision.
+- `4804194464` (**Major**, `crates/tui/src/app.rs:533`) — in the takeover the debugger's execution keys were forwarded, and each successful `push_key` threw the journal's records away, so a repeated rewind broke. The maintainer's decision, verbatim: *"En la toma, las teclas de ejecución no se reenvían"*. **T23**, spec **S21**.
+- `4804194476` (**Major**, `odd/tasks/pr-reviews.md:113`) — `the_guest_is_running` excluded only the state before the first step, so a key typed while browsing still reached the guest afterwards. The maintainer's decision, verbatim: *"Solo cuando el guest pide una tecla"* — the machine sits at the BIOS keyboard's entry `F400:01C0` with nothing waiting. **T22**, and **S3 is amended** to say it.
+
+T1's journal choice stands; the takeover's forwarding of the execution keys is what made it visible, and T23 removes that.
+
+**L13** — T22, T23 and T24 are in, 2026-12-04. The worker that wrote them ran out of tokens in the middle of the unit; the parent finished it: the status bar's new hints were too long for the machine's state to stay visible at 40 columns (the takeover screen test caught it), clippy's `manual_range_patterns` wanted a range instead of `F(5 | 6 | 7 | 8)`, and the test file kept a helper nothing used. **T22** — the core answers "is the machine asking for a key" in one place, `Cpu::asking_for_a_key`: not halted, `CS == F400`, `IP == 01C0`, nothing waiting; the TUI forwards a key only then, and the runner's exit code 3 asks the same question. **T23** — in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded, so no keystroke is written after a step, the journal keeps its records, and a repeated rewind works with the takeover open. **T24** — each malformed layout case queues a keystroke, scribbles one field at a time so the ends are not equal, and asserts empty **and** `push_key` false; `0012h` stays the valid control. **Evidence**: RED by differential — with the three source files reverted and the new tests in place, `s18_a_key_typed_while_the_guest_is_not_asking_does_not_reach_it`, `s18_a_key_typed_while_a_key_is_waiting_does_not_reach_the_guest` and `vt3_the_debugger_keys_still_act_in_the_takeover` fail; GREEN 850 of 850, fmt and clippy exit 0. **T24's mutation**: with the size validation and the ring layout validation removed from the core, `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` and `s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer` fail — under that mutation they passed before this unit.
+
+**L14** — a third review round, 2026-12-04, at 19:14 UTC, two more threads on PR #2, both on the runner's exit code that T3 added. The worker that wrote T22–T24 had run out of tokens, so the parent wrote these two units itself. **S23** — the predicate that chose exit code 3 never asked which function the guest wanted, so `AH = 01h` — which only asks whether a key is there and answers at once — left a run with the code of a guest that was waiting. The question is asked now in one place, `Cpu::asking_for_a_key`, and it is asked with `AH = 00h` in it: only that function waits on an empty buffer. **S24** — exit code 0 is the runner's successful outcome and it does not promise a halt: a run whose budget ran out anywhere else ends with 0 as well, and the help and `odd/tasks/headless-runner.md` say so now. **Evidence**: RED on `s18_the_machine_asks_for_a_key_only_when_ah_is_00h`, `a_run_that_spends_its_budget_in_the_key_check_is_still_a_success` and `vt3_the_help_names_the_four_exit_codes`; GREEN 852 of 852, fmt and clippy exit 0.
+
+**L16** — T27 is in, 2026-12-04: the repository's own CodeRabbit configuration did not parse. Every review on every pull request carried the warning "`.coderabbit.yaml` has a parsing error and default settings were used instead", and the parser's own message named the line: `duplicated mapping key in ".coderabbit.yaml" (145:5)`. The `gitleaks` key was written twice — once among the tools that are on and once among the tools that are off — so the settings the maintainer wrote on 2026-12-04 never reached the reviewer meant to use them. The duplicate is gone, and the file parses with a loader that refuses duplicated keys. **The fix rides the stack**: PR #2 is the branch that merges into `main` first, so the configuration is whole on `main` when PR #2 lands.
