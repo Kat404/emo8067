@@ -256,12 +256,22 @@ registers with no state of its own.
   and no queue for it.
   - **The TUI forwards the terminal's keys.** A key the TUI binds to a
     debugger command is the debugger's, and every other key goes to the
-    guest's keyboard buffer. **The keys reach the guest only while it
-    runs**: a machine that has not started, or one that has stopped for
-    good, takes no keys, so browsing the listing never leaves keystrokes
-    waiting in the buffer. **When the guest's screen has the focus — the
-    takeover the `x` key gives it — the keys reach the guest as well, all
-    of them but `Ctrl-C`.** `q` and `:` are the guest's keys in the
+    guest's keyboard buffer. **The keys reach the guest only while it is
+    asking for one**: the machine sits at the keyboard's own entry
+    `F400:01C0` with nothing in the buffer, and a key typed anywhere else
+    — before the first step, or after a step that did not reach the entry
+    — never reaches the buffer, so browsing the listing never leaves
+    keystrokes waiting in it. The guest reads one key at a time: a key
+    typed while one is already waiting is not forwarded either, for the
+    machine is not asking any more. The workflow is to run with `F5` until
+    the guest blocks in `INT 16h` and then type. `Cpu::asking_for_a_key`
+    is the door's own answer to that question, and the TUI reads it.
+    **When the guest's screen has the focus — the takeover the `x` key
+    gives it — the keys reach the guest as well, all of them but `Ctrl-C`
+    and the four that run the machine.** `F5`, `F6`, `F7` and `F8` act on
+    the machine and are not forwarded: a keystroke written after a step
+    would throw the journal's records away, and the next `F6` could not
+    undo the step. `q` and `:` are the guest's keys in the
     takeover: a guest reading a line of text needs the first, and a console
     opened behind the guest's back would swallow every key after it, so
     the console is reached by closing the takeover first (`x` or `Esc`).

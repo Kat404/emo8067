@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use emo8067_core::regs::Seg;
 use emo8067_tui::app::App;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -62,25 +63,27 @@ fn at_head(app: &App) -> (u8, u8) {
     )
 }
 
-/// The ASCII character and the scan code of the keystroke at the tail of
-/// the guest's keyboard buffer: the one that went in last.
-///
-/// The tail holds the absolute offset of the entry to write, so the entry
-/// that went in last is the one before it.
-fn at_tail(app: &App) -> (u8, u8) {
-    let tail = app.cpu.mem.read_u16(DATA, 0x001C);
-    (
-        app.cpu.mem.read_u8(DATA, tail - 2),
-        app.cpu.mem.read_u8(DATA, tail - 1),
-    )
+/// A machine that is asking for a key: it ran into `INT 16h` and the
+/// keyboard's service is waiting at its own entry with nothing in the
+/// buffer. That is the only state a key is forwarded in.
+fn asking(name: &str) -> App {
+    let mut app = app_of(name, "org 100h\nmov ah, 0\nint 16h\nhlt\n");
+    press(&mut app, &[KeyCode::F(8), KeyCode::F(8)]);
+    assert_eq!(
+        app.cpu.regs.segment(Seg::Cs),
+        0xF400,
+        "the machine is in the BIOS's own segment"
+    );
+    assert_eq!(app.cpu.regs.ip, 0x01C0, "at the keyboard's own entry");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and nothing is waiting");
+    app
 }
 
-/// S18 - a key the TUI does not bind is the guest's, and it carries the
-/// IBM's set 1 scan code.
+/// S18 - a key the TUI does not bind is the guest's while the guest is
+/// asking for one, and it carries the IBM's set 1 scan code.
 #[test]
 fn s18_an_unbound_key_is_the_guests() {
-    let mut app = app_of("unbound", "org 100h\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
+    let mut app = asking("unbound");
     press(&mut app, &[KeyCode::Char('a')]);
     assert_eq!(app.cpu.keys_waiting(), 1, "the key reached the guest");
     assert_eq!(
@@ -91,10 +94,10 @@ fn s18_an_unbound_key_is_the_guests() {
 }
 
 /// S18 - a key the TUI binds to a debugger command is the debugger's, and
-/// it does not reach the guest.
+/// it does not reach the guest: not even while the guest is asking for one.
 #[test]
 fn s18_a_bound_key_is_the_debuggers() {
-    let mut app = app_of("bound", "org 100h\nhlt\n");
+    let mut app = asking("bound");
     press(&mut app, &[KeyCode::Char('?')]);
     assert!(app.help, "the help is up");
     assert_eq!(
@@ -113,36 +116,37 @@ fn s18_a_bound_key_is_the_debuggers() {
     );
 }
 
-/// S18 - in the takeover the keys go to the guest: the arrows are the
-/// guest's most wanted key, and the corpus reads 48h, 4Bh, 4Dh and 50h.
+/// S18 - in the takeover the keys go to the guest that is asking for one:
+/// the arrows are the guest's most wanted key, and the corpus reads 48h,
+/// 4Bh, 4Dh and 50h.
 #[test]
 fn s18_in_the_takeover_the_keys_go_to_the_guest() {
-    let mut app = app_of("takeover", "org 100h\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the machine is running");
-    press(&mut app, &[KeyCode::Char('x')]);
-    assert!(app.screen_open, "the takeover is open");
-
-    press(&mut app, &[KeyCode::Up]);
-    assert_eq!(app.cpu.keys_waiting(), 1, "the arrow reached the guest");
-    assert_eq!(
-        at_head(&app),
-        (0, 0x48),
-        "and it carries the set 1 scan code of the up arrow"
-    );
-    press(&mut app, &[KeyCode::Left]);
-    assert_eq!(at_tail(&app), (0, 0x4B), "left is 4Bh");
-    press(&mut app, &[KeyCode::Right]);
-    assert_eq!(at_tail(&app), (0, 0x4D), "right is 4Dh");
-    press(&mut app, &[KeyCode::Down]);
-    assert_eq!(at_tail(&app), (0, 0x50), "down is 50h");
+    for (key, scan) in [
+        (KeyCode::Up, 0x48),
+        (KeyCode::Left, 0x4B),
+        (KeyCode::Right, 0x4D),
+        (KeyCode::Down, 0x50),
+    ] {
+        let mut app = asking(&format!("takeover-{scan:02X}"));
+        press(&mut app, &[KeyCode::Char('x')]);
+        assert!(app.screen_open, "the takeover is open");
+        press(&mut app, &[key]);
+        assert_eq!(app.cpu.keys_waiting(), 1, "the arrow reached the guest");
+        assert_eq!(
+            at_head(&app),
+            (0, scan),
+            "and it carries the set 1 scan code of the arrow"
+        );
+    }
 
     // And a key the TUI does not bind reaches the guest once, and not
     // twice.
+    let mut app = asking("takeover-z");
+    press(&mut app, &[KeyCode::Char('x')]);
     press(&mut app, &[KeyCode::Char('z')]);
     assert_eq!(
         app.cpu.keys_waiting(),
-        5,
+        1,
         "the key reached the guest's keyboard once"
     );
 }
@@ -162,9 +166,7 @@ fn s18_q_quits_outside_the_takeover_and_is_the_guests_inside_it() {
 
     // In the takeover `q` is the guest's key: a guest reading a line of
     // text needs that letter, and `Ctrl-C` is the way out.
-    let mut app = app_of("quit-takeover", "org 100h\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the machine is running");
+    let mut app = asking("quit-takeover");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
     press(&mut app, &[KeyCode::Char('q')]);
@@ -188,9 +190,7 @@ fn s18_q_quits_outside_the_takeover_and_is_the_guests_inside_it() {
 /// there, and closing the takeover is how the console is reached.
 #[test]
 fn s18_in_the_takeover_the_console_key_is_the_guests() {
-    let mut app = app_of("takeover-console", "org 100h\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the machine is running");
+    let mut app = asking("takeover-console");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
 
@@ -231,6 +231,38 @@ fn s18_the_debugger_keys_keep_working_in_the_takeover() {
     assert!(!app.screen_open, "and x closes the takeover again");
 }
 
+/// S21 - in the takeover the keys that run the machine are the debugger's:
+/// they act on the machine and write nothing into the guest's buffer, so
+/// the journal keeps its records and `F6` rewinds again and again.
+#[test]
+fn s21_the_takeover_does_not_forward_the_keys_that_run_the_machine() {
+    let mut app = app_of("exec-keys", "org 100h\nnop\nnop\nhlt\n");
+    press(&mut app, &[KeyCode::Char('x')]);
+    assert!(app.screen_open, "the takeover is open");
+
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.steps, 1, "F8 steps the machine");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and writes no keystroke");
+    press(&mut app, &[KeyCode::F(7)]);
+    assert_eq!(app.steps, 2, "F7 steps over");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and writes no keystroke");
+
+    // The journal kept its records: the rewinds undo the steps, one after
+    // the other, with the takeover open.
+    press(&mut app, &[KeyCode::F(6)]);
+    assert_eq!(app.steps, 1, "the first rewind took the last step back");
+    assert_eq!(app.status, None, "and it was not refused");
+    press(&mut app, &[KeyCode::F(6)]);
+    assert_eq!(app.steps, 0, "and the second took the one before it");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and no keystroke was written");
+
+    // `F5` runs to the next breakpoint — the program's `HLT` — and writes
+    // nothing either.
+    press(&mut app, &[KeyCode::F(5)]);
+    assert!(app.finished, "F5 ran the program to its halt");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and wrote no keystroke");
+}
+
 /// S21 - the help says which keys reach the guest.
 #[test]
 fn s21_the_help_says_the_keys_go_to_the_guest() {
@@ -256,12 +288,14 @@ fn s18_a_key_the_set_has_no_code_for_is_not_a_keystroke() {
     );
 }
 
-/// S18 - a key typed while the guest has not run does not reach the guest:
-/// it would wait in the buffer until the guest's first `INT 16h`, and the
-/// user typed it to browse the listing.
+/// S18 - a key typed while the guest is not asking for one does not reach
+/// the guest: it would wait in the buffer until the guest's next `INT
+/// 16h`, and the user typed it to browse the listing. The machine asks
+/// only when it sits at the keyboard's own entry with nothing waiting, so
+/// a step is not enough to make it ask.
 #[test]
-fn s18_a_key_typed_before_the_guest_runs_does_not_reach_it() {
-    let mut app = app_of("stopped", "org 100h\nnop\nnop\nhlt\n");
+fn s18_a_key_typed_while_the_guest_is_not_asking_does_not_reach_it() {
+    let mut app = app_of("not-asking", "org 100h\nmov ah, 0\nint 16h\nhlt\n");
     press(&mut app, &[KeyCode::Char('a')]);
     assert_eq!(
         app.cpu.keys_waiting(),
@@ -269,7 +303,18 @@ fn s18_a_key_typed_before_the_guest_runs_does_not_reach_it() {
         "the guest has not run: the key is not its own"
     );
     press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the guest runs");
+    assert_eq!(app.steps, 1, "the guest ran its first instruction");
+    press(&mut app, &[KeyCode::Char('a')]);
+    assert_eq!(
+        app.cpu.keys_waiting(),
+        0,
+        "and it is not asking for a key yet: the key is still not its own"
+    );
+
+    // The machine asks once it is at the keyboard's entry with nothing
+    // waiting, and then the key is its own.
+    press(&mut app, &[KeyCode::F(8)]);
+    assert_eq!(app.cpu.regs.ip, 0x01C0, "the machine is at the entry");
     press(&mut app, &[KeyCode::Char('a')]);
     assert_eq!(app.cpu.keys_waiting(), 1, "and now the key reaches it");
     assert_eq!(
@@ -279,27 +324,19 @@ fn s18_a_key_typed_before_the_guest_runs_does_not_reach_it() {
     );
 }
 
-/// S18 - a ring that is full drops the keystroke, and the TUI says so: the
-/// key is not lost without a word.
+/// S18 - the guest is asking for one key at a time: a key typed while a
+/// key is already waiting does not reach the buffer, for the guest is not
+/// asking any more.
 #[test]
-fn s18_a_full_ring_drops_the_key_and_the_tui_says_so() {
-    let mut app = app_of("full-ring", "org 100h\nnop\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    for _ in 0..8 {
-        press(&mut app, &[KeyCode::Char('a')]);
-    }
-    assert_eq!(app.cpu.keys_waiting(), 8, "the ring holds eight");
-    assert_eq!(
-        app.status, None,
-        "and the TUI says nothing while the ring takes them"
-    );
+fn s18_a_key_typed_while_a_key_is_waiting_does_not_reach_the_guest() {
+    let mut app = asking("one-at-a-time");
     press(&mut app, &[KeyCode::Char('a')]);
-    assert_eq!(app.cpu.keys_waiting(), 8, "the ninth keystroke is dropped");
-    assert!(
-        app.status
-            .as_deref()
-            .is_some_and(|text| text.contains("full")),
-        "and the TUI says the buffer is full: {:?}",
-        app.status
+    assert_eq!(app.cpu.keys_waiting(), 1, "the first key is the guest's");
+    press(&mut app, &[KeyCode::Char('z')]);
+    assert_eq!(
+        app.cpu.keys_waiting(),
+        1,
+        "and the second one is not: the guest is not asking"
     );
+    assert_eq!(at_head(&app), (b'a', 0x1E), "the first key is still there");
 }

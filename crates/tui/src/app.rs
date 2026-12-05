@@ -497,9 +497,12 @@ impl App {
             _ => {}
         }
         // And in the takeover the keys go to the guest, all of them but
-        // `Ctrl-C`: in that mode the user is typing to the guest, and the
-        // arrows are the guest's most wanted key.
-        if takeover && !quitting {
+        // `Ctrl-C` and the four that run the machine: `F5`, `F6`, `F7` and
+        // `F8` act on the machine, and a keystroke written after a step
+        // would throw the journal's records away, so the next `F6` could
+        // not undo the step.
+        let runs_the_machine = matches!(key.code, KeyCode::F(5..=8));
+        if takeover && !quitting && !runs_the_machine {
             self.forward_to_guest(key);
         }
         // The cursor never leaves the listing.
@@ -517,14 +520,14 @@ impl App {
     /// the guest reads. A character that is not ASCII is not a keystroke:
     /// it is skipped.
     ///
-    /// The key goes to a guest that is running, and only then: a key typed
-    /// while the machine has not started would wait in the buffer until the
-    /// guest's first `INT 16h`, and the user typed it to browse the listing.
-    /// A ring that is full drops the keystroke, and the status line says so
-    /// — the door answers whether it took the key, and the TUI reads the
-    /// answer.
+    /// The key goes to a guest that is asking for one, and only then: a key
+    /// typed while the machine is anywhere else would wait in the buffer
+    /// until the guest's next `INT 16h`, and the user typed it to browse
+    /// the listing. A ring that is full drops the keystroke, and the status
+    /// line says so — the door answers whether it took the key, and the TUI
+    /// reads the answer.
     fn forward_to_guest(&mut self, key: KeyEvent) {
-        if !self.the_guest_is_running() {
+        if !self.cpu.asking_for_a_key() {
             return;
         }
         let Some((scan_code, ascii)) = key_of(key.code) else {
@@ -534,17 +537,6 @@ impl App {
             self.status =
                 Some("the guest's keyboard buffer is full: the key was dropped".to_string());
         }
-    }
-
-    /// Whether the guest is running.
-    ///
-    /// The machine executes only inside `step` and `run_to_the_next_breakpoint`,
-    /// and neither polls the keyboard, so a key can never be forwarded while
-    /// the guest executes. Running is therefore the state the guest is left
-    /// in between two of the user's runs: it has executed an instruction, and
-    /// it has not stopped for good.
-    fn the_guest_is_running(&self) -> bool {
-        self.steps > 0 && !self.finished
     }
 
     /// The other pane, for `Tab`.

@@ -369,6 +369,22 @@ impl Cpu {
         let size = end - KEYBOARD_BUFFER;
         usize::from((tail + size - head) % size) / 2
     }
+
+    /// Whether the machine is asking for a key.
+    ///
+    /// The machine asks when it sits at the keyboard's own entry with
+    /// nothing in the buffer: `AH = 00h` waits there, one step at a time,
+    /// and a machine anywhere else is not waiting for the host. A host that
+    /// forwards a key only while this holds writes nothing a browsing user
+    /// did not mean to write, and a key queued behind another one cannot
+    /// hide it.
+    #[must_use]
+    pub fn asking_for_a_key(&self) -> bool {
+        !self.halted
+            && self.regs.segment(Seg::Cs) == ENTRY_SEGMENT
+            && self.regs.ip == KEYBOARD_ENTRY_OFFSET
+            && self.keys_waiting() == 0
+    }
 }
 
 /// The offset of the entry after the one at `offset`.

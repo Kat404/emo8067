@@ -127,7 +127,7 @@ pub const KEYS: [&str; 25] = [
     "e    edit the value under the cursor",
     "g    jump to an address, label, segment",
     "w    a watchpoint at the cursor",
-    "x    the guest's screen (keys go to it)",
+    "x    the guest's screen (keys if asked)",
     "↑ ↓  move the cursor",
     "← →  move the cursor (registers, flags)",
     "PgUp PgDn  a page of memory",
@@ -1241,11 +1241,16 @@ fn status(app: &App, frame: &mut Frame, area: Rect) {
         );
         return;
     }
-    // In the takeover `q` is the guest's key, so the way out is `Ctrl-C`.
-    let hints = if app.screen_open {
-        "Ctrl-C quits · ? helps"
-    } else {
+    // In the takeover `q` is the guest's key, so the way out is `Ctrl-C`,
+    // and the keys reach the guest only while it is asking for one. The
+    // hints stay short: the machine's state is on the same line, and that
+    // is what the user needs always.
+    let hints = if !app.screen_open {
         "q quits · ? helps"
+    } else if app.cpu.asking_for_a_key() {
+        "type goes to the guest"
+    } else {
+        "F5 until it asks"
     };
     let numbers = format!(
         "IP {:04X} · STEP {} · BREAK {} · WATCH {}",

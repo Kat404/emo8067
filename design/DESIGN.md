@@ -96,17 +96,24 @@ open — the machine still runs, still steps and still halts. The keys that
 act on the listing do not: the takeover holds the whole screen and the
 listing's cursor is not on it, and a cursor nobody can see is not one to
 move or to set a breakpoint at. The takeover **adds** the guest's keys and
-does not take the debugger's away: every key but `Ctrl-C` reaches the
-guest's keyboard, the arrows most of all, for the guest is the one that
-wants them. `q` and `:` are the guest's keys in the takeover — a guest
-reading a line of text needs the first, and a console opened behind the
-guest's back would swallow every key after it — so the console is reached
-by closing the takeover first, and `Ctrl-C` is the way out of it. Outside
-the takeover `q` quits and `:` opens the console. The guest's keys reach a
-guest that is **running**: a machine that has not started, or one that has
-stopped for good, takes no keys, so browsing the listing never leaves
-keystrokes waiting in the buffer. The page carries the cursor the machine's
-BIOS set, and the cursor is drawn where the BIOS says it is.
+does not take the debugger's away: every key but `Ctrl-C` and the four that
+run the machine reaches the guest's keyboard, the arrows most of all, for
+the guest is the one that wants them. `F5`, `F6`, `F7` and `F8` act on the
+machine and are not forwarded: a keystroke written after a step would throw
+the journal's records away, and the next `F6` could not undo the step. `q`
+and `:` are the guest's keys in the takeover — a guest reading a line of
+text needs the first, and a console opened behind the guest's back would
+swallow every key after it — so the console is reached by closing the
+takeover first, and `Ctrl-C` is the way out of it. Outside the takeover `q`
+quits and `:` opens the console. The guest's keys reach a guest that is
+**asking for one**, and only then: the machine sits at the BIOS keyboard's
+entry `F400:01C0` with nothing in the buffer. A key typed anywhere else —
+browsing the listing, or after a step that did not reach the entry — never
+reaches the buffer, so browsing never leaves keystrokes waiting in it, and
+the guest reads one key at a time. The workflow is therefore to run with
+`F5` until the guest blocks in `INT 16h` and then type. The page carries the
+cursor the machine's BIOS set, and the cursor is drawn where the BIOS says
+it is.
 
 ## Surfaces
 

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use emo8067_core::regs::Seg;
 use emo8067_tui::app::App;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -52,17 +53,23 @@ fn at_head(app: &App) -> (u8, u8) {
     )
 }
 
-/// A machine that has taken a step, so it takes keys.
-fn running(name: &str) -> App {
-    let mut app = app_of(name, "org 100h\nnop\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the machine is running");
+/// A machine that is asking for a key, so it takes keys.
+fn asking(name: &str) -> App {
+    let mut app = app_of(name, "org 100h\nmov ah, 0\nint 16h\nhlt\n");
+    press(&mut app, &[KeyCode::F(8), KeyCode::F(8)]);
+    assert_eq!(
+        app.cpu.regs.segment(Seg::Cs),
+        0xF400,
+        "the machine is in the BIOS's own segment"
+    );
+    assert_eq!(app.cpu.regs.ip, 0x01C0, "at the keyboard's own entry");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and nothing is waiting");
     app
 }
 
 #[test]
 fn vt3_q_reaches_the_guest_once_in_the_takeover() {
-    let mut app = running("q");
+    let mut app = asking("q");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
     press(&mut app, &[KeyCode::Char('q')]);
@@ -73,7 +80,7 @@ fn vt3_q_reaches_the_guest_once_in_the_takeover() {
 
 #[test]
 fn vt3_colon_reaches_the_guest_once_in_the_takeover() {
-    let mut app = running("colon");
+    let mut app = asking("colon");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
     press(&mut app, &[KeyCode::Char(':')]);
@@ -84,7 +91,7 @@ fn vt3_colon_reaches_the_guest_once_in_the_takeover() {
 
 #[test]
 fn vt3_ctrl_c_quits_in_the_takeover_and_never_reaches_the_guest() {
-    let mut app = running("ctrl-c");
+    let mut app = asking("ctrl-c");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
@@ -94,12 +101,12 @@ fn vt3_ctrl_c_quits_in_the_takeover_and_never_reaches_the_guest() {
 
 #[test]
 fn vt3_outside_the_takeover_q_quits_and_colon_opens_the_console() {
-    let mut app = running("outside-q");
+    let mut app = asking("outside-q");
     press(&mut app, &[KeyCode::Char('q')]);
     assert!(app.quit, "q quits outside the takeover");
     assert_eq!(app.cpu.keys_waiting(), 0, "and never reaches the guest");
 
-    let mut app = running("outside-colon");
+    let mut app = asking("outside-colon");
     press(&mut app, &[KeyCode::Char(':')]);
     assert!(app.console_open, ": opens the console outside it");
     assert_eq!(app.cpu.keys_waiting(), 0, "and never reaches the guest");
@@ -122,7 +129,7 @@ fn vt3_no_key_both_quits_and_reaches_the_guest_and_none_is_doubled() {
     ];
     for takeover in [false, true] {
         for (n, key) in keys.iter().enumerate() {
-            let mut app = running(&format!("matrix-{takeover}-{n}"));
+            let mut app = asking(&format!("matrix-{takeover}-{n}"));
             if takeover {
                 press(&mut app, &[KeyCode::Char('x')]);
                 assert!(app.screen_open);
@@ -147,12 +154,17 @@ fn vt3_no_key_both_quits_and_reaches_the_guest_and_none_is_doubled() {
 
 #[test]
 fn vt3_the_debugger_keys_still_act_in_the_takeover() {
-    let mut app = running("debugger-keys");
+    let mut app = asking("debugger-keys");
     press(&mut app, &[KeyCode::Char('x')]);
     assert!(app.screen_open, "the takeover is open");
 
     press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 2, "F8 still steps the machine");
+    assert_eq!(app.steps, 3, "F8 still steps the machine");
+    assert_eq!(
+        app.cpu.keys_waiting(),
+        0,
+        "and the key that runs the machine is not forwarded"
+    );
     press(&mut app, &[KeyCode::Char('?')]);
     assert!(app.help, "? is still the help");
     press(&mut app, &[KeyCode::Char('?')]);
@@ -189,11 +201,12 @@ fn vt3_q_in_the_takeover_of_a_machine_that_takes_no_keys_neither_quits_nor_arriv
 }
 
 #[test]
-fn vt3_closing_the_takeover_also_delivers_its_key_to_a_running_guest() {
+fn vt3_closing_the_takeover_also_delivers_its_key_to_a_guest_that_is_asking() {
     // The documented route to the console is closing the takeover with `x`
-    // or `Esc`; both keys are also the guest's while the takeover is open.
+    // or `Esc`; both keys are also the guest's while the takeover is open
+    // and the guest is asking for one.
     for key in [KeyCode::Char('x'), KeyCode::Esc] {
-        let mut app = running("closing");
+        let mut app = asking("closing");
         press(&mut app, &[KeyCode::Char('x')]);
         assert!(app.screen_open);
         press(&mut app, &[key]);
@@ -201,7 +214,7 @@ fn vt3_closing_the_takeover_also_delivers_its_key_to_a_running_guest() {
         assert_eq!(
             app.cpu.keys_waiting(),
             1,
-            "{key:?} also reached the running guest once"
+            "{key:?} also reached the guest that is asking once"
         );
     }
 }

@@ -757,20 +757,34 @@ fn the_refusal_says_that_a_bulk_write_threw_the_history_away() {
     );
 }
 
+/// A machine that is asking for a key: it ran into `INT 16h` and the
+/// keyboard's service is waiting at its own entry with nothing in the
+/// buffer. That is the only state a key is forwarded in.
+fn asking(name: &str) -> App {
+    let mut app = app_of(name, "org 100h\nmov ah, 0\nint 16h\nhlt\n");
+    press(&mut app, &[KeyCode::F(8), KeyCode::F(8)]);
+    assert_eq!(
+        app.cpu.regs.segment(Seg::Cs),
+        0xF400,
+        "the machine is in the BIOS's own segment"
+    );
+    assert_eq!(app.cpu.regs.ip, 0x01C0, "at the keyboard's own entry");
+    assert_eq!(app.cpu.keys_waiting(), 0, "and nothing is waiting");
+    app
+}
+
 /// S18 — The TUI forwards the terminal's keys to the guest.
 ///
 /// A key the TUI binds to a debugger command is the debugger's, and every
-/// other key goes to the guest's keyboard buffer. When the guest's screen
-/// has the focus — the takeover the `x` key gives it — the keys go to the
-/// guest instead, all of them but `Ctrl-C`: `q` and `:` are the guest's
+/// other key goes to the guest's keyboard buffer while the guest is asking
+/// for one. When the guest's screen has the focus — the takeover the `x`
+/// key gives it — the keys go to the guest instead, all of them but
+/// `Ctrl-C` and the four that run the machine: `q` and `:` are the guest's
 /// keys there.
 #[test]
 fn s18_the_tui_forwards_the_keys_to_the_guest() {
-    let mut app = app_of("keys-to-guest", "org 100h\nnop\nnop\nhlt\n");
-    press(&mut app, &[KeyCode::F(8)]);
-    assert_eq!(app.steps, 1, "the machine is running");
-
     // A key the TUI does not bind is the guest's.
+    let mut app = asking("keys-to-guest");
     press(&mut app, &[KeyCode::Char('a')]);
     assert_eq!(
         app.cpu.keys_waiting(),
@@ -789,30 +803,34 @@ fn s18_the_tui_forwards_the_keys_to_the_guest() {
     );
 
     // In the takeover the keyboard is the guest's, and the arrows are the
-    // guest's most wanted key: `snake.asm` reads 48h, 4Bh, 4Dh and 50h.
-    press(&mut app, &[KeyCode::Up]);
-    assert_eq!(
-        app.cpu.keys_waiting(),
-        2,
-        "the arrow reached the guest's keyboard"
-    );
-
-    // And a key the TUI does not bind reaches the guest once, and not
-    // twice.
-    press(&mut app, &[KeyCode::Char('z')]);
-    assert_eq!(
-        app.cpu.keys_waiting(),
-        3,
-        "the key reached the guest's keyboard once"
-    );
+    // guest's most wanted key: `snake.asm` reads 48h, 4Bh, 4Dh and 50h. The
+    // guest asks for one key at a time, so each arrow goes into a machine
+    // of its own that is asking.
+    for (key, scan) in [
+        (KeyCode::Up, 0x48),
+        (KeyCode::Left, 0x4B),
+        (KeyCode::Right, 0x4D),
+        (KeyCode::Down, 0x50),
+    ] {
+        let mut app = asking(&format!("arrow-{scan:02X}"));
+        press(&mut app, &[KeyCode::Char('x')]);
+        press(&mut app, &[key]);
+        assert_eq!(
+            app.cpu.keys_waiting(),
+            1,
+            "the arrow reached the guest's keyboard"
+        );
+    }
 
     // And in the takeover `q` is the guest's key: a guest reading a line of
     // text needs that letter.
+    let mut app = asking("takeover-q");
+    press(&mut app, &[KeyCode::Char('x')]);
     press(&mut app, &[KeyCode::Char('q')]);
     assert!(!app.quit, "and q does not quit in the takeover");
     assert_eq!(
         app.cpu.keys_waiting(),
-        4,
+        1,
         "the key reached the guest's keyboard"
     );
 }
