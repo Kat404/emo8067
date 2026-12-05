@@ -351,7 +351,7 @@ registers with no state of its own.
   it** — `memory.txt:115`-`:134` gives `004A`, `004E`, `0050`, `0062` and
   `0084` — so the word is this project's assumption, the way the cursor's
   shape at `0040:0080` already is (S3). It is one byte, not a word; and
-  `0040:0063` is **not** it: that is the 6845's base I/O port.
+  `0040:0063` is **not** it: that byte holds the 6845's base I/O port.
 - **S28** — The panel shows the graphics page. In the graphics mode the
   panel reads the framebuffer from `A000:0000` and draws it **scaled**: the
   framebuffer's 320×200 do not fit a terminal's cells, so each cell of the
@@ -360,8 +360,12 @@ registers with no state of its own.
   DAC: the sixteen the project already has are the published table's first
   sixteen exactly (the EGFF table's sixteen EGA colours, `00`/`55`/`aa`/`ff`
   steps), and the DAC's own default palette is "the first 16 locations"
-  (the EGA text colours), then "16 evenly spaced gray shades", then "the
-  remaining 216 locations ... based on a hue-saturation-intensity model",
+  (the EGA text colours), then the sixteen greys of the VGA's own ladder
+  — the published table's `00`, `14`, `20`, `2c`, `38`, `45`, `51`, `61`,
+  `71`, `82`, `92`, `a2`, `b6`, `cb`, `e3`, `ff`, which is what this project
+  ships and not the "16 evenly spaced gray shades" the *VGA Technical
+  Reference* describes — then "the remaining 216 locations ... based on a
+  hue-saturation-intensity model",
   then eight unused blacks (IBM's *VGA Technical Reference*, p. 4-39,
   quoted at `https://retrocomputing.stackexchange.com/questions/27994`; the
   table itself at `https://www.fileformat.info/mirror/egff/ch02_02.htm`).
