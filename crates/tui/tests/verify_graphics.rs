@@ -75,9 +75,16 @@ const WIDTH: u16 = 320;
 const HEIGHT: u16 = 200;
 
 /// The palette the *Encyclopedia of Graphics File Formats* publishes as
-/// the "IBM VGA palette": the sixteen EGA text colours, then sixteen
-/// evenly spaced greys, then the 216 hue-saturation-intensity colours,
-/// then the eight unused blacks.
+/// the "IBM VGA palette": the sixteen EGA text colours, then the sixteen
+/// greys of the VGA's own ladder (`00`, `14`, `20`, `2c`, `38`, `45`, `51`,
+/// `61`, `71`, `82`, `92`, `a2`, `b6`, `cb`, `e3`, `ff`), then the 216
+/// hue-saturation-intensity colours, then the eight unused blacks.
+///
+/// The values are transcribed from that page's own `VGA_PALETTE
+/// VgaColors[256]` literal, and not from the implementation: the greys
+/// here are the published ladder's, where the *VGA Technical Reference*
+/// describes "16 evenly spaced gray shades", and the table this oracle
+/// pins is the published one.
 const PUBLISHED: [(u8, u8, u8); 256] = [
     (0x00, 0x00, 0x00),
     (0x00, 0x00, 0xaa),
