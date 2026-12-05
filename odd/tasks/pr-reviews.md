@@ -142,7 +142,7 @@ Check: the file parses with a loader that refuses duplicated keys.
 | T5 | S6 | inline (parent) | done | `2a90ffe` |
 | T6 | S7 | inline (parent) | done | `ddd9dd6` |
 | T7 | S8 | inline (parent) | done | `09dbbde` |
-| T8 | S20 (PR #4) | inline | pending | — |
+| T8 | S20 (PR #4) | inline (parent) | done | `ec6056b` |
 | T9 | S9 | inline | pending | — |
 | T10 | S10 | inline | pending | — |
 | T11 | S11 | inline | pending | — |
