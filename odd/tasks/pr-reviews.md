@@ -116,6 +116,16 @@ Source: CodeRabbit's thread `4804194457` on `crates/core/tests/verify_keyboard.r
 Acceptance: a key is queued before one layout field is corrupted; each invalid layout asserts that the service reports empty and that `push_key` returns `false`; `0x0012` stays as a valid control that still returns the queued key.
 Check: `cargo nextest run --workspace`.
 
+**S23 — only a guest that waits counts as waiting (PR #2).**
+Source: CodeRabbit's thread `4804680914` on `crates/cli/src/main.rs`. The predicate that chose exit code 3 did not ask which function the guest wanted: `AH = 01h` only asks whether a key is there and answers at once, so a run whose budget ended inside that check left with the code of a guest that was waiting.
+Acceptance: the question is asked in one place, `Cpu::asking_for_a_key`, and it is asked with `AH = 00h` in it — only that function waits on an empty buffer. The TUI's forwarding and the runner's exit code ask the same question.
+Check: `cargo nextest run --workspace`.
+
+**S24 — exit code 0 does not promise a halt (PR #2).**
+Source: CodeRabbit's thread `4804680901` on `crates/cli/src/main.rs`. A run whose budget ran out outside a keyboard wait returns `0`, so a caller can mistake an unfinished run for a completed program.
+Acceptance: `0` is described as the runner's successful outcome, which also covers a budget exhausted outside a keyboard wait, in the runner's `--help` and in `odd/tasks/headless-runner.md`.
+Check: a read-back of the help and of the document against the code.
+
 ## Tasks
 
 | ID | Spec | Route | Status | Commit |
@@ -144,6 +154,8 @@ Check: `cargo nextest run --workspace`.
 | T22 | S3 (amended) | delegated (gentle-ai-worker) | done | `4a7fb84` |
 | T23 | S21 | delegated (gentle-ai-worker) | done | `4a7fb84` |
 | T24 | S22 | delegated (gentle-ai-worker) | done | `2821aba` |
+| T25 | S23 | inline (parent) | done | `a946017` |
+| T26 | S24 | inline (parent) | done | `a946017` |
 
 ## Log
 
@@ -186,3 +198,5 @@ Check: `cargo nextest run --workspace`.
 T1's journal choice stands; the takeover's forwarding of the execution keys is what made it visible, and T23 removes that.
 
 **L13** — T22, T23 and T24 are in, 2026-12-04. The worker that wrote them ran out of tokens in the middle of the unit; the parent finished it: the status bar's new hints were too long for the machine's state to stay visible at 40 columns (the takeover screen test caught it), clippy's `manual_range_patterns` wanted a range instead of `F(5 | 6 | 7 | 8)`, and the test file kept a helper nothing used. **T22** — the core answers "is the machine asking for a key" in one place, `Cpu::asking_for_a_key`: not halted, `CS == F400`, `IP == 01C0`, nothing waiting; the TUI forwards a key only then, and the runner's exit code 3 asks the same question. **T23** — in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded, so no keystroke is written after a step, the journal keeps its records, and a repeated rewind works with the takeover open. **T24** — each malformed layout case queues a keystroke, scribbles one field at a time so the ends are not equal, and asserts empty **and** `push_key` false; `0012h` stays the valid control. **Evidence**: RED by differential — with the three source files reverted and the new tests in place, `s18_a_key_typed_while_the_guest_is_not_asking_does_not_reach_it`, `s18_a_key_typed_while_a_key_is_waiting_does_not_reach_the_guest` and `vt3_the_debugger_keys_still_act_in_the_takeover` fail; GREEN 850 of 850, fmt and clippy exit 0. **T24's mutation**: with the size validation and the ring layout validation removed from the core, `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` and `s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer` fail — under that mutation they passed before this unit.
+
+**L14** — a third review round, 2026-12-04, at 19:14 UTC, two more threads on PR #2, both on the runner's exit code that T3 added. The worker that wrote T22–T24 had run out of tokens, so the parent wrote these two units itself. **S23** — the predicate that chose exit code 3 never asked which function the guest wanted, so `AH = 01h` — which only asks whether a key is there and answers at once — left a run with the code of a guest that was waiting. The question is asked now in one place, `Cpu::asking_for_a_key`, and it is asked with `AH = 00h` in it: only that function waits on an empty buffer. **S24** — exit code 0 is the runner's successful outcome and it does not promise a halt: a run whose budget ran out anywhere else ends with 0 as well, and the help and `odd/tasks/headless-runner.md` say so now. **Evidence**: RED on `s18_the_machine_asks_for_a_key_only_when_ah_is_00h`, `a_run_that_spends_its_budget_in_the_key_check_is_still_a_success` and `vt3_the_help_names_the_four_exit_codes`; GREEN 852 of 852, fmt and clippy exit 0.
