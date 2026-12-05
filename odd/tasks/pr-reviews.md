@@ -126,6 +126,11 @@ Source: CodeRabbit's thread `4804680901` on `crates/cli/src/main.rs`. A run whos
 Acceptance: `0` is described as the runner's successful outcome, which also covers a budget exhausted outside a keyboard wait, in the runner's `--help` and in `odd/tasks/headless-runner.md`.
 Check: a read-back of the help and of the document against the code.
 
+**S25 — the repository's CodeRabbit configuration parses (every PR).**
+Source: every CodeRabbit comment on every pull request carries the warning "`.coderabbit.yaml` has a parsing error and default settings were used instead", with the parser's own message: `duplicated mapping key in ".coderabbit.yaml" (145:5)`. The `gitleaks` key is written twice — once in the group of the tools that are on and once in the group of the tools that are off — so the configuration the maintainer wrote never reached the reviewer that was meant to use it.
+Acceptance: the file has no duplicated mapping key and parses; the warning is gone from the next review. The fix rides the stack, so it lands on `main` when PR #2 merges.
+Check: the file parses with a loader that refuses duplicated keys.
+
 ## Tasks
 
 | ID | Spec | Route | Status | Commit |
@@ -156,6 +161,7 @@ Check: a read-back of the help and of the document against the code.
 | T24 | S22 | delegated (gentle-ai-worker) | done | `2821aba` |
 | T25 | S23 | inline (parent) | done | `a946017` |
 | T26 | S24 | inline (parent) | done | `a946017` |
+| T27 | S25 | inline (parent) | done | — |
 
 ## Log
 
@@ -200,3 +206,5 @@ T1's journal choice stands; the takeover's forwarding of the execution keys is w
 **L13** — T22, T23 and T24 are in, 2026-12-04. The worker that wrote them ran out of tokens in the middle of the unit; the parent finished it: the status bar's new hints were too long for the machine's state to stay visible at 40 columns (the takeover screen test caught it), clippy's `manual_range_patterns` wanted a range instead of `F(5 | 6 | 7 | 8)`, and the test file kept a helper nothing used. **T22** — the core answers "is the machine asking for a key" in one place, `Cpu::asking_for_a_key`: not halted, `CS == F400`, `IP == 01C0`, nothing waiting; the TUI forwards a key only then, and the runner's exit code 3 asks the same question. **T23** — in the takeover `F5`, `F6`, `F7` and `F8` act on the machine and are not forwarded, so no keystroke is written after a step, the journal keeps its records, and a repeated rewind works with the takeover open. **T24** — each malformed layout case queues a keystroke, scribbles one field at a time so the ends are not equal, and asserts empty **and** `push_key` false; `0012h` stays the valid control. **Evidence**: RED by differential — with the three source files reverted and the new tests in place, `s18_a_key_typed_while_the_guest_is_not_asking_does_not_reach_it`, `s18_a_key_typed_while_a_key_is_waiting_does_not_reach_the_guest` and `vt3_the_debugger_keys_still_act_in_the_takeover` fail; GREEN 850 of 850, fmt and clippy exit 0. **T24's mutation**: with the size validation and the ring layout validation removed from the core, `s14_a_guest_that_scribbles_the_size_word_sees_an_empty_buffer` and `s14_a_guest_that_scribbles_the_ends_sees_an_empty_buffer` fail — under that mutation they passed before this unit.
 
 **L14** — a third review round, 2026-12-04, at 19:14 UTC, two more threads on PR #2, both on the runner's exit code that T3 added. The worker that wrote T22–T24 had run out of tokens, so the parent wrote these two units itself. **S23** — the predicate that chose exit code 3 never asked which function the guest wanted, so `AH = 01h` — which only asks whether a key is there and answers at once — left a run with the code of a guest that was waiting. The question is asked now in one place, `Cpu::asking_for_a_key`, and it is asked with `AH = 00h` in it: only that function waits on an empty buffer. **S24** — exit code 0 is the runner's successful outcome and it does not promise a halt: a run whose budget ran out anywhere else ends with 0 as well, and the help and `odd/tasks/headless-runner.md` say so now. **Evidence**: RED on `s18_the_machine_asks_for_a_key_only_when_ah_is_00h`, `a_run_that_spends_its_budget_in_the_key_check_is_still_a_success` and `vt3_the_help_names_the_four_exit_codes`; GREEN 852 of 852, fmt and clippy exit 0.
+
+**L16** — T27 is in, 2026-12-04: the repository's own CodeRabbit configuration did not parse. Every review on every pull request carried the warning "`.coderabbit.yaml` has a parsing error and default settings were used instead", and the parser's own message named the line: `duplicated mapping key in ".coderabbit.yaml" (145:5)`. The `gitleaks` key was written twice — once among the tools that are on and once among the tools that are off — so the settings the maintainer wrote on 2026-12-04 never reached the reviewer meant to use them. The duplicate is gone, and the file parses with a loader that refuses duplicated keys. **The fix rides the stack**: PR #2 is the branch that merges into `main` first, so the configuration is whole on `main` when PR #2 lands.

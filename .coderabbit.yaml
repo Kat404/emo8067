@@ -142,8 +142,6 @@ reviews:
       enabled: false
     biome:
       enabled: false
-    gitleaks:
-      enabled: true
     ruff:
       enabled: false
     languagetool:
