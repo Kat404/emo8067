@@ -13,6 +13,7 @@
 use emo8067_core::Cpu;
 use emo8067_core::bios::Video;
 use emo8067_core::flags::{AF, CF, DF, IF, OF, PF, SF, TF, ZF};
+use emo8067_core::memory::Memory;
 use emo8067_core::regs::{Reg16, Seg};
 
 /// What the panels show, besides the machine's own state.
@@ -473,6 +474,12 @@ impl Panels {
     ///
     /// Nothing here reads a terminal: the same call serves the TUI and the
     /// GUI.
+    ///
+    /// The screen view is built every time, and in the graphical mode that
+    /// is a copy of the sixty-four thousand bytes of the framebuffer. The
+    /// cost is deliberate: the panel is a picture of the machine's own
+    /// memory, and a caller that wants only the disassembly still gets a
+    /// whole set of panels.
     #[must_use]
     pub fn of(cpu: &Cpu, ui: &Ui) -> Panels {
         let registers = Registers {
@@ -647,12 +654,11 @@ fn screen_of(cpu: &Cpu, ui: &Ui) -> ScreenView {
 fn graphics_of(cpu: &Cpu, video: &Video) -> ScreenView {
     let width = usize::from(emo8067_core::bios::GRAPHICS_WIDTH);
     let height = usize::from(emo8067_core::bios::GRAPHICS_HEIGHT);
-    let pixels = (0..width * height)
-        .map(|index| {
-            cpu.mem
-                .read_u8(emo8067_core::bios::GRAPHICS_SEGMENT, index as u16)
-        })
-        .collect();
+    // The framebuffer is copied in one piece: sixty-four thousand reads
+    // through the door would be sixty-four thousand times the work for
+    // the same bytes.
+    let at = Memory::physical(emo8067_core::bios::GRAPHICS_SEGMENT, 0);
+    let pixels = cpu.mem.slice(at, width * height).to_vec();
     // The machine's own cell grid: forty columns by twenty-five rows,
     // whose cells are eight pixels wide and eight pixels tall.
     let columns = usize::from(video.columns);
