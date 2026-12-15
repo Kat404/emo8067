@@ -135,48 +135,75 @@ fn every_key_reaches_the_one_controller() {
     );
 }
 
+/// The fields of a `pub struct <name>` in the given source.
+///
+/// Only the top-level fields of the struct are collected: nested blocks
+/// and comments are not fields. The source is read so the guard follows
+/// the structs as they grow instead of a list that is written by hand.
+fn fields_of(source: &str, name: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut lines = source
+        .lines()
+        .skip_while(|line| line.trim() != format!("pub struct {name} {{"));
+    lines.next();
+    let mut depth = 1usize;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if depth == 1
+            && let Some(rest) = trimmed.strip_prefix("pub ")
+            && let Some((field, _)) = rest.split_once(':')
+        {
+            fields.push(field.trim().to_string());
+        }
+        depth += trimmed.matches('{').count();
+        depth -= trimmed.matches('}').count();
+        if depth == 0 {
+            break;
+        }
+    }
+    fields
+}
+
+/// The shared names between the two field lists.
+fn shadowing_fields(tui: &str, controller: &str) -> Vec<String> {
+    let tui = fields_of(tui, "App");
+    let controller = fields_of(controller, "Debugger");
+    tui.into_iter()
+        .filter(|field| controller.contains(field))
+        .collect()
+}
+
 /// The TUI's own field and the controller's own field never share a name.
 ///
 /// A field of the same name on `App` would shadow the controller's field
 /// through the `Deref`, silently: the compiler does not warn about it.
-/// The names are disjoint today, and this is the test that says so.
+/// The fields are read out of both structs' own source, so a field added
+/// to `App` tomorrow is checked too.
 #[test]
 fn the_tuis_own_fields_and_the_controllers_never_share_a_name() {
-    // The TUI's own surface.
-    let tui = [
-        "debugger",
-        "focus",
-        "stack_open",
-        "conditions_open",
-        "console_open",
-        "screen_open",
-        "help",
-        "quit",
-    ];
-    // The controller's own state.
-    let controller = [
-        "cpu",
-        "name",
-        "program",
-        "breakpoints",
-        "executed",
-        "last_ran",
-        "steps",
-        "console",
-        "ui",
-        "finished",
-        "status",
-    ];
-    for name in tui {
-        assert!(
-            !controller.contains(&name),
-            "the TUI's field `{name}` would shadow the controller's"
-        );
-    }
-    for name in controller {
-        assert!(
-            !tui.contains(&name),
-            "the controller's field `{name}` is shadowed by the TUI's"
-        );
-    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tui = std::fs::read_to_string(root.join("src/app.rs")).expect("the TUI's app.rs");
+    let controller =
+        std::fs::read_to_string(root.join("../debug/src/debugger.rs")).expect("debugger.rs");
+    let shared = shadowing_fields(&tui, &controller);
+    assert!(
+        shared.is_empty(),
+        "the TUI's fields shadow the controller's: {shared:?}"
+    );
+}
+
+/// The guard catches a real shadowing field when one exists.
+#[test]
+fn the_shadow_guard_detects_a_real_shadowing_field() {
+    let tui = "pub struct App {\n    /// A field.\n    pub debugger: Debugger,\n        pub steps: u64,\n}\n";
+    let controller =
+        "pub struct Debugger {\n    pub steps: u64,\n    pub status: Option<String>,\n}\n";
+    assert_eq!(
+        shadowing_fields(tui, controller),
+        vec!["steps".to_string()],
+        "the guard names the field that would shadow the controller's"
+    );
 }

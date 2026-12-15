@@ -100,17 +100,29 @@ fn a_pixel_is_at_the_offset_row_times_320_plus_column() {
 
 /// The layout is the row's and not the column's.
 ///
-/// The pixel at the column 1 and the row 1 is at the offset 321 and at no
-/// other: a column-major layout would put it at the offset 2, and a
-/// transposed one at the offset 320.
+/// The pixel at column 7 and row 3 is at the row-major offset
+/// `3 * 320 + 7 = 967` and at no other: a column-major layout would put it
+/// at `7 * 200 + 3 = 1403`. The whole picture is compared with the
+/// zero-filled image that carries the marker only at the row-major offset,
+/// so a marker at both offsets cannot pass.
 #[test]
 fn the_layout_is_the_row_s_and_not_the_column_s() {
-    let pixels = pixels_of(&machine(&[(1, 1, 0x5A)]));
+    let column = 7usize;
+    let row = 3usize;
+    let pixels = pixels_of(&machine(&[(column, row, 0x5A)]));
+    let mut expected = vec![0u8; WIDTH * HEIGHT];
+    expected[row * WIDTH + column] = 0x5A;
 
-    assert_eq!(pixels[WIDTH + 1], 0x5A, "the pixel is at the row's offset");
-    assert_eq!(pixels[1], 0x00, "and not at the column's");
-    assert_eq!(pixels[WIDTH], 0x00, "and not at the transposed one's");
-    assert_eq!(pixels[2], 0x00, "and not at the column-major one's");
+    assert_eq!(
+        pixels, expected,
+        "the picture carries the marker at the row-major offset only"
+    );
+    let column_major = column * HEIGHT + row;
+    assert_ne!(row * WIDTH + column, column_major);
+    assert_eq!(
+        pixels[column_major], 0x00,
+        "and the column-major offset is zero"
+    );
 }
 
 /// The picture is read at `A000:0000` and nowhere else.

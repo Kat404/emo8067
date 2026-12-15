@@ -52,6 +52,9 @@ fn state(app: &App) -> String {
     line
 }
 
+/// The baseline's keyboard state: the probe's six values.
+const BASELINE: &str = "head=001E tail=001E waiting=0 ring=000000000000000000000000000000000000";
+
 /// The TUI's keys reach the guest the way they always did.
 #[test]
 fn the_tui_s_keys_are_the_baseline_s_keys() {
@@ -85,7 +88,7 @@ fn the_tui_s_keys_are_the_baseline_s_keys() {
             KeyCode::F(12),
         ],
     );
-    println!("unbound {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "unbound keys");
 
     // The keys the TUI binds: they are the debugger's, and they do not
     // reach the guest.
@@ -102,13 +105,13 @@ fn the_tui_s_keys_are_the_baseline_s_keys() {
             KeyCode::Char(':'),
         ],
     );
-    println!("bound {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "bound keys");
 
     // The takeover: the guest's screen took the terminal over, and the
     // keys go to the guest.
     let mut app = app_of("takeover");
     press(&mut app, &[KeyCode::Char('x')]);
-    println!("takeover-open {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "takeover open");
     press(
         &mut app,
         &[
@@ -118,12 +121,12 @@ fn the_tui_s_keys_are_the_baseline_s_keys() {
             KeyCode::Enter,
         ],
     );
-    println!("takeover-keys {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "takeover keys");
 
     // The help: it takes every key but the one that closes it.
     let mut app = app_of("help");
     press(&mut app, &[KeyCode::Char('?')]);
-    println!("help-open {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "help open");
     press(&mut app, &[KeyCode::Char('a')]);
-    println!("help-typed {}", state(&app));
+    assert_eq!(state(&app), BASELINE, "help typed");
 }
