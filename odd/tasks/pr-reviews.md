@@ -150,7 +150,7 @@ Check: the file parses with a loader that refuses duplicated keys.
 | T13 | S13 | inline (parent) | done | `2ec13a6` |
 | T14 | S14 | inline (parent) | done | `d6d71bd` |
 | T15 | S15 | inline (parent) | done | `5d7a996` |
-| T16 | S20 (PR #5) | inline | pending | — |
+| T16 | S20 (PR #5) | inline (parent) | done | `91de378` |
 | T17 | S16 | inline | pending | — |
 | T18 | S17 | inline | pending | — |
 | T19 | S18 | inline | pending | — |
@@ -225,3 +225,5 @@ T1's journal choice stands; the takeover's forwarding of the execution keys is w
 **L23** — T14 is in, 2026-12-14, in `d6d71bd`. The screen window draws from the panel model's view directly; the framebuffer texture and the character galley are cached in egui's memory by a hash of the bytes or cells, so an unchanged picture reuses them and only a changed one remaps or rebuilds. The disassembly scroll area reserves the source strip's height, and the header's screen button toggles through the controller. Probes cover galley reuse and invalidation, the source strip at 960x640 and 800x600, and the mouse closing and reopening the screen. GREEN: 1043 of 1043.
 
 **L24** — T15 is in, 2026-12-14, in `5d7a996`. The edit payloads for register, flag and byte are built once in `Debugger` and both front ends call those builders; the condition payload was already shared by T11, and the duplicate `condition_entry` methods are gone. `tracing-subscriber` is required at 0.3.23 to match the lock, `odd/tooling.md` declares `rust-version = 1.95`, and the Wayland note records that workspace builds compile the Wayland crates and succeed without `libwayland-dev` through `wayland-dlopen` while the system packages belong to opening the window. HANDOFF's snapshot and the stale "twelve unedited test files" claims are corrected; the audit's 993 count is recorded as `feat/ci`'s, with 987 at the audited head. `Ui::screen_page` is a decision: the model keeps it as a direct `Panels::of` input, and the controller intentionally overwrites it with the machine's active page so both front ends show where the guest draws. The source-parsing shadow test was replaced by behavioural comparisons of every shadow against the controller's action, and a new debug test pins the shared edit payloads. GREEN: 1048 of 1048. The PR body's false suite sentence is corrected at publication in T16.
+
+**L25** — T16 is in, 2026-12-14: PR #5 is published. `feat/gui` was force-pushed with lease from `b2814e8` to `91de378` on GitHub and Codeberg; the PR body's false TUI-suite sentence is corrected; all 13 CodeRabbit threads are answered with the commit that corrected each and marked resolved. `gh pr view 5` reads the PR MERGEABLE at `91de378`. The upper branch `feat/ci` is not rebased here; it belongs to PR #3's batch.
