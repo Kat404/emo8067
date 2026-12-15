@@ -196,13 +196,16 @@ fn the_ten_words_of_the_console_are_the_debug_crate_s_own() {
     );
 }
 
-/// The five refusals of the evaluator are the reference's own words.
+/// The five refusals this test checks, and where one differs from the
+/// reference.
 ///
 /// The reference's evaluator says five things when it cannot read an
 /// expression (`re/FINDINGS.md`): "stack overflow", "expression too
 /// complex", "bad operator in stack!", "bad syntax" and "bad expression".
-/// The project's evaluator says the last four of them by name, and says
-/// "missing an operand" where the reference says "missing an operand".
+/// The project's evaluator says four of them by name and says "missing an
+/// operand" where the reference says "stack overflow": this test checks
+/// the project's "missing an operand" message and does not cover the
+/// reference's "stack overflow" wording.
 #[test]
 fn the_five_refusals_are_the_reference_s_own_words() {
     assert_eq!(
