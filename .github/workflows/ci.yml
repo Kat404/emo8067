@@ -13,6 +13,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -33,18 +34,20 @@ jobs:
   gate:
     name: Gate (linux, stable)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: "1.100.1"
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: nextest
+          tool: nextest@0.9.151
 
       # The GUI's build needs the Wayland and xkbcommon development
       # packages: eframe's Wayland backend links the Wayland client and
@@ -52,14 +55,7 @@ jobs:
       # with the wayland-scanner *program*. The X11 path needs no package
       # (it loads libX11 at run time) and neither does OpenGL (EGL and
       # GLX are loaded at run time too). See odd/tasks/gui.md L1.
-      - name: The system's packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libwayland-dev \
-            libwayland-bin \
-            libxkbcommon-dev
+      - uses: ./.github/actions/system-packages
 
       - name: Format
         run: cargo fmt --all --check
@@ -68,9 +64,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       # nextest and not cargo test: it runs every test in its own process,
-      # so one test cannot take the others down with it.
+      # so one test cannot take the others down with it. The doctests are
+      # run separately because nextest does not run them.
       - name: The suite
         run: cargo nextest run --workspace
+
+      - name: The doctests
+        run: cargo test --workspace --doc
 
       # The binaries that ship are release builds, and the release profile
       # is not the debug one: thin LTO and panic = abort are in it.
@@ -78,19 +78,20 @@ jobs:
         run: cargo build --workspace --release
 
       # The program itself: the runner's usage, and a screen the TUI draws
-      # with no terminal behind it.
+      # with no terminal behind it — from the release profile that ships.
       - name: The program runs
         run: |
-          cargo run -p emo8067-cli -- --help
-          cargo run -p emo8067-tui --example screenshot -- 80 24 "$RUNNER_TEMP/shot.svg"
+          cargo run --release -p emo8067-cli -- --help
+          cargo run --release -p emo8067-tui --example screenshot -- 80 24 "$RUNNER_TEMP/shot.svg"
 
   msrv:
     name: Read the declared floor
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.declared.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The workspace declares `rust-version`, and the floor job follows
       # that declaration instead of naming a version of its own.
@@ -108,32 +109,26 @@ jobs:
     name: Floor (rust ${{ needs.msrv.outputs.version }})
     needs: msrv
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The floor is a promise: the tree has to build and the suite has to
       # pass on the toolchain Cargo.toml declares, not only on whatever
       # toolchain happens to be newest.
       - name: Show the declared floor
         run: echo "The workspace declares rust-version = ${{ needs.msrv.outputs.version }}"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ needs.msrv.outputs.version }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: nextest
+          tool: nextest@0.9.151
 
-      - name: The system's packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libwayland-dev \
-            libwayland-bin \
-            libxkbcommon-dev
+      - uses: ./.github/actions/system-packages
 
       - name: Build
         run: cargo build --workspace --all-targets
@@ -141,36 +136,43 @@ jobs:
       - name: The suite
         run: cargo nextest run --workspace
 
+      - name: The doctests
+        run: cargo test --workspace --doc
+
   portability:
     name: Portability (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       # One platform's failure must not hide the others'.
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: taiki-e/install-action@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          tool: nextest
+          toolchain: "1.100.1"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: nextest@0.9.151
 
       - name: Build
         run: cargo build --workspace --release
 
       - name: The suite
-        run: cargo nextest run --workspace
+        run: cargo nextest run --workspace --release
 
   transcription:
     name: The transcribed tables
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The tables the core is built on are transcribed by hand from the
       # 1979 manual, and these two scripts guard them: one checks the
@@ -186,18 +188,21 @@ jobs:
   advisories:
     name: Advisories (informational)
     runs-on: ubuntu-latest
-    # A new advisory in a build-only dependency is information, not a
-    # reason to stop the pipeline: the report is what matters, and the
-    # lock file's 442 crates are scanned here and there.
-    continue-on-error: true
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: taiki-e/install-action@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          tool: cargo-audit
+          toolchain: "1.100.1"
 
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-audit@0.23.0
+
+      # The advisories job reports and does not stop the pipeline: a new
+      # advisory in a build-only dependency is information, not a reason to
+      # stop the pipeline. A failed tool installation still fails the job.
       - name: cargo audit
+        continue-on-error: true
         run: cargo audit
