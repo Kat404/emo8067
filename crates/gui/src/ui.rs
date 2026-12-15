@@ -232,7 +232,7 @@ pub fn memory_rows(panels: &Panels, state: &State, per_row: usize) -> Vec<Memory
             address: format!("{:04X}", view.window_at.wrapping_add(index as u16)),
             bytes,
             printable,
-            cursor: (index..end).find(|at| *at == view.cursor),
+            cursor: (index..end).position(|at| at == view.cursor),
         });
     }
     rows

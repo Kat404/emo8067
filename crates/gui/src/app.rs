@@ -335,7 +335,9 @@ impl App {
         let Some((scan_code, ascii)) = key_of(key) else {
             return;
         };
-        self.debugger.push_key(scan_code, ascii);
+        if self.debugger.push_key(scan_code, ascii) {
+            self.refresh();
+        }
     }
 
     /// Put the character into the guest's keyboard.
@@ -353,7 +355,9 @@ impl App {
             return;
         };
         let scan = scan_code(ascii);
-        self.debugger.push_key(scan, ascii);
+        if self.debugger.push_key(scan, ascii) {
+            self.refresh();
+        }
     }
 
     /// Whether a prompt is open.
@@ -525,6 +529,11 @@ impl eframe::App for App {
     /// command line, the edit and the goto. The function keys are the
     /// debugger's own, and they are taken even then.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // A hidden window runs logic without a UI pass, and its input is
+        // the previous pass's: handling it again would replay old keys.
+        if ctx.input(|input| input.viewport().visible() == Some(false)) {
+            return;
+        }
         let events: Vec<egui::Event> = ctx.input(|input| input.events.clone());
         // A text field that has the keyboard keeps its keys.
         let typing = ctx.egui_wants_keyboard_input();
@@ -533,7 +542,7 @@ impl eframe::App for App {
                 egui::Event::Key {
                     key, pressed: true, ..
                 } => {
-                    if typing && !is_function_key(key) {
+                    if (typing || self.prompt_is_up()) && !is_function_key(key) {
                         continue;
                     }
                     self.key(key);
