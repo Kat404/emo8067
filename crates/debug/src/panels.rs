@@ -114,14 +114,22 @@ pub enum Edit {
         /// What has been typed so far.
         text: String,
     },
-    /// The condition of the entry under the cursor.
+    /// The condition of the breakpoint under the cursor.
     ///
     /// The condition is a text and not a value: it is read by the
-    /// evaluator, and it is written through the model's own door.
+    /// evaluator, and it is written through the model's own door. The
+    /// prompt is bound to the breakpoint it was opened on: its index in
+    /// the listing and its identity, so a breakpoint removed or replaced
+    /// while the prompt is open is refused and the row preview stays on
+    /// that breakpoint.
     Condition {
-        /// The segment the entry is in.
+        /// Which breakpoint of the listing the prompt is editing.
+        index: usize,
+        /// The identity of that breakpoint.
+        id: u64,
+        /// The segment the breakpoint is in.
         segment: u16,
-        /// The offset the entry is at.
+        /// The offset the breakpoint is at.
         offset: u16,
         /// What has been typed so far.
         text: String,

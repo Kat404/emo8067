@@ -15,7 +15,6 @@ use emo8067_core::bios::{
     SCAN_HOME, SCAN_INSERT, SCAN_LEFT, SCAN_PAGE_DOWN, SCAN_PAGE_UP, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
     scan_code,
 };
-use emo8067_debug::breakpoints::Entry;
 use emo8067_debug::debugger::Debugger;
 use emo8067_debug::panels::{Edit, Flag, Goto, Register};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -583,29 +582,18 @@ impl App {
 
     /// Open the condition under the cursor for editing.
     ///
-    /// The condition is a text and not a value: it is read by the
-    /// evaluator, and it is written through the model's own door.
+    /// Only a breakpoint has a condition: a watchpoint is refused in the
+    /// model's own words. The prompt is bound to the selected breakpoint.
     fn open_condition_edit(&mut self) {
-        let Some(entry) = self.condition_entry() else {
-            return;
-        };
-        self.ui.edit = Some(Edit::Condition {
-            segment: entry.segment,
-            offset: entry.offset,
-            text: String::new(),
-        });
-        self.status = None;
-    }
-
-    /// The entry the conditions cursor is on.
-    ///
-    /// The listing is the model's own: the pane reads the rows out of the
-    /// breakpoints and holds none of its own.
-    fn condition_entry(&self) -> Option<Entry> {
-        self.breakpoints
-            .listing()
-            .get(self.ui.condition_cursor)
-            .cloned()
+        match self.condition_edit_at(self.ui.condition_cursor) {
+            Ok(edit) => {
+                self.ui.edit = Some(edit);
+                self.status = None;
+            }
+            Err(error) => {
+                self.status = Some(error.to_string());
+            }
+        }
     }
 
     /// A key, while an edit is open.

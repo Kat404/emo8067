@@ -13,7 +13,7 @@ use emo8067_asm::program::Program;
 use emo8067_core::Cpu;
 use emo8067_core::regs::Seg;
 
-use crate::breakpoints::{Access, Breakpoints};
+use crate::breakpoints::{Access, Breakpoints, ConditionError, Kind};
 use crate::console::{self, Console};
 use crate::expr;
 use crate::machine::{self, Machine};
@@ -122,12 +122,20 @@ impl Debugger {
     /// The name of the program is the front end's own: the file's name is
     /// what the title says, and the front end is what knows it.
     pub fn load(&mut self, program: Program) -> Result<(), String> {
-        self.cpu = machine::load(&program)?;
+        let cpu = machine::load(&program)?;
+        self.cpu = cpu;
         // The journal is on, as it is on an empty machine: the step back
         // is one of the actions, and the machine keeps the steps it can
         // undo.
         self.cpu.enable_history();
         self.program = Some(program);
+        // The load succeeded: the run state belongs to the new machine
+        // and not to the one that was halted before it.
+        self.finished = false;
+        self.steps = 0;
+        self.executed.clear();
+        self.last_ran = None;
+        self.status = None;
         Ok(())
     }
 
@@ -232,9 +240,7 @@ impl Debugger {
         match self.cpu.step() {
             Ok(info) => {
                 self.steps += 1;
-                if !self.executed.contains(&at) {
-                    self.executed.push(at);
-                }
+                self.executed.push(at);
                 self.last_ran = Some(at);
                 self.ui.cursor = 0;
                 if info.opcode == 0xF4 {
@@ -245,10 +251,6 @@ impl Debugger {
             Err(error) => {
                 self.finished = true;
                 self.status = Some(format!("the machine stopped: {error:?}"));
-                // The instruction was attempted, and the journal holds a
-                // record for it, so its address is the one the step back
-                // takes off the list.
-                self.last_ran = Some(at);
                 false
             }
         }
@@ -300,7 +302,7 @@ impl Debugger {
     /// where it was before that instruction. The listing's cursor goes
     /// back with it: the listing is anchored at `CS:IP`.
     pub fn step_back(&mut self) {
-        if !self.cpu.step_back() {
+        let Some(undo) = self.cpu.rewind() else {
             self.status = Some(if self.cpu.history.is_broken() {
                 // A step that wrote too much cannot be undone, and the
                 // machine's memory has moved past it.
@@ -318,14 +320,18 @@ impl Debugger {
                 "There are no recorded back steps ....".to_string()
             });
             return;
-        }
+        };
         self.ui.cursor = 0;
-        // The address that is not executed any more goes off the list: it
-        // is the address of the instruction that ran last.
-        if let Some(ran) = self.last_ran.take() {
-            self.executed.retain(|address| *address != ran);
+        if undo.counted {
+            // The mark this visit contributed goes; an earlier visit to
+            // the same instruction keeps the mark it justified.
+            let at = undo.regs.ip;
+            if let Some(index) = self.executed.iter().rposition(|address| *address == at) {
+                self.executed.remove(index);
+            }
+            self.steps = self.steps.saturating_sub(1);
+            self.last_ran = self.executed.last().copied();
         }
-        self.steps = self.steps.saturating_sub(1);
         // The debugger follows the machine: the machine is not halted any
         // more, so the debugger is not finished either.
         self.finished = self.cpu.halted;
@@ -424,11 +430,8 @@ impl Debugger {
         // the breakpoint then always stops: an empty text is not a
         // condition. A value that is typed empty is nothing at all.
         if text.is_empty() {
-            if let Edit::Condition {
-                segment, offset, ..
-            } = &edit
-            {
-                self.commit_condition(*segment, *offset, None);
+            if let Edit::Condition { index, id, .. } = &edit {
+                self.commit_condition_at(*index, *id, None);
                 return;
             }
             self.ui.edit = None;
@@ -470,15 +473,55 @@ impl Debugger {
             // A condition is not a value: the value was only read to know
             // that the condition reads, and the condition itself is
             // written through the model's own door.
-            Edit::Condition {
-                segment, offset, ..
-            } => {
-                self.commit_condition(*segment, *offset, Some(&text));
+            Edit::Condition { index, id, .. } => {
+                self.commit_condition_at(*index, *id, Some(&text));
                 return;
             }
         }
         self.ui.edit = None;
         self.status = None;
+    }
+
+    /// The condition prompt for the breakpoint at a listing index.
+    ///
+    /// Only a breakpoint has a condition: a watchpoint carries none and
+    /// the model refuses it. The prompt is bound to the breakpoint's
+    /// identity, so a breakpoint removed or replaced while the prompt is
+    /// open is refused when the prompt commits.
+    ///
+    /// # Errors
+    /// Returns [`ConditionError::NoBreakpoint`] when the entry is a
+    /// watchpoint or there is no breakpoint at that index.
+    pub fn condition_edit_at(&self, index: usize) -> Result<Edit, ConditionError> {
+        let id = self
+            .breakpoints
+            .identity(index)
+            .ok_or(ConditionError::NoBreakpoint)?;
+        let listing = self.breakpoints.listing();
+        let entry = listing.get(index).ok_or(ConditionError::NoBreakpoint)?;
+        if entry.kind != Kind::Breakpoint {
+            return Err(ConditionError::NoBreakpoint);
+        }
+        Ok(Edit::Condition {
+            index,
+            id,
+            segment: entry.segment,
+            offset: entry.offset,
+            text: String::new(),
+        })
+    }
+
+    /// Write the condition into the breakpoint the prompt was opened on.
+    fn commit_condition_at(&mut self, index: usize, id: u64, condition: Option<&str>) {
+        match self.breakpoints.set_condition_at(index, id, condition) {
+            Ok(_) => {
+                self.ui.edit = None;
+                self.status = None;
+            }
+            Err(error) => {
+                self.status = Some(error.to_string());
+            }
+        }
     }
 
     /// Write the condition into the breakpoint.

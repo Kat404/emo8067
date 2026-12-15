@@ -274,10 +274,14 @@ pub fn condition_rows(entries: &[Entry], state: &State) -> Vec<ConditionRow> {
             // cursor does.
             let detail = match state.edit.as_ref() {
                 Some(Edit::Condition {
+                    index: edited,
                     segment,
                     offset,
                     text,
-                }) if *segment == entry.segment && *offset == entry.offset => text.clone(),
+                    ..
+                }) if *edited == index && *segment == entry.segment && *offset == entry.offset => {
+                    text.clone()
+                }
                 _ => detail_of(entry),
             };
             ConditionRow {

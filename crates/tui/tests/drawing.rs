@@ -1302,18 +1302,19 @@ fn the_help_overlay_lists_the_console() {
 }
 
 #[test]
-fn a_watchpoint_carries_no_condition_and_the_model_says_so() {
+fn a_watchpoint_has_no_condition_prompt_and_the_model_says_so() {
     let mut app = app("condition-watchpoint");
     app.breakpoints.watch(0x0000, 0x0200, Access::Write);
     press(&mut app, &[KeyCode::Char('b'), KeyCode::Char('e')]);
-    type_text(&mut app, "AX==1");
-    press(&mut app, &[KeyCode::Enter]);
     let status = app.status.clone().unwrap_or_default();
     assert!(
         status.contains("no breakpoint there"),
         "the model says that there is no breakpoint there: {status}"
     );
-    assert!(app.ui.edit.is_some(), "and the prompt stays open");
+    assert!(
+        app.ui.edit.is_none(),
+        "and no condition prompt opens over a watchpoint"
+    );
 }
 
 /// The design's own rules, and what the screen says about them.
