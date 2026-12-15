@@ -88,8 +88,10 @@ What the workflow adds over the hand run, and nothing else:
   fetches are the toolchain, the tools, and the captures.
 - **S9** — The program runs, not only its tests: the release profile's CLI
   usage and the TUI's screenshot example, which draws a screen with no
-  terminal behind it, and the portability matrix's suite runs against the
-  release profile too.
+  terminal behind it. The release test profile runs once in the Linux gate;
+  the portability matrix builds the release binary, runs its CLI, and keeps
+  its suite on the debug profile because release LTO links are very slow on
+  the Windows runner.
 
 ## Tasks
 
