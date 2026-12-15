@@ -84,16 +84,41 @@ jobs:
           cargo run -p emo8067-cli -- --help
           cargo run -p emo8067-tui --example screenshot -- 80 24 "$RUNNER_TEMP/shot.svg"
 
+  msrv:
+    name: Read the declared floor
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.declared.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The workspace declares `rust-version`, and the floor job follows
+      # that declaration instead of naming a version of its own.
+      - name: Read rust-version from Cargo.toml
+        id: declared
+        run: |
+          version="$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "Cargo.toml declares no rust-version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   floor:
-    name: Floor (rust 1.95)
+    name: Floor (rust ${{ needs.msrv.outputs.version }})
+    needs: msrv
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      # The workspace declares `rust-version = "1.95"`, and the floor is a
-      # promise: the tree has to build and the suite has to pass on it, not
-      # only on whatever toolchain happens to be newest.
-      - uses: dtolnay/rust-toolchain@1.95
+      # The floor is a promise: the tree has to build and the suite has to
+      # pass on the toolchain Cargo.toml declares, not only on whatever
+      # toolchain happens to be newest.
+      - name: Show the declared floor
+        run: echo "The workspace declares rust-version = ${{ needs.msrv.outputs.version }}"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ needs.msrv.outputs.version }}
 
       - uses: Swatinem/rust-cache@v2
 

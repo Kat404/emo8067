@@ -47,12 +47,13 @@ What the workflow adds over the hand run, and nothing else:
   in it as well, because the release profile is not the debug one: thin
   LTO and `panic = "abort"` are in it.
 - **S2** — The declared floor is a job of its own: the workspace builds and
-  the suite passes on the **floor the workspace declares**, and the job
-  reads that declaration out of `Cargo.toml` instead of naming a version —
-  so it follows the claim when the claim moves (the GUI raised it from
-  1.85 to 1.95) and nobody has to remember to edit the workflow. Clippy is
-  not run there: the floor is a promise about what compiles, and a lint set
-  belongs to the toolchain that runs it.
+  the suite passes on the **floor the workspace declares**. A job reads
+  `rust-version` out of `Cargo.toml` after checkout, passes that value to
+  the toolchain installation, and the floor job's displayed name shows the
+  same version — so it follows the claim when the claim moves (the GUI
+  raised it from 1.85 to 1.95) and nobody has to remember to edit the
+  workflow. Clippy is not run there: the floor is a promise about what
+  compiles, and a lint set belongs to the toolchain that runs it.
 - **S3** — The build's system packages are named, and they are the GUI's:
   `pkg-config`, `libwayland-dev`, `libwayland-bin` and `libxkbcommon-dev`.
   eframe's Wayland backend links the Wayland client and cursor libraries,
@@ -104,9 +105,10 @@ What the workflow adds over the hand run, and nothing else:
   scratch directory and its missing device (A3 and A4), and the capture
   pin and the fetch that has no retry (A10 and A11).
   - **A1** — the floor job **reads** `rust-version` out of `Cargo.toml`
-    instead of naming a version, so it follows the declaration when the
-    declaration moves. This is **S2**, the only clause the unit never
-    met.
+    after checkout, passes it to the toolchain installation and displays it
+    in the floor job's name, so it follows the declaration when the
+    declaration moves. This is **S2**, done in the PR #5 review batch
+    (`odd/tasks/pr-reviews.md` S16/T17).
   - **A2** — the `#[cfg(not(unix))]` arm of `--device-socket` returns, so
     the argument increment after it is dead on Windows and macOS, and
     the warning lands in a job that never lints.
@@ -133,9 +135,10 @@ What the workflow adds over the hand run, and nothing else:
   keep thin. The parent owns the commits.
   **Status: superseded by `odd/tasks/pr-reviews.md`.** The CodeRabbit
   review of the open pull requests covered the same ground with more
-  detail and with the maintainer's decisions: its S16 is A1, its S17 is
-  A10 and A11, and its S18 is A2 to A9. That plan is the record of
-  record for the work, and this task is closed as covered by it.
+  detail and with the maintainer's decisions: its S16 is A1 (done:
+  the floor now reads the declaration), its S17 is A10 and A11, and its
+  S18 is A2 to A9. That plan is the record of record for the work, and
+  this task is closed as covered by it.
 
 ## Log
 
