@@ -790,8 +790,9 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
     );
     // The stack and the conditions come under the memory window, so the
     // memory takes the room they leave: every byte of the window is
-    // reachable by scrolling, and the two sections under it are on the
-    // screen whatever the window's size.
+    // reachable by scrolling, and the two sections under it get their own
+    // bounded scroll area, so a long list stays inside the panel instead
+    // of running past its clip rect.
     let stack = stack_rows(&app.panels, app.stack_at());
     let conditions = condition_rows(&app.breakpoints.listing(), &app.ui);
     let row_height = ui.spacing().interact_size.y;
@@ -822,46 +823,52 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
         }
     });
     ui.separator();
-    section(
-        ui,
-        &format!(
-            "stack · {:04X}:{:04X}",
-            app.panels.stack.segment, app.panels.stack.sp
-        ),
-    );
-    for row in stack {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(&row.address)
-                    .monospace()
-                    .color(theme::TEXT_SECONDARY),
+    let remaining = ui.available_height().max(row_height);
+    ScrollArea::vertical()
+        .id_salt("stack-and-conditions")
+        .max_height(remaining)
+        .show(ui, |ui| {
+            section(
+                ui,
+                &format!(
+                    "stack · {:04X}:{:04X}",
+                    app.panels.stack.segment, app.panels.stack.sp
+                ),
             );
-            ui.label(RichText::new(&row.value).monospace().color(if row.pointer {
-                theme::ACCENT
-            } else {
-                theme::TEXT_PRIMARY
-            }));
+            for row in stack {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&row.address)
+                            .monospace()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.label(RichText::new(&row.value).monospace().color(if row.pointer {
+                        theme::ACCENT
+                    } else {
+                        theme::TEXT_PRIMARY
+                    }));
+                });
+            }
+            ui.separator();
+            section(ui, "conditions");
+            for row in conditions {
+                ui.horizontal(|ui| {
+                    let colour = if row.kind == "watchpoint" {
+                        theme::ERROR
+                    } else {
+                        theme::WARNING
+                    };
+                    ui.label(RichText::new(row.glyph).color(colour));
+                    ui.label(
+                        RichText::new(&row.address)
+                            .monospace()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.label(RichText::new(row.kind).color(colour));
+                    ui.label(RichText::new(row.detail).color(theme::TEXT_PRIMARY));
+                });
+            }
         });
-    }
-    ui.separator();
-    section(ui, "conditions");
-    for row in conditions {
-        ui.horizontal(|ui| {
-            let colour = if row.kind == "watchpoint" {
-                theme::ERROR
-            } else {
-                theme::WARNING
-            };
-            ui.label(RichText::new(row.glyph).color(colour));
-            ui.label(
-                RichText::new(&row.address)
-                    .monospace()
-                    .color(theme::TEXT_SECONDARY),
-            );
-            ui.label(RichText::new(row.kind).color(colour));
-            ui.label(RichText::new(&row.detail).color(theme::TEXT_PRIMARY));
-        });
-    }
 }
 
 /// The console: the log of what the commands said, and the command line.
