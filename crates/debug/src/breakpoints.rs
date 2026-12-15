@@ -131,6 +131,11 @@ pub struct Entry {
     /// A breakpoint with no condition carries none: the condition is
     /// absent and not an empty text. A watchpoint carries none either.
     pub condition: Option<String>,
+    /// The breakpoint's identity, or `None` for a watchpoint.
+    ///
+    /// A condition prompt binds to this identity so replacing a
+    /// breakpoint cannot inherit the old row preview.
+    pub identity: Option<u64>,
 }
 
 /// Why a condition could not be written.
@@ -239,11 +244,13 @@ impl Breakpoints {
         let mut entries = self
             .breakpoints
             .iter()
-            .map(|breakpoint| Entry {
+            .enumerate()
+            .map(|(index, breakpoint)| Entry {
                 kind: Kind::Breakpoint,
                 segment: breakpoint.segment,
                 offset: breakpoint.offset,
                 condition: breakpoint.condition.clone(),
+                identity: self.identity(index),
             })
             .collect::<Vec<Entry>>();
         entries.extend(self.watchpoints.iter().map(|watchpoint| Entry {
@@ -251,6 +258,7 @@ impl Breakpoints {
             segment: watchpoint.segment,
             offset: watchpoint.offset,
             condition: None,
+            identity: None,
         }));
         entries
     }
