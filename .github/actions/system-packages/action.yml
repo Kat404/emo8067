@@ -1,0 +1,15 @@
+name: The Linux packages the GUI builds with
+description: Install pkg-config, the Wayland packages and xkbcommon
+
+runs:
+  using: composite
+  steps:
+    - name: The system's packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config \
+          libwayland-dev \
+          libwayland-bin \
+          libxkbcommon-dev

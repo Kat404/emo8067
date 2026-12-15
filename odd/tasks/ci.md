@@ -43,9 +43,11 @@ What the workflow adds over the hand run, and nothing else:
 - **S1** — The everyday gate is the maintainer's own three commands,
   unchanged: `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets --all-features -- -D warnings`, and `cargo nextest run
-  --workspace`. The release build (`cargo build --workspace --release`) is
-  in it as well, because the release profile is not the debug one: thin
-  LTO and `panic = "abort"` are in it.
+  --workspace`. The doctests run in a `cargo test --workspace --doc` step
+  because nextest does not run them. The release build
+  (`cargo build --workspace --release`) is in it as well, because the
+  release profile is not the debug one: thin LTO and `panic = "abort"` are
+  in it.
 - **S2** — The declared floor is a job of its own: the workspace builds and
   the suite passes on the **floor the workspace declares**. A job reads
   `rust-version` out of `Cargo.toml` after checkout, passes that value to
@@ -73,19 +75,20 @@ What the workflow adds over the hand run, and nothing else:
   and both exit non-zero when they find something.
 - **S6** — The deep gate is its own workflow: all **646 000** captures,
   against the commit the committed oracle names as its source
-  (`e71c68d…`), on a weekly schedule, on every push to `main`, and on
-  demand. The extraction is pinned through `CAPTURES_BASE`, because the
-  captures live on a `main` that moves and a gate that follows it is not a
-  gate.
+  (`e71c68d…`), on every pull request, on a weekly schedule, on every push
+  to `main`, and on demand. The extraction is pinned through
+  `CAPTURES_BASE`, because the captures live on a `main` that moves and a
+  gate that follows it is not a gate.
 - **S7** — The advisories job is **informational**: it reports, and it does
   not stop the pipeline. The lock file's 442 crates are scanned by hand in
   every unit; this is the same scan, every push.
 - **S8** — The workflow needs no secret, no self-hosted runner and no
   credential: `permissions: contents: read`, and the only things it
   fetches are the toolchain, the tools, and the captures.
-- **S9** — The program runs, not only its tests: the CLI's usage, and the
-  TUI's screenshot example, which draws a screen with no terminal behind
-  it.
+- **S9** — The program runs, not only its tests: the release profile's CLI
+  usage and the TUI's screenshot example, which draws a screen with no
+  terminal behind it, and the portability matrix's suite runs against the
+  release profile too.
 
 ## Tasks
 
