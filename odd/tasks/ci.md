@@ -106,7 +106,8 @@ What the workflow adds over the hand run, and nothing else:
   lives in the CI's slice: the two workflows, the CLI's `--device-socket`
   arm (A2's dead increment on a non-unix target), the socket test's
   scratch directory and its missing device (A3 and A4), and the capture
-  pin and the fetch that has no retry (A10 and A11).
+  pin (A10; the fetch already retries three times, and the script now
+  refuses a base that does not end with `SOURCE_COMMIT`).
   - **A1** — the floor job **reads** `rust-version` out of `Cargo.toml`
     after checkout, passes it to the toolchain installation and displays it
     in the floor job's name, so it follows the declaration when the
@@ -123,9 +124,12 @@ What the workflow adds over the hand run, and nothing else:
   - **A7** — no job of `ci.yml` has a `timeout-minutes`.
   - **A8** — the release binaries are built and never run.
   - **A9** — the deep gate never runs on a pull request.
-  - **A10 and A11** — the capture pin is written in two files that are
-    never checked against each other, and the deep gate's 160 MB fetch
-    has no retry.
+  - **A10 and A11** — the capture pin lives in `CAPTURES_BASE` in the
+    workflow and in `SOURCE_COMMIT` in the script; the script now asserts
+    that its base ends with `SOURCE_COMMIT` (S17/T18), so the two cannot
+    disagree. The deep gate's 160 MB fetch already retries three times
+    (`extract_capture_oracle.py`), so the earlier "has no retry" note was
+    stale and no change was needed.
   - **A12** — `pull_request` runs a fork's code on the runner, with
     `contents: read` and no secret. Nothing to change: the permission set
     is already the safe one, and the boundary is what the handoff says.
@@ -138,10 +142,13 @@ What the workflow adds over the hand run, and nothing else:
   keep thin. The parent owns the commits.
   **Status: superseded by `odd/tasks/pr-reviews.md`.** The CodeRabbit
   review of the open pull requests covered the same ground with more
-  detail and with the maintainer's decisions: its S16 is A1 (done:
-  the floor now reads the declaration), its S17 is A10 and A11, and its
-  S18 is A2 to A9. That plan is the record of record for the work, and
-  this task is closed as covered by it.
+  detail and with the maintainer's decisions: its S16 is A1 (done: the
+  floor now reads the declaration), its S17 is A10 and A11 (done; A11's
+  retry already existed), and its S18 is A2 to A9 (done: the workflows
+  are hardened, the release profile runs and a composite action holds the
+  package block). A13 is resolved by dropping the stale crate count from
+  the workflow comment. That plan is the record of record for the work,
+  and this task is closed as covered by it.
 
 ## Log
 
@@ -422,9 +429,10 @@ What the workflow adds over the hand run, and nothing else:
     - **A7** — no job of `ci.yml` has a `timeout-minutes`.
     - **A8** — the release binaries are built and never run.
     - **A9** — the deep gate never runs on a pull request.
-    - **A10** — the capture pin is written in two files that are never
-      checked against each other.
-    - **A11** — the deep gate's 160 MB fetch has no retry.
+    - **A10** — the capture pin is written in two files; they are now
+      checked against each other by `resolve_base` (S17/T18).
+    - **A11** — the deep gate's 160 MB fetch: the script already retries
+      three times, so there was no missing retry to add.
     - **A12** — `pull_request` runs a fork's code on the runner (with
       `contents: read` and no secret).
     - **A13** — the crate count in the workflow's own comment rots, and
