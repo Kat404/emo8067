@@ -244,6 +244,106 @@ fn the_memory_window_scrolls_to_its_last_rows() {
     }
 }
 
+/// Twenty conditions in the listing all stay inside the right panel's
+/// clip rect and are reachable by scrolling the stack-and-conditions area.
+#[test]
+fn twenty_conditions_are_inside_the_panel_and_reachable_by_scrolling() {
+    let mut addresses: Vec<(u16, u16)> = Vec::new();
+    for index in 0..10u16 {
+        addresses.push((0x1000, 0x0100 + index * 2));
+        addresses.push((0x2000, 0x0200 + index * 2));
+    }
+    let texts: Vec<String> = addresses
+        .iter()
+        .map(|(segment, offset)| format!("{segment:04X}:{offset:04X}"))
+        .collect();
+
+    for size in [(960.0, 640.0), (800.0, 600.0)] {
+        let mut app = App::new(None).expect("the machine is empty");
+        for index in 0..10u16 {
+            app.breakpoints
+                .add(0x1000, 0x0100 + index * 2, None)
+                .expect("the breakpoint is added");
+            app.breakpoints
+                .watch(0x2000, 0x0200 + index * 2, emo8067_debug::Access::Write);
+        }
+        assert_eq!(app.breakpoints.listing().len(), 20);
+
+        let ctx = egui::Context::default();
+        let pointer = egui::pos2(size.0 - 10.0, 300.0);
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for frame in 0..40 {
+            let events = if frame == 0 {
+                Vec::new()
+            } else if frame % 2 == 0 {
+                vec![
+                    egui::Event::PointerMoved(pointer),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -120.0),
+                        modifiers: egui::Modifiers::default(),
+                        phase: egui::TouchPhase::Move,
+                    },
+                ]
+            } else {
+                vec![egui::Event::PointerMoved(pointer)]
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(size.0, size.1),
+                )),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut shapes = Vec::new();
+            for _ in 0..2 {
+                let output = ctx.run_ui(input.clone(), |ui| window(ui, &mut app));
+                shapes = output.shapes.clone();
+                output.drop_without_applying_deltas();
+            }
+            let labels = painted(&shapes);
+            for text in &texts {
+                if let Some(label) = find(&labels, text) {
+                    if label.clip.contains(label.rect.center()) {
+                        seen.insert(text.clone());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            seen.len(),
+            texts.len(),
+            "not every condition was reachable at {size:?}: missing {:?}",
+            texts
+                .iter()
+                .filter(|text| !seen.contains(*text))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A short conditions list stays visible without scrolling.
+#[test]
+fn a_short_conditions_list_is_visible_without_scrolling() {
+    for size in [opening_size(), (800.0, 600.0)] {
+        let mut app = App::new(None).expect("the machine is empty");
+        app.breakpoints
+            .add(0x1000, 0x0100, None)
+            .expect("the breakpoint is added");
+        let labels = painted(&run(&mut app, size));
+        let label = find(&labels, "1000:0100")
+            .unwrap_or_else(|| panic!("the condition is not painted at {size:?}"));
+        assert!(
+            label.clip.contains(label.rect.center()),
+            "the condition is outside its clip rect at {size:?}: {:?} vs {:?}",
+            label.rect,
+            label.clip
+        );
+    }
+}
+
 /// The registers are thirteen painted rows and the flags nine.
 #[test]
 fn the_registers_are_thirteen_rows_and_the_flags_nine() {
