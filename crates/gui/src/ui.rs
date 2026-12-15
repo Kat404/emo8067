@@ -8,6 +8,9 @@
 //! GUI's own argument for existing is that a panel is one click away, and a
 //! panel that is always on the screen is nearer than that.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use egui::containers::Panel;
 use egui::{CentralPanel, RichText, ScrollArea};
 use emo8067_debug::breakpoints::{Entry, Kind, detail_of, kind_of};
@@ -436,13 +439,21 @@ pub fn screen_window_open(ctx: &egui::Context) -> bool {
 /// over the debugger's panels. It is open by default and it can be closed;
 /// the action that opens it again is T5's.
 pub fn screen_window(ctx: &egui::Context, screen: &Screen) {
+    screen_window_with(ctx, |ui| draw_screen(ui, screen));
+}
+
+/// The guest's screen, drawn from the panel model's view directly.
+fn screen_window_view(ctx: &egui::Context, view: &ScreenView) {
+    screen_window_with(ctx, |ui| draw_screen_view(ui, view));
+}
+
+/// The guest screen's window around whatever draws its picture.
+fn screen_window_with(ctx: &egui::Context, mut draw: impl FnMut(&mut egui::Ui)) {
     let id = screen_window_id();
     let mut open = ctx.memory_mut(|memory| *memory.data.get_temp_mut_or_insert_with(id, || true));
     egui::Window::new("guest screen")
         .open(&mut open)
-        .show(ctx, |ui| {
-            draw_screen(ui, screen);
-        });
+        .show(ctx, |ui| draw(ui));
     // The window's own close button has the say, and the flag is the
     // window's state: it lives between the frames.
     ctx.memory_mut(|memory| memory.data.insert_temp(id, open));
@@ -458,43 +469,136 @@ fn draw_screen(ui: &mut egui::Ui, screen: &Screen) {
             pixels,
         } => {
             let texture = screen_texture(ui.ctx(), *width, *height, pixels);
-            // The image is the framebuffer's own size — a guest pixel to a
-            // point — and the nearest of neighbours, so that a scaled
-            // picture keeps the DAC's own colours and never a blend.
-            ui.add(egui::Image::new(&texture).texture_options(egui::TextureOptions::NEAREST));
+            draw_texture(ui, &texture);
         }
         Screen::Text { columns, cells, .. } => {
-            let galley = text_galley(ui, *columns, cells);
+            let key = text_cells_key(ui, *columns, cells);
+            let galley = cached_galley(ui, "guest screen galley", key, || {
+                text_galley(ui, *columns, cells)
+            });
             ui.label(galley);
         }
     }
 }
 
+/// The screen's picture, drawn from the panel model's view.
+///
+/// The view is the model's own: the framebuffer bytes become colours only
+/// when the bytes change, and the character grid becomes a galley only
+/// when the cells change.
+fn draw_screen_view(ui: &mut egui::Ui, view: &ScreenView) {
+    match &view.graphics {
+        Some(graphics) => {
+            let texture = view_texture(ui.ctx(), graphics.width, graphics.height, &graphics.pixels);
+            draw_texture(ui, &texture);
+        }
+        None => {
+            let key = view_text_key(ui, view);
+            let galley = cached_galley(ui, "guest screen galley view", key, || {
+                let cells = text_cells(view);
+                text_galley(ui, view.columns, &cells)
+            });
+            ui.label(galley);
+        }
+    }
+}
+
+/// Draw a texture as the guest's picture, one guest pixel to a point.
+fn draw_texture(ui: &mut egui::Ui, texture: &egui::TextureHandle) {
+    // The image is the framebuffer's own size — a guest pixel to a point —
+    // and the nearest of neighbours, so that a scaled picture keeps the
+    // DAC's own colours and never a blend.
+    ui.add(egui::Image::new(texture).texture_options(egui::TextureOptions::NEAREST));
+}
+
+/// The cache of the screen's texture: the hash of what it shows and the
+/// uploaded texture.
+#[derive(Clone)]
+struct TextureCache {
+    key: u64,
+    texture: egui::TextureHandle,
+}
+
+/// The cache of the character grid: the hash of its contents and the
+/// laid-out galley.
+#[derive(Clone)]
+struct GalleyCache {
+    key: u64,
+    galley: std::sync::Arc<egui::text::Galley>,
+}
+
+/// Hash the width, height and pixels of a picture.
+fn picture_key<T: Hash>(width: usize, height: usize, pixels: &[T]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
+    pixels.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Hash the font the character grid is laid out with.
+fn font_key(ui: &egui::Ui, hasher: &mut DefaultHasher) {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    font.size.to_bits().hash(hasher);
+    match font.family {
+        egui::FontFamily::Proportional => 0u8.hash(hasher),
+        egui::FontFamily::Monospace => 1u8.hash(hasher),
+        egui::FontFamily::Name(name) => {
+            2u8.hash(hasher);
+            name.hash(hasher);
+        }
+    }
+    ui.ctx().pixels_per_point().to_bits().hash(hasher);
+}
+
+/// Hash the characters and colours of a text screen.
+fn text_cells_key(ui: &egui::Ui, columns: usize, cells: &[TextCell]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    columns.hash(&mut hasher);
+    for cell in cells {
+        cell.character.hash(&mut hasher);
+        cell.foreground.hash(&mut hasher);
+        cell.background.hash(&mut hasher);
+        cell.cursor.hash(&mut hasher);
+    }
+    font_key(ui, &mut hasher);
+    hasher.finish()
+}
+
+/// Hash the panel model's text view.
+fn view_text_key(ui: &egui::Ui, view: &ScreenView) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    view.columns.hash(&mut hasher);
+    for cell in &view.cells {
+        cell.character.hash(&mut hasher);
+        cell.attribute.hash(&mut hasher);
+    }
+    view.cursor
+        .map(|cursor| (cursor.row, cursor.column))
+        .hash(&mut hasher);
+    font_key(ui, &mut hasher);
+    hasher.finish()
+}
+
 /// The texture of the guest's screen.
 ///
-/// The framebuffer is uploaded and kept: the picture is compared to know
-/// whether the texture still is it, and a changed picture is uploaded
-/// again. The picture is held behind an `Arc` because egui's memory clones
-/// what it hands back, and the picture is sixty-four thousand pixels.
+/// The framebuffer is cached by the hash of its pixels: an unchanged
+/// picture is the same texture and nothing is compared or uploaded again.
+/// A changed picture is mapped and uploaded once. Its size and bytes are
+/// one thing: the image is width by height pixels.
 pub fn screen_texture(
     ctx: &egui::Context,
     width: usize,
     height: usize,
     pixels: &[egui::Color32],
 ) -> egui::TextureHandle {
+    let key = picture_key(width, height, pixels);
     let id = egui::Id::new("guest screen texture");
-    let cached = ctx.memory(|memory| {
-        memory
-            .data
-            .get_temp::<(std::sync::Arc<Vec<egui::Color32>>, egui::TextureHandle)>(id)
-    });
-    if let Some((cached, texture)) = cached
-        && cached.as_slice() == pixels
+    if let Some(cache) = ctx.memory(|memory| memory.data.get_temp::<TextureCache>(id))
+        && cache.key == key
     {
-        return texture;
+        return cache.texture;
     }
-    // The model's own size and the model's own bytes are one thing: the
-    // framebuffer is width by height pixels, and the image is that.
     debug_assert_eq!(
         pixels.len(),
         width * height,
@@ -503,11 +607,78 @@ pub fn screen_texture(
     let image = egui::ColorImage::new([width, height], pixels.to_vec());
     let texture = ctx.load_texture("guest screen", image, egui::TextureOptions::NEAREST);
     ctx.memory_mut(|memory| {
-        memory
-            .data
-            .insert_temp(id, (std::sync::Arc::new(pixels.to_vec()), texture.clone()));
+        memory.data.insert_temp(
+            id,
+            TextureCache {
+                key,
+                texture: texture.clone(),
+            },
+        );
     });
     texture
+}
+
+/// The texture of a framebuffer view, mapped from the guest's bytes only
+/// when the bytes change.
+fn view_texture(
+    ctx: &egui::Context,
+    width: usize,
+    height: usize,
+    pixels: &[u8],
+) -> egui::TextureHandle {
+    let key = picture_key(width, height, pixels);
+    let id = egui::Id::new("guest screen texture view");
+    if let Some(cache) = ctx.memory(|memory| memory.data.get_temp::<TextureCache>(id))
+        && cache.key == key
+    {
+        return cache.texture;
+    }
+    debug_assert_eq!(
+        pixels.len(),
+        width * height,
+        "the framebuffer's pixels and its size agree"
+    );
+    let colors: Vec<egui::Color32> = pixels.iter().map(|byte| theme::pixel(*byte)).collect();
+    let image = egui::ColorImage::new([width, height], colors);
+    let texture = ctx.load_texture("guest screen", image, egui::TextureOptions::NEAREST);
+    ctx.memory_mut(|memory| {
+        memory.data.insert_temp(
+            id,
+            TextureCache {
+                key,
+                texture: texture.clone(),
+            },
+        );
+    });
+    texture
+}
+
+/// The galley under a cache id, or the one built and kept on a miss.
+fn cached_galley(
+    ui: &egui::Ui,
+    name: &str,
+    key: u64,
+    build: impl FnOnce() -> std::sync::Arc<egui::text::Galley>,
+) -> std::sync::Arc<egui::text::Galley> {
+    let id = egui::Id::new(name);
+    if let Some(cache) = ui
+        .ctx()
+        .memory(|memory| memory.data.get_temp::<GalleyCache>(id))
+        && cache.key == key
+    {
+        return cache.galley;
+    }
+    let galley = build();
+    ui.ctx().memory_mut(|memory| {
+        memory.data.insert_temp(
+            id,
+            GalleyCache {
+                key,
+                galley: galley.clone(),
+            },
+        );
+    });
+    galley
 }
 
 /// The character grid, laid out as one galley.
@@ -571,7 +742,7 @@ pub fn window(ui: &mut egui::Ui, app: &mut App) {
     // while the window is open: a closed window draws nothing, and the
     // graphical mode's picture is sixty-four thousand pixels.
     if screen_window_open(ui.ctx()) {
-        screen_window(ui.ctx(), &screen(&app.panels.screen));
+        screen_window_view(ui.ctx(), &app.panels.screen);
     }
 }
 
@@ -613,7 +784,7 @@ fn header(ui: &mut egui::Ui, app: &mut App) {
             app.toggle_watchpoint();
         }
         if ui.button("screen").clicked() {
-            open_screen_window(ui.ctx());
+            app.toggle_screen(ui.ctx());
         }
     });
     ui.horizontal(|ui| {
@@ -953,32 +1124,42 @@ fn console_panel(ui: &mut egui::Ui, app: &mut App) {
 
 /// The disassembly, and the source strip under it.
 fn disassembly_panel(ui: &mut egui::Ui, app: &App) {
+    let source = source_rows(&app.source_view(SOURCE_LINES));
+    let row_height = ui.spacing().interact_size.y;
+    // The source strip keeps its own room below the disassembly, so the
+    // disassembly scrolls inside what is left instead of pushing the strip
+    // out of the central panel.
+    let source_height = (source.len() + 2) as f32 * row_height;
+    let disassembly_height = (ui.available_height() - row_height - source_height).max(row_height);
     section(ui, "disassembly");
-    ScrollArea::vertical().show(ui, |ui| {
-        for row in &app.rows {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(if row.here { "▸" } else { " " }).color(theme::ACCENT));
-                ui.label(
-                    RichText::new(&row.address)
-                        .monospace()
-                        .color(theme::TEXT_SECONDARY),
-                );
-                ui.label(
-                    RichText::new(&row.bytes)
-                        .monospace()
-                        .color(theme::TEXT_MUTED),
-                );
-                ui.label(RichText::new(&row.text).color(if row.here {
-                    theme::ACCENT
-                } else {
-                    theme::TEXT_PRIMARY
-                }));
-            });
-        }
-    });
+    ScrollArea::vertical()
+        .id_salt("disassembly")
+        .max_height(disassembly_height)
+        .show(ui, |ui| {
+            for row in &app.rows {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if row.here { "▸" } else { " " }).color(theme::ACCENT));
+                    ui.label(
+                        RichText::new(&row.address)
+                            .monospace()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.label(
+                        RichText::new(&row.bytes)
+                            .monospace()
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.label(RichText::new(&row.text).color(if row.here {
+                        theme::ACCENT
+                    } else {
+                        theme::TEXT_PRIMARY
+                    }));
+                });
+            }
+        });
     ui.separator();
     section(ui, "source");
-    for row in source_rows(&app.source_view(SOURCE_LINES)) {
+    for row in source {
         ui.horizontal(|ui| {
             ui.label(RichText::new(if row.current { "▸" } else { " " }).color(theme::ACCENT));
             ui.label(

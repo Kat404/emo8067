@@ -383,3 +383,103 @@ fn the_framebuffer_s_texture_is_kept_while_the_picture_is() {
     let other = screen_texture(&ctx, 2, 2, &changed);
     assert_ne!(first.id(), other.id(), "and a changed picture is a new one");
 }
+
+/// The painted rect of the text whose text is the given one.
+fn rect_of(shapes: &[egui::epaint::ClippedShape], text: &str) -> egui::Rect {
+    shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                let row = shape.galley.rows.first()?;
+                Some(row.rect().translate(shape.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the text {text} is not painted"))
+}
+
+/// Click at the given point in a frame.
+fn click_screen_button(ctx: &egui::Context, app: &mut App, at: egui::Pos2) {
+    let mut raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(960.0, 640.0),
+        )),
+        predicted_dt: 1.0,
+        ..egui::RawInput::default()
+    };
+    raw.events = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        },
+    ];
+    let output = ctx.run_ui(raw, |ui| window(ui, app));
+    output.drop_without_applying_deltas();
+}
+
+/// The mouse's `screen` button toggles the guest's screen as the key does.
+#[test]
+fn the_screen_button_toggles_the_guest_s_screen() {
+    let mut app = App::new(None).expect("the machine is empty");
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(960.0, 640.0),
+        )),
+        predicted_dt: 1.0,
+        ..egui::RawInput::default()
+    };
+    let output = ctx.run_ui(raw, |ui| window(ui, &mut app));
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    let at = rect_of(&shapes, "screen").center();
+    assert!(screen_window_open(&ctx), "the screen starts open");
+
+    click_screen_button(&ctx, &mut app, at);
+    assert!(
+        !screen_window_open(&ctx),
+        "the mouse closed the guest's screen"
+    );
+
+    click_screen_button(&ctx, &mut app, at);
+    assert!(screen_window_open(&ctx), "and the mouse opened it again");
+}
+
+/// The text galley is reused while the page is unchanged, and rebuilt when
+/// the page changes.
+#[test]
+fn the_text_galley_is_reused_while_the_page_is_unchanged() {
+    let mut app = App::new(None).expect("the machine is empty");
+    let frames = headless_frames(3, |ui, _| window(ui, &mut app));
+    let first = guest_grid(&frames[1]).expect("the grid is drawn");
+    let second = guest_grid(&frames[2]).expect("the grid is drawn again");
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &second),
+        "the unchanged page reuses the same galley"
+    );
+
+    app.cpu.mem.write_u8(PAGE, 0x0000, b'Z');
+    app.cpu.mem.write_u8(PAGE, 0x0001, 0x16);
+    app.step();
+    let frames = headless_frames(2, |ui, _| window(ui, &mut app));
+    let changed = guest_grid(&frames[1]).expect("the changed grid is drawn");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &changed),
+        "a changed page gets a new galley"
+    );
+    assert!(
+        changed.job.text.chars().any(|character| character == 'Z'),
+        "and the new galley carries the new character"
+    );
+}
