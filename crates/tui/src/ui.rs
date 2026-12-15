@@ -693,10 +693,14 @@ fn conditions(app: &App, frame: &mut Frame, area: Rect) {
             // cursor does.
             let detail = match app.ui.edit.as_ref() {
                 Some(Edit::Condition {
+                    index: edited,
                     segment,
                     offset,
                     text,
-                }) if *segment == entry.segment && *offset == entry.offset => text.clone(),
+                    ..
+                }) if *edited == index && *segment == entry.segment && *offset == entry.offset => {
+                    text.clone()
+                }
                 _ => detail_of(entry),
             };
             let (glyph, kind_style) = match entry.kind {
@@ -1299,6 +1303,7 @@ fn edit_says(edit: &Edit) -> String {
             segment,
             offset,
             text,
+            ..
         } => format!("{segment:04X}:{offset:04X} = {text}"),
     }
 }

@@ -19,7 +19,6 @@ use emo8067_core::bios::{
     SCAN_HOME, SCAN_INSERT, SCAN_LEFT, SCAN_PAGE_DOWN, SCAN_PAGE_UP, SCAN_RIGHT, SCAN_TAB, SCAN_UP,
     scan_code,
 };
-use emo8067_debug::breakpoints::Entry;
 use emo8067_debug::debugger::Debugger;
 use emo8067_debug::panels::{Edit, Flag, Goto, Panels, Register};
 
@@ -224,30 +223,16 @@ impl App {
                 offset: self.ui.memory_at,
                 text: String::new(),
             },
-            EditTarget::Condition => {
-                let Some(entry) = self.condition_entry() else {
+            EditTarget::Condition => match self.condition_edit_at(self.ui.condition_cursor) {
+                Ok(edit) => edit,
+                Err(error) => {
+                    self.status = Some(error.to_string());
                     return;
-                };
-                Edit::Condition {
-                    segment: entry.segment,
-                    offset: entry.offset,
-                    text: String::new(),
                 }
-            }
+            },
         };
         self.ui.edit = Some(edit);
         self.status = None;
-    }
-
-    /// The entry the conditions' cursor is on.
-    ///
-    /// The listing is the model's own: the pane reads the rows out of the
-    /// breakpoints and holds none of its own.
-    fn condition_entry(&self) -> Option<Entry> {
-        self.breakpoints
-            .listing()
-            .get(self.ui.condition_cursor)
-            .cloned()
     }
 
     /// Open the goto, to jump the memory window to an address.

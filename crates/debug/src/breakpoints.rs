@@ -164,6 +164,14 @@ impl fmt::Display for ConditionError {
 pub struct Breakpoints {
     breakpoints: Vec<Breakpoint>,
     watchpoints: Vec<Watchpoint>,
+    /// One identity per breakpoint, in the same order as the breakpoints.
+    ///
+    /// A prompt opened on a breakpoint binds to its identity, so removing
+    /// a breakpoint and adding another one in its place is refused instead
+    /// of silently editing the replacement.
+    ids: Vec<u64>,
+    /// The identity the next breakpoint gets.
+    next_id: u64,
 }
 
 impl Breakpoints {
@@ -208,7 +216,16 @@ impl Breakpoints {
             offset,
             condition: condition.map(str::to_string),
         });
+        self.ids.push(self.next_id);
+        self.next_id += 1;
         Ok(self)
+    }
+
+    /// The identity of the breakpoint at the given index of the
+    /// breakpoints' own order, when there is one.
+    #[must_use]
+    pub fn identity(&self, index: usize) -> Option<u64> {
+        self.ids.get(index).copied()
     }
 
     /// The listing the pane draws: every breakpoint and every watchpoint.
@@ -271,12 +288,41 @@ impl Breakpoints {
         Ok(self)
     }
 
+    /// Set the condition of the breakpoint at an index and identity, or
+    /// take it away.
+    ///
+    /// This is the door a condition prompt writes through: the prompt is
+    /// bound to one breakpoint, and a breakpoint removed or replaced
+    /// while the prompt was open is refused with
+    /// [`ConditionError::NoBreakpoint`] and left alone.
+    ///
+    /// # Errors
+    /// Returns [`ConditionError::NoBreakpoint`] when the breakpoint at
+    /// that index is not the one the prompt was opened on, and the
+    /// expression's own refusal when the condition does not parse.
+    pub fn set_condition_at(
+        &mut self,
+        index: usize,
+        identity: u64,
+        condition: Option<&str>,
+    ) -> Result<&mut Breakpoints, ConditionError> {
+        if self.identity(index) != Some(identity) {
+            return Err(ConditionError::NoBreakpoint);
+        }
+        if let Some(text) = condition {
+            expr::check(text)?;
+        }
+        self.breakpoints[index].condition = condition.map(str::to_string);
+        Ok(self)
+    }
+
     /// Take the breakpoint at an address away.
     pub fn remove(&mut self, segment: u16, offset: u16) -> Option<Breakpoint> {
         let at = self
             .breakpoints
             .iter()
             .position(|b| b.segment == segment && b.offset == offset)?;
+        self.ids.remove(at);
         Some(self.breakpoints.remove(at))
     }
 

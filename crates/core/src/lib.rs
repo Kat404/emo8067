@@ -195,6 +195,7 @@ impl Cpu {
             halted: self.halted,
             stop_reason: self.stop_reason,
             call_depth: self.call_depth,
+            counted: false,
         });
         // The log holds the writes of this instruction alone.
         self.mem.clear_writes();
@@ -211,6 +212,7 @@ impl Cpu {
                 self.mem.take_writes();
             } else {
                 undo.writes = self.mem.take_writes();
+                undo.counted = outcome.is_ok();
                 self.history.push(undo);
             }
         } else {
@@ -230,15 +232,22 @@ impl Cpu {
     /// It is `false` when there is nothing to rewind — the journal is
     /// empty or off — and nothing changes when it is.
     pub fn step_back(&mut self) -> bool {
-        let Some(undo) = self.history.pop() else {
-            return false;
-        };
+        self.rewind().is_some()
+    }
+
+    /// Rewind the machine one instruction and return the record undone.
+    ///
+    /// This is [`Cpu::step_back`] with the record: the debugger reads
+    /// whether the undone instruction was counted and which address it
+    /// ran at, so its own bookkeeping follows the journal.
+    pub fn rewind(&mut self) -> Option<history::Undo> {
+        let undo = self.history.pop()?;
         self.regs = undo.regs;
         self.halted = undo.halted;
         self.stop_reason = undo.stop_reason;
         self.call_depth = undo.call_depth;
         self.mem.restore(&undo.writes);
-        true
+        Some(undo)
     }
 }
 
