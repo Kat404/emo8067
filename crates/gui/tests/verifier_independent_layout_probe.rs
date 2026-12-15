@@ -367,3 +367,35 @@ fn the_registers_are_thirteen_rows_and_the_flags_nine() {
         assert_eq!(tops.len(), count, "the {count} rows are {count} places");
     }
 }
+
+/// The source strip stays visible under the disassembly at the window's
+/// sizes when a program has source lines.
+#[test]
+fn the_source_strip_is_inside_the_central_panel() {
+    // A program whose source lines have distinct text.
+    let directory = std::env::temp_dir().join("emo8067-gui-layout-source");
+    std::fs::create_dir_all(&directory).expect("the directory");
+    let path = directory.join("program.asm");
+    let source = format!(
+        "org 100h\n{}\n",
+        (1..=10)
+            .map(|line| format!("mov ax, {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    std::fs::write(&path, source).expect("the source is written");
+    let mut app = App::new(Some(path.to_string_lossy().to_string())).expect("the program loads");
+    let _ = std::fs::remove_dir_all(&directory);
+
+    for size in [(960.0, 640.0), (800.0, 600.0)] {
+        let labels = painted(&run(&mut app, size));
+        let row = find(&labels, "mov ax, 8")
+            .unwrap_or_else(|| panic!("the last source row is not painted at {size:?}"));
+        assert!(
+            row.clip.contains(row.rect.center()),
+            "the source row is cut away at {size:?}: {:?} vs {:?}",
+            row.rect,
+            row.clip
+        );
+    }
+}
