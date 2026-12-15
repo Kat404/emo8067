@@ -757,30 +757,60 @@ pub fn close_screen_window(ctx: &egui::Context) {
     ctx.memory_mut(|memory| memory.data.insert_temp(id, false));
 }
 
+/// A clickable text label: a row of a panel that a click selects.
+fn selectable_label(ui: &mut egui::Ui, text: RichText) -> bool {
+    ui.add(egui::Label::new(text).sense(egui::Sense::click()))
+        .clicked()
+}
+
 /// The registers and the flags.
-fn registers_panel(ui: &mut egui::Ui, app: &App) {
+fn registers_panel(ui: &mut egui::Ui, app: &mut App) {
     section(ui, "registers");
+    let registers = registers_rows(&app.panels, &app.ui);
+    let mut chosen_register = None;
     egui::Grid::new("registers").num_columns(2).show(ui, |ui| {
-        for row in registers_rows(&app.panels, &app.ui) {
-            ui.label(RichText::new(row.name).color(label_colour(row.cursor)));
-            ui.label(RichText::new(row.value).color(value_colour(row.cursor)));
+        for (index, row) in registers.iter().enumerate() {
+            let name =
+                selectable_label(ui, RichText::new(row.name).color(label_colour(row.cursor)));
+            let value = selectable_label(
+                ui,
+                RichText::new(&row.value).color(value_colour(row.cursor)),
+            );
+            if name || value {
+                chosen_register = Some(index);
+            }
             // A grid row ends only when the user ends it.
             ui.end_row();
         }
     });
+    if let Some(index) = chosen_register {
+        app.ui.register_cursor = index;
+    }
     ui.separator();
     section(ui, "flags");
+    let flags = flags_rows(&app.panels, &app.ui);
+    let mut chosen_flag = None;
     egui::Grid::new("flags").num_columns(2).show(ui, |ui| {
-        for row in flags_rows(&app.panels, &app.ui) {
-            ui.label(RichText::new(row.name).color(label_colour(row.cursor)));
-            ui.label(RichText::new(row.value).color(value_colour(row.cursor)));
+        for (index, row) in flags.iter().enumerate() {
+            let name =
+                selectable_label(ui, RichText::new(row.name).color(label_colour(row.cursor)));
+            let value = selectable_label(
+                ui,
+                RichText::new(&row.value).color(value_colour(row.cursor)),
+            );
+            if name || value {
+                chosen_flag = Some(index);
+            }
             ui.end_row();
         }
     });
+    if let Some(index) = chosen_flag {
+        app.ui.flag_cursor = index;
+    }
 }
 
 /// The memory window, the stack and the conditions.
-fn memory_panel(ui: &mut egui::Ui, app: &App) {
+fn memory_panel(ui: &mut egui::Ui, app: &mut App) {
     section(
         ui,
         &format!(
@@ -824,6 +854,7 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
     });
     ui.separator();
     let remaining = ui.available_height().max(row_height);
+    let mut chosen_condition = None;
     ScrollArea::vertical()
         .id_salt("stack-and-conditions")
         .max_height(remaining)
@@ -851,24 +882,33 @@ fn memory_panel(ui: &mut egui::Ui, app: &App) {
             }
             ui.separator();
             section(ui, "conditions");
-            for row in conditions {
+            for (index, row) in conditions.iter().enumerate() {
+                let mut clicked = false;
                 ui.horizontal(|ui| {
                     let colour = if row.kind == "watchpoint" {
                         theme::ERROR
                     } else {
                         theme::WARNING
                     };
-                    ui.label(RichText::new(row.glyph).color(colour));
-                    ui.label(
+                    clicked |= selectable_label(ui, RichText::new(row.glyph).color(colour));
+                    clicked |= selectable_label(
+                        ui,
                         RichText::new(&row.address)
                             .monospace()
                             .color(theme::TEXT_SECONDARY),
                     );
-                    ui.label(RichText::new(row.kind).color(colour));
-                    ui.label(RichText::new(row.detail).color(theme::TEXT_PRIMARY));
+                    clicked |= selectable_label(ui, RichText::new(row.kind).color(colour));
+                    clicked |=
+                        selectable_label(ui, RichText::new(&row.detail).color(theme::TEXT_PRIMARY));
                 });
+                if clicked {
+                    chosen_condition = Some(index);
+                }
             }
         });
+    if let Some(index) = chosen_condition {
+        app.ui.condition_cursor = index;
+    }
 }
 
 /// The console: the log of what the commands said, and the command line.
