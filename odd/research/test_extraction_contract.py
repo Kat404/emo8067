@@ -19,10 +19,47 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
-from extract_capture_oracle import final_memory, memory_state  # noqa: E402
+from extract_capture_oracle import (  # noqa: E402
+    DEFAULT_BASE,
+    SOURCE_COMMIT,
+    cache_root,
+    final_memory,
+    memory_state,
+    resolve_base,
+)
 
 
 class ExtractionContract(unittest.TestCase):
+    def test_cache_is_namespaced_by_the_complete_base_url(self):
+        first = DEFAULT_BASE
+        second = f"https://other.example/SingleStepTests/8086/{SOURCE_COMMIT}"
+        self.assertEqual(cache_root(first), cache_root(first))
+        self.assertNotEqual(cache_root(first), cache_root(second))
+        self.assertEqual(resolve_base({}), DEFAULT_BASE)
+        self.assertEqual(
+            resolve_base({"CAPTURES_BASE": second}),
+            second,
+        )
+
+    def test_ci_requires_captures_base_and_the_pinned_commit(self):
+        with self.assertRaises(SystemExit):
+            resolve_base({"CI": "true"})
+        with self.assertRaises(SystemExit):
+            resolve_base(
+                {
+                    "CAPTURES_BASE": "https://raw.githubusercontent.com/SingleStepTests/8086/main"
+                }
+            )
+        self.assertEqual(
+            resolve_base(
+                {
+                    "CI": "true",
+                    "CAPTURES_BASE": f"{DEFAULT_BASE}/",
+                }
+            ),
+            DEFAULT_BASE,
+        )
+
     def test_odd_read_and_write_only_byte(self):
         # A read at an odd address: the byte is in the upper half of the
         # bus, so the recovery has to take it from there and not from the
