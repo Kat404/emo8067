@@ -56,6 +56,11 @@ pub struct Ui {
     ///
     /// The hardware has eight pages of text memory and no more; a page
     /// past the last one is the last one.
+    ///
+    /// This is the model's direct input, used by `Panels::of`. The
+    /// controller deliberately overwrites it with the machine's active
+    /// video page in `Debugger::panels_with`, so both front ends show the
+    /// page the guest is drawing on and neither can select another one.
     pub screen_page: u8,
     /// Which line of the listing the cursor is on.
     pub cursor: usize,

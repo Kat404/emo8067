@@ -240,9 +240,12 @@ that: "That is the main UI lesson to invert" (§4.2).
     prompt's text is empty and the guest has the four keystrokes; the
     shifted letter sets the watchpoint and reaches the guest. Both pass
     now, the GUI's crate is 92 passed and 0 failed, and the whole suite
-    is **993 passed and 0 failed**. The TUI's suite passes unedited and
-    its source is not touched at all, and the six lines its baseline
-    probe prints are byte-identical to the verifier's recorded baseline.
+    is **987 passed and 0 failed** at that head (the 993 count belongs to
+    `feat/ci`, after PR #3 added its tests). The TUI's suite passes: its
+    ten pre-existing test files exist, eight are byte-identical to the
+    baseline and two (`drawing.rs`, `screen.rs`) were edited with
+    mechanical field-path renames, and the six lines its baseline probe
+    prints are byte-identical to the verifier's recorded baseline.
   - **The verifier's three probes are in the tree**, copied unedited: the
     guest's keys take the BIOS's own door, the scan codes are the set 1,
     and the TUI's keys are the baseline's keys.
@@ -337,10 +340,11 @@ that: "That is the main UI lesson to invert" (§4.2).
     the panels of the machine that moved. Six of six pass now, and one of
     them **clicks the painted button** headlessly.
   - **The PRESERVE.** The suite is **964 passed and 0 failed**, the TUI's
-    twelve test files are untouched and pass unedited, and the CLI and the
-    runner are not touched at all (S12). The verifier's own layout probe
-    and the panels' own tests still pass, so the header's new row pushed
-    no panel off the screen at 960×640, 800×600 or 1400×1000.
+    ten pre-existing test files pass (eight untouched, two edited earlier
+    with mechanical field-path renames), and the CLI and the runner are
+    not touched at all (S12). The verifier's own layout probe and the
+    panels' own tests still pass, so the header's new row pushed no panel
+    off the screen at 960×640, 800×600 or 1400×1000.
   - **A verifier's probe changed, and the unit forced it.** The GUI's
     source scanner forbade the spelling `step(`, which now names the
     controller's own call. The first replacement — the needle `.cpu` —
@@ -398,13 +402,15 @@ that: "That is the main UI lesson to invert" (§4.2).
     TUI's step moves the controller's machine and the controller's
     counters.
   - **The PRESERVE.** The suite is **950 passed and 0 failed**, and the
-    TUI's own tests passed **unedited**: its twelve pre-existing test
-    files are byte-identical to the baseline. The differentials against
-    the baseline: twenty-one console commands with eight refusals, thirty
-    key states and four prompt flows give the same fifteen hundred lines;
-    the screenshot example's SVG is byte-identical at two sizes; the text
-    grid is byte-identical; and the CLI's `--help`, its `run` and the
-    missing file's refusal give the same bytes and the same exit codes.
+    TUI's own tests passed: its ten pre-existing test files exist, eight
+    are byte-identical to the baseline and two (`drawing.rs`,
+    `screen.rs`) were edited with mechanical field-path renames. The
+    differentials against the baseline: twenty-one console commands with
+    eight refusals, thirty key states and four prompt flows give the same
+    fifteen hundred lines; the screenshot example's SVG is byte-identical
+    at two sizes; the text grid is byte-identical; and the CLI's
+    `--help`, its `run` and the missing file's refusal give the same
+    bytes and the same exit codes.
   - **The independent verifier ran and found no blocker.** Every spec but
     S13 (T5c's) is met, and the move is a move: each action exists
     **once**, in the debug crate, and the TUI's `App` defines none of
@@ -736,17 +742,21 @@ that: "That is the main UI lesson to invert" (§4.2).
     on the same display can read what the window shows, the way it can
     read what the TUI writes to the terminal. It is a property of the
     front end and not a defect of it, and the crate's own doc says so.
-  - **What T17 has to carry.** The GUI is in the workspace, so **every**
-    workspace build needs the Wayland and OpenGL development packages now:
-    `pkg-config`, the Wayland client, cursor and EGL libraries and the
-    `wayland-scanner` program (`libwayland-dev` and `libwayland-bin` on
-    Debian and Ubuntu, `wayland` on Arch), and `xkbcommon`
-    (`libxkbcommon-dev`, `libxkbcommon`). The X11 path needs no
-    development package — it loads `libX11` at run time — and the OpenGL
-    path needs an EGL or a GLX implementation at run time (`mesa`). And
-    the floor of **1.95** applies to the core and the CLI as well, and
-    not only to the GUI. Nothing detects either yet, because the
-    packaging and the CI are T17.
+  - **What T17 has to carry.** The GUI is in the workspace, so every
+    workspace build compiles the Wayland Rust crates (`wayland-client`
+    0.31.15 and `wayland-scanner` 0.31.11). The audit observed that this
+    **succeeds without `libwayland-dev`**, because `wayland-client` links
+    through `wayland-dlopen` and not a build-time system library. The
+    system packages are what opening the window needs: `pkg-config`, the
+    Wayland client, cursor and EGL libraries and the `wayland-scanner`
+    program (`libwayland-dev` and `libwayland-bin` on Debian and Ubuntu,
+    `wayland` on Arch), and `xkbcommon` (`libxkbcommon-dev`,
+    `libxkbcommon`). The X11 path needs no development package — it loads
+    `libX11` at run time — and the OpenGL path needs an EGL or a GLX
+    implementation at run time (`mesa`). And the floor of **1.95**
+    applies to the core and the CLI as well, and not only to the GUI.
+    Nothing detects either yet, because the packaging and the CI are
+    T17.
 
 - **L2 (2026-11-25).** T1 is in: the crate, the dependency and the first
   window.

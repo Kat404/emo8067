@@ -17,7 +17,7 @@ use crate::breakpoints::{Access, Breakpoints, ConditionError, Kind};
 use crate::console::{self, Console};
 use crate::expr;
 use crate::machine::{self, Machine};
-use crate::panels::{Cell, Edit, Flag, Line, Panels, Ui};
+use crate::panels::{Cell, Edit, Flag, Line, Panels, Register, Ui};
 use crate::source::SourceView;
 
 /// What the console says when the machine has stopped for good.
@@ -480,6 +480,36 @@ impl Debugger {
         }
         self.ui.edit = None;
         self.status = None;
+    }
+
+    /// The edit prompt for the register at the given index.
+    #[must_use]
+    pub fn register_edit(&self, index: usize) -> Option<Edit> {
+        let register = Register::ALL.get(index).copied()?;
+        Some(Edit::Register {
+            register,
+            text: String::new(),
+        })
+    }
+
+    /// The edit prompt for the flag at the given index.
+    #[must_use]
+    pub fn flag_edit(&self, index: usize) -> Option<Edit> {
+        let flag = Flag::ALL.get(index).copied()?;
+        Some(Edit::Flag {
+            flag,
+            text: String::new(),
+        })
+    }
+
+    /// The edit prompt for the byte under the memory cursor.
+    #[must_use]
+    pub fn byte_edit(&self) -> Edit {
+        Edit::Byte {
+            segment: self.memory_segment(),
+            offset: self.ui.memory_at,
+            text: String::new(),
+        }
     }
 
     /// The condition prompt for the breakpoint at a listing index.

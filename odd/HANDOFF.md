@@ -39,8 +39,10 @@ duplicates the author's identity and asserts a sign-off nobody asked for.
 - **T5a landed in the same stretch**: the debugger's actions moved out of
   the TUI's `App` and into `emo8067-debug` as a shared `Debugger` that the
   TUI reaches through a `Deref`. The independent verifier found **no
-  blocker**, the TUI's own tests passed **unedited**, and the native
-  assessment left the unit under budget, so no native review was due.
+  blocker**, the TUI's own tests passed (ten pre-existing test files:
+  eight byte-identical, two edited with mechanical field-path renames),
+  and the native assessment left the unit under budget, so no native
+  review was due.
   Two advisories stay open and both are latent: a field of the same name
   on the TUI's `App` would shadow the controller's field through the
   `Deref` **without any compiler warning** (the tree catches it — six of
@@ -466,7 +468,7 @@ the two plans above.
 ## Where the tree stands
 
 ```
-cargo nextest run --workspace            973 passed, 0 failed
+cargo nextest run --workspace            1048 passed, 0 failed
 cargo clippy --workspace --all-targets   0 warnings, 0 errors
 cargo fmt --all --check                 exit 0
 python3 odd/research/verify_opcodes.py   OK: 16 rows x 16 cells
@@ -480,12 +482,9 @@ the front ends         the TUI (ratatui) and the GUI (egui) are two
                          and they drive ONE controller: the machine, the
                          breakpoints, the console, the actions and the
                          BIOS's own door into the guest's keyboard
-HEAD                   87da559 (the correction, and the probe that was
-                         dictating the shape), c982b58 (a prompt takes the
-                         keyboard, and the letters are characters), a1ea322
-                         (the guest's keys reach the guest through the
-                         BIOS's own door); every commit is GPG-signed and
-                         every one is pushed
+HEAD                   the four pull requests' review-correction commits
+                         on feat/gui (see odd/tasks/pr-reviews.md Log);
+                         every commit is GPG-signed and every one is pushed
 the delivery           four stacked pull requests, one unit each, all
                          mergeable: #2 the BIOS's keyboard (feat/bios-keyboard
                          -> main), #4 the graphics modes (feat/graphics-modes
