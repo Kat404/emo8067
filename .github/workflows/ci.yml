@@ -98,9 +98,13 @@ jobs:
       - name: Read rust-version from Cargo.toml
         id: declared
         run: |
-          version="$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+          version="$(awk -F'"' '
+            /^\[workspace\.package\]/ { in_section=1; next }
+            /^\[/ { in_section=0 }
+            in_section && /^[[:space:]]*rust-version[[:space:]]*=/ { print $2; exit }
+          ' Cargo.toml)"
           if [ -z "$version" ]; then
-            echo "Cargo.toml declares no rust-version" >&2
+            echo "Cargo.toml workspace.package declares no rust-version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"

@@ -50,9 +50,10 @@ What the workflow adds over the hand run, and nothing else:
   in it.
 - **S2** — The declared floor is a job of its own: the workspace builds and
   the suite passes on the **floor the workspace declares**. A job reads
-  `rust-version` out of `Cargo.toml` after checkout, passes that value to
-  the toolchain installation, and the floor job's displayed name shows the
-  same version — so it follows the claim when the claim moves (the GUI
+  `rust-version` out of `Cargo.toml`'s `[workspace.package]` after
+  checkout, passes that value to the toolchain installation, and the floor
+  job's displayed name shows the same version — so it follows the claim
+  when the claim moves (the GUI
   raised it from 1.85 to 1.95) and nobody has to remember to edit the
   workflow. Clippy is not run there: the floor is a promise about what
   compiles, and a lint set belongs to the toolchain that runs it.
