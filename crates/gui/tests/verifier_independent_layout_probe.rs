@@ -305,10 +305,10 @@ fn twenty_conditions_are_inside_the_panel_and_reachable_by_scrolling() {
             }
             let labels = painted(&shapes);
             for text in &texts {
-                if let Some(label) = find(&labels, text) {
-                    if label.clip.contains(label.rect.center()) {
-                        seen.insert(text.clone());
-                    }
+                if let Some(label) = find(&labels, text)
+                    && label.clip.contains(label.rect.center())
+                {
+                    seen.insert(text.clone());
                 }
             }
         }
