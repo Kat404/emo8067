@@ -20,7 +20,7 @@ use emo8067_core::bios::{
     scan_code,
 };
 use emo8067_debug::debugger::Debugger;
-use emo8067_debug::panels::{Edit, Flag, Goto, Panels, Register};
+use emo8067_debug::panels::{Goto, Panels};
 
 use crate::ui::{Here, Row, listing};
 
@@ -200,29 +200,15 @@ impl App {
     /// is written by the controller.
     pub fn open_edit(&mut self) {
         let edit = match self.edit_target {
-            EditTarget::Register => {
-                let Some(register) = Register::ALL.get(self.ui.register_cursor).copied() else {
-                    return;
-                };
-                Edit::Register {
-                    register,
-                    text: String::new(),
-                }
-            }
-            EditTarget::Flag => {
-                let Some(flag) = Flag::ALL.get(self.ui.flag_cursor).copied() else {
-                    return;
-                };
-                Edit::Flag {
-                    flag,
-                    text: String::new(),
-                }
-            }
-            EditTarget::Byte => Edit::Byte {
-                segment: self.memory_segment(),
-                offset: self.ui.memory_at,
-                text: String::new(),
+            EditTarget::Register => match self.register_edit(self.ui.register_cursor) {
+                Some(edit) => edit,
+                None => return,
             },
+            EditTarget::Flag => match self.flag_edit(self.ui.flag_cursor) {
+                Some(edit) => edit,
+                None => return,
+            },
+            EditTarget::Byte => self.byte_edit(),
             EditTarget::Condition => match self.condition_edit_at(self.ui.condition_cursor) {
                 Ok(edit) => edit,
                 Err(error) => {

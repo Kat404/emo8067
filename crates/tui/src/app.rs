@@ -16,7 +16,7 @@ use emo8067_core::bios::{
     scan_code,
 };
 use emo8067_debug::debugger::Debugger;
-use emo8067_debug::panels::{Edit, Flag, Goto, Register};
+use emo8067_debug::panels::{Flag, Goto, Register};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 /// Which pane has the cursor.
@@ -551,29 +551,15 @@ impl App {
             return;
         }
         let edit = match self.focus {
-            Focus::Registers => {
-                let Some(register) = Register::ALL.get(self.ui.register_cursor).copied() else {
-                    return;
-                };
-                Edit::Register {
-                    register,
-                    text: String::new(),
-                }
-            }
-            Focus::Flags => {
-                let Some(flag) = Flag::ALL.get(self.ui.flag_cursor).copied() else {
-                    return;
-                };
-                Edit::Flag {
-                    flag,
-                    text: String::new(),
-                }
-            }
-            Focus::Memory => Edit::Byte {
-                segment: self.memory_segment(),
-                offset: self.ui.memory_at,
-                text: String::new(),
+            Focus::Registers => match self.register_edit(self.ui.register_cursor) {
+                Some(edit) => edit,
+                None => return,
             },
+            Focus::Flags => match self.flag_edit(self.ui.flag_cursor) {
+                Some(edit) => edit,
+                None => return,
+            },
+            Focus::Memory => self.byte_edit(),
             Focus::Disassembly => return,
         };
         self.ui.edit = Some(edit);
