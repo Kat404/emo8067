@@ -69,11 +69,15 @@ jobs:
       - name: The suite
         run: cargo nextest run --workspace
 
+      # The release profile is not the debug one: thin LTO and
+      # panic = abort are in it, and the suite runs there too on Linux.
+      - name: The release suite
+        run: cargo nextest run --workspace --release
+
       - name: The doctests
         run: cargo test --workspace --doc
 
-      # The binaries that ship are release builds, and the release profile
-      # is not the debug one: thin LTO and panic = abort are in it.
+      # The binaries that ship are release builds.
       - name: The release build
         run: cargo build --workspace --release
 
@@ -168,8 +172,14 @@ jobs:
       - name: Build
         run: cargo build --workspace --release
 
+      # The release binary is executed on each platform; the release test
+      # profile is run once in the Linux gate (LTO links are very slow on
+      # the Windows runner) and this matrix's suite runs the debug profile.
+      - name: The release program runs
+        run: cargo run --release -p emo8067-cli -- --help
+
       - name: The suite
-        run: cargo nextest run --workspace --release
+        run: cargo nextest run --workspace
 
   transcription:
     name: The transcribed tables
