@@ -386,6 +386,9 @@ fn the_source_strip_is_inside_the_central_panel() {
     std::fs::write(&path, source).expect("the source is written");
     let mut app = App::new(Some(path.to_string_lossy().to_string())).expect("the program loads");
     let _ = std::fs::remove_dir_all(&directory);
+    app.console.output = (0..500)
+        .map(|index| format!("line {index} of a very long log"))
+        .collect();
 
     for size in [(960.0, 640.0), (800.0, 600.0)] {
         let labels = painted(&run(&mut app, size));
