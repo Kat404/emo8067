@@ -125,7 +125,7 @@ declaration resolves, through fontconfig, and the family is installed.
 |---|---|---|
 | `innoextract` | 1.9 | needed to unpack the reference installer; handles Inno Setup up to 6.0.5 |
 | `podman` | 6.1.4 | rootless, `crun`, `overlay`; used to isolate the Windows runtime for differential testing |
-| `rustc` / `cargo` | 1.99.0 | workspace targets edition 2024, `rust-version = 1.85` |
+| `rustc` / `cargo` | 1.99.0 | workspace targets edition 2024, `rust-version = 1.95` |
 | `zig` | 0.16.0 | present but not used; the stack decision was Rust |
 | CodeGraph | initialised | `.codegraph/codegraph.db`; use `codegraph_explore` ahead of grep/Read. Gitignored. |
 
