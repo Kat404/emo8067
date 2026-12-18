@@ -147,3 +147,15 @@ state. This is what makes T13..T16 safe to change."*
     twenty of them running a hundred thousand instructions), down from
     thirty-four before it was run in parallel.
 
+- **L3 (2026-12-04).** The runner's exit codes, with the one the keyboard
+  unit added. `0` is a program that halted, `1` is a failed run, `2` is a
+  command line the runner cannot read, and `3` is a run whose step budget
+  ran out while the guest was asking for a key: the machine sits at the
+  keyboard's own entry with nothing in the buffer. That last one was `0`
+  before, and it is neither a success nor a failure now — a caller has to
+  tell a program that ended from one that is still waiting for a key. The
+  four codes are in the runner's own `--help`. **`0` does not promise a
+  halt**: it is the runner's successful outcome, and a run whose budget ran
+  out anywhere else — a program that spins — ends with `0` as well, and the
+  report says the budget was exhausted.
+

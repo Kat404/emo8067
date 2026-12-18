@@ -64,6 +64,13 @@ pub struct History {
     /// steps before it, and their bytes are not all there any more: they
     /// go, and the journal says so.
     discarded: bool,
+    /// Whether the recorded steps were thrown away by a key the host wrote.
+    ///
+    /// A host key lands in the guest's memory outside any instruction, so
+    /// no record holds the bytes it changed. A rewind over it would undo
+    /// the guest's read while the host's write stayed, and the keyboard
+    /// buffer would read as empty with the unread keys hidden.
+    discarded_by_a_host_write: bool,
 }
 
 impl Default for History {
@@ -86,6 +93,7 @@ impl History {
             writes: 0,
             broken: false,
             discarded: false,
+            discarded_by_a_host_write: false,
         }
     }
 
@@ -124,6 +132,21 @@ impl History {
     #[must_use]
     pub fn is_discarded(&self) -> bool {
         self.discarded
+    }
+
+    /// Whether the recorded steps were thrown away by a key the host wrote.
+    #[must_use]
+    pub fn discarded_by_a_host_write(&self) -> bool {
+        self.discarded_by_a_host_write
+    }
+
+    /// Throw the recorded steps away: a key the host wrote landed outside
+    /// the journal, and a rewind over it would restore a state that never
+    /// existed.
+    pub fn discard_by_a_host_write(&mut self) {
+        self.records.clear();
+        self.writes = 0;
+        self.discarded_by_a_host_write = true;
     }
 
     /// Keep a step, and drop the oldest ones when the journal is full.
