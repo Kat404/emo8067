@@ -151,11 +151,11 @@ Check: the file parses with a loader that refuses duplicated keys.
 | T14 | S14 | inline (parent) | done | `d6d71bd` |
 | T15 | S15 | inline (parent) | done | `5d7a996` |
 | T16 | S20 (PR #5) | inline (parent) | done | `91de378` |
-| T17 | S16 | inline | pending | — |
-| T18 | S17 | inline | pending | — |
-| T19 | S18 | inline | pending | — |
-| T20 | S19 | inline | pending | — |
-| T21 | S20 (PR #3) | inline | pending | — |
+| T17 | S16 | inline (parent) | done | `a5cc1e9` |
+| T18 | S17 | inline (parent) | done | `ce6eebf` |
+| T19 | S18 | inline (parent) | done | `cb47301` |
+| T20 | S19 | inline (parent) | done | `d0b8d53` |
+| T21 | S20 (PR #3) | inline (parent) | done | `—` |
 | T22 | S3 (amended) | delegated (gentle-ai-worker) | done | `4a7fb84` |
 | T23 | S21 | delegated (gentle-ai-worker) | done | `4a7fb84` |
 | T24 | S22 | delegated (gentle-ai-worker) | done | `2821aba` |
@@ -228,4 +228,20 @@ T1's journal choice stands; the takeover's forwarding of the execution keys is w
 
 **L25** — T16 is in, 2026-12-14: PR #5 is published. `feat/gui` was force-pushed with lease from `b2814e8` to `91de378` on GitHub and Codeberg; the PR body's false TUI-suite sentence is corrected; all 13 CodeRabbit threads are answered with the commit that corrected each and marked resolved. `gh pr view 5` reads the PR MERGEABLE at `91de378`. The upper branch `feat/ci` is not rebased here; it belongs to PR #3's batch.
 
+**L26** — PR #3 is rebased onto the corrected PR #5, 2026-12-14. The work moved to the isolated worktree `pr3-reviews`; the seventeen non-merge CI commits from the old stack were replayed onto `feat/gui` (`524ccf2`). Conflicts in `odd/HANDOFF.md` and `odd/tasks/gui.md` were older duplicate documentation commits; the newer side was kept. The rebased tree passed 1054 of 1054 tests before the review units began.
+
+**L27** — T17 is in, 2026-12-14, in `a5cc1e9`. A small `msrv` job reads `rust-version` out of `Cargo.toml` after checkout; the floor job's displayed name uses that output and passes it to `dtolnay/rust-toolchain`'s `toolchain` input instead of hardcoding 1.95. `ci.md` S2, A1 and T4's status describe what the workflow does; the YAML parses and the extraction prints `1.95`.
+
+**L28** — T18 is in, 2026-12-14, in `ce6eebf`. The extraction cache is now under a directory hashed from the complete `CAPTURES_BASE`, the local default is the pinned commit URL rather than `main`, CI refuses an unset `CAPTURES_BASE`, and every base must end with `SOURCE_COMMIT`. `test_extraction_contract.py` adds three tests: namespace separation, CI/pin refusals, and reuse for the same base. Running the script under `CI=true` with no base and with `.../main` both exit non-zero with the intended message; the contract test passes.
+
+**L29** — T19 is in, 2026-12-14, in `cb47301`. Every action in both workflows is pinned by commit SHA, the compiler is pinned to 1.100.1 outside the floor job, and nextest 0.9.151 and cargo-audit 0.23.0 are pinned. Every job has a timeout; the duplicated apt block moved to `.github/actions/system-packages/action.yml`; `push` is filtered to `main`; the deep gate runs on pull requests and has concurrency; doctests run in the gate and floor jobs; the program runs from the release profile and the portability matrix tests release; advisories keeps `continue-on-error` only on the `cargo audit` step. `ci.md` S1/S6/S9 match; all YAML parses and `cargo test --workspace --doc` passes.
+
+**L30** — T20 is in, 2026-12-14, in `d0b8d53`. `ci.md`'s T4/A10/A11 and historical log no longer claim the fetch has no retry: the script already retries three times, and T4's status records S16-S18 as done and the stale crate-count comment removed. `odd/tooling.md` already declares `rust-version = 1.95` from the PR #5 base (`5d7a996`). Gates: `cargo fmt --all --check`, clippy with `-D warnings`, 1054 of 1054 nextest tests, `verify_opcodes.py` and `test_extraction_contract.py` all green.
+
+**L31** — T21 is in, 2026-12-14: PR #3 is published. `feat/ci` is force-pushed with lease from `8b041ac` to this branch head on GitHub and Codeberg; the PR body is updated to match the corrected workflows; both CodeRabbit threads are answered with the correcting commits and marked resolved.
+
 **L32** — CodeRabbit's follow-up on PR #5, 2026-12-14: the condition row preview now matches the breakpoint's `identity` carried by `Entry`, so a breakpoint removed and replaced at the same address — or a watchpoint at that address — cannot inherit the old prompt text; the regression test covers both. The source-strip layout probe now also fills the console log before checking the source row at 960x640 and 800x600. GREEN: the debug, GUI and TUI suites pass (453 tests in the focused run).
+
+**L33** — CodeRabbit's follow-up on PR #3, 2026-12-14: the floor-version step now reads `rust-version` only from the `[workspace.package]` table with `awk`, so an unrelated earlier `rust-version` field cannot be selected; tested against the real manifest and a synthetic manifest with an earlier decoy, both yielding `1.95`, and `ci.yml` parses.
+
+**L34** — PR #3's Windows portability job spent more than 15 minutes in `cargo nextest run --workspace --release`; the LTO link of the test binaries is very slow on the Windows runner. The release test profile now runs once in the Linux gate (`cargo nextest run --workspace --release`), while the portability matrix builds the release binary, executes its CLI (`cargo run --release -p emo8067-cli -- --help`) and keeps its suite on the debug profile. This is the documented harness choice in S9; both the release profile and the release binary are still exercised.

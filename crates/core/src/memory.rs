@@ -16,7 +16,15 @@ const BUS_MASK: u32 = (ADDR_SPACE as u32) - 1;
 /// A flat view of the 8086's physical memory.
 #[derive(Clone)]
 pub struct Memory {
-    bytes: Box<[u8; ADDR_SPACE]>,
+    /// The address space, on the heap.
+    ///
+    /// A `Box<[u8; ADDR_SPACE]>` would do the same work, but `Box::new`
+    /// builds the array on the stack first, and a main thread on Windows
+    /// has exactly one mebibyte of stack: the constructor would overflow
+    /// it and abort the process, on Windows only, where the tree had
+    /// never been built before. The slice is allocated and zeroed on the
+    /// heap, and nothing about it is on the stack but the pointer.
+    bytes: Box<[u8]>,
     /// Where the last write landed: the segment, the offset and how many
     /// bytes it took.
     ///
@@ -65,7 +73,7 @@ impl Memory {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            bytes: Box::new([0; ADDR_SPACE]),
+            bytes: vec![0u8; ADDR_SPACE].into_boxed_slice(),
             last_write: None,
             writes: Vec::new(),
             truncated: false,

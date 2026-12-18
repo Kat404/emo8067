@@ -1,0 +1,69 @@
+# The deep gate: every capture the chip made.
+#
+# The everyday suite runs the committed oracle — 2 689 cases from 323
+# opcodes. The whole capture set is 646 000 cases and 214 MB of generated
+# text, so it is not in the repository and it is not run on every push. This
+# workflow fetches the captures, generates the whole oracle, and runs the
+# research gate over it.
+#
+# The gate pins the number of cases and the known divergences exactly, so a
+# change upstream is a finding rather than a surprise. The captures are
+# pinned to the commit the committed oracle was generated from, so the run
+# is reproducible: without the pin, the gate would follow `main` and could
+# fail on a capture that changed after the oracle was written.
+#
+# The plan of record is odd/tasks/ci.md.
+
+name: Hardware gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Sunday at 04:17 UTC.
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # The commit the committed oracle names as its source.
+  CAPTURES_BASE: https://raw.githubusercontent.com/SingleStepTests/8086/e71c68d215a6bb8c356bd4cb3842de3bef345ca9
+
+jobs:
+  captures:
+    name: Every capture
+    runs-on: ubuntu-latest
+    # The extraction parses 646 000 cases and the gate runs every one of
+    # them; the timeout is an hour and a half because the whole thing is
+    # one job and not allowed to hang.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.100.1"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: nextest@0.9.151
+
+      # 160 MB of gzipped captures, and 214 MB of text out of them. The
+      # cache is the script's own (odd/research/.captures), so a re-run in
+      # the same job does not download twice.
+      - name: The captures, and the whole oracle
+        run: python3 odd/research/extract_capture_oracle.py --all
+
+      - name: The gate
+        run: cargo nextest run -p emo8067-core --test hardware_full

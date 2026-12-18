@@ -58,7 +58,9 @@ Run:  python3 odd/research/extract_capture_oracle.py
 
 import argparse
 import gzip
+import hashlib
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -66,10 +68,47 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GUIDE = HERE / "documentation-guide.md"
 CACHE = HERE / ".captures"
-BASE = "https://raw.githubusercontent.com/SingleStepTests/8086/main"
 # The commit the cases were taken from. The captures are a moving target, and
 # a case that changed under the oracle has to be traceable to a revision.
 SOURCE_COMMIT = "e71c68d215a6bb8c356bd4cb3842de3bef345ca9"
+# The pinned source a local run uses when CAPTURES_BASE is not set. `main`
+# is not a silent fallback: a run must name the commit it reads, and CI must
+# name the base explicitly.
+DEFAULT_BASE = f"https://raw.githubusercontent.com/SingleStepTests/8086/{SOURCE_COMMIT}"
+BASE = DEFAULT_BASE
+
+
+def resolve_base(environ: dict[str, str] | None = None) -> str:
+    """The capture base the run reads, or a loud refusal.
+
+    The base is pinned to SOURCE_COMMIT: its URL must end with that commit,
+    and under CI CAPTURES_BASE must be set rather than silently defaulting.
+    """
+    env = os.environ if environ is None else environ
+    configured = env.get("CAPTURES_BASE")
+    if not configured:
+        if env.get("CI"):
+            raise SystemExit(
+                "CAPTURES_BASE must be set in CI: the captures must name the commit they read"
+            )
+        configured = DEFAULT_BASE
+    base = configured.rstrip("/")
+    if not base.endswith(SOURCE_COMMIT):
+        raise SystemExit(
+            f"CAPTURES_BASE must end with the pinned commit {SOURCE_COMMIT}: {base}"
+        )
+    return base
+
+
+def cache_namespace(base: str) -> str:
+    """A cache directory named by the complete base URL."""
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()
+
+
+def cache_root(base: str) -> Path:
+    """The directory where captures from this base are cached."""
+    return CACHE / cache_namespace(base)
+
 
 # The flags the chip's FLAGS word carries, and the ones the emulator models.
 # Bits 12..=15 are undefined on an 8086 and read back as one through POPF, so
@@ -436,7 +475,10 @@ def main() -> int:
         else HERE / ("capture_oracle_full.txt" if args.all else "capture_oracle.txt")
     )
 
-    metadata = json.loads(fetch("v1/metadata.json", CACHE / "metadata.json"))
+    global BASE
+    BASE = resolve_base()
+    cache = cache_root(BASE)
+    metadata = json.loads(fetch("v1/metadata.json", cache / "metadata.json"))
     header = [
         "# The 8086 hardware flag oracle, generated from SingleStepTests/8086.",
         "#",
@@ -471,7 +513,7 @@ def main() -> int:
             names = [f"{opcode}.json.gz"]
 
         for name in names:
-            raw = fetch(f"v1/{name}", CACHE / "v1" / name)
+            raw = fetch(f"v1/{name}", cache / "v1" / name)
             if raw is None:
                 if name == f"{opcode}.json.gz":
                     no_flat.append(opcode)
