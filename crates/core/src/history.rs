@@ -40,6 +40,12 @@ pub struct Undo {
     /// The depth is part of the machine's state: a step back over a call
     /// puts the machine outside it again, the way it was.
     pub call_depth: i32,
+    /// Whether the instruction completed and is counted as a step.
+    ///
+    /// A faulted instruction leaves the same undo record — its partial
+    /// changes can still be rewound — but it was never counted as a step
+    /// that ran, so a debugger's count does not go down when it is undone.
+    pub counted: bool,
 }
 
 /// The journal: the steps the machine can undo.

@@ -131,6 +131,11 @@ pub struct Entry {
     /// A breakpoint with no condition carries none: the condition is
     /// absent and not an empty text. A watchpoint carries none either.
     pub condition: Option<String>,
+    /// The breakpoint's identity, or `None` for a watchpoint.
+    ///
+    /// A condition prompt binds to this identity so replacing a
+    /// breakpoint cannot inherit the old row preview.
+    pub identity: Option<u64>,
 }
 
 /// Why a condition could not be written.
@@ -164,6 +169,14 @@ impl fmt::Display for ConditionError {
 pub struct Breakpoints {
     breakpoints: Vec<Breakpoint>,
     watchpoints: Vec<Watchpoint>,
+    /// One identity per breakpoint, in the same order as the breakpoints.
+    ///
+    /// A prompt opened on a breakpoint binds to its identity, so removing
+    /// a breakpoint and adding another one in its place is refused instead
+    /// of silently editing the replacement.
+    ids: Vec<u64>,
+    /// The identity the next breakpoint gets.
+    next_id: u64,
 }
 
 impl Breakpoints {
@@ -208,7 +221,16 @@ impl Breakpoints {
             offset,
             condition: condition.map(str::to_string),
         });
+        self.ids.push(self.next_id);
+        self.next_id += 1;
         Ok(self)
+    }
+
+    /// The identity of the breakpoint at the given index of the
+    /// breakpoints' own order, when there is one.
+    #[must_use]
+    pub fn identity(&self, index: usize) -> Option<u64> {
+        self.ids.get(index).copied()
     }
 
     /// The listing the pane draws: every breakpoint and every watchpoint.
@@ -222,11 +244,13 @@ impl Breakpoints {
         let mut entries = self
             .breakpoints
             .iter()
-            .map(|breakpoint| Entry {
+            .enumerate()
+            .map(|(index, breakpoint)| Entry {
                 kind: Kind::Breakpoint,
                 segment: breakpoint.segment,
                 offset: breakpoint.offset,
                 condition: breakpoint.condition.clone(),
+                identity: self.identity(index),
             })
             .collect::<Vec<Entry>>();
         entries.extend(self.watchpoints.iter().map(|watchpoint| Entry {
@@ -234,6 +258,7 @@ impl Breakpoints {
             segment: watchpoint.segment,
             offset: watchpoint.offset,
             condition: None,
+            identity: None,
         }));
         entries
     }
@@ -271,12 +296,41 @@ impl Breakpoints {
         Ok(self)
     }
 
+    /// Set the condition of the breakpoint at an index and identity, or
+    /// take it away.
+    ///
+    /// This is the door a condition prompt writes through: the prompt is
+    /// bound to one breakpoint, and a breakpoint removed or replaced
+    /// while the prompt was open is refused with
+    /// [`ConditionError::NoBreakpoint`] and left alone.
+    ///
+    /// # Errors
+    /// Returns [`ConditionError::NoBreakpoint`] when the breakpoint at
+    /// that index is not the one the prompt was opened on, and the
+    /// expression's own refusal when the condition does not parse.
+    pub fn set_condition_at(
+        &mut self,
+        index: usize,
+        identity: u64,
+        condition: Option<&str>,
+    ) -> Result<&mut Breakpoints, ConditionError> {
+        if self.identity(index) != Some(identity) {
+            return Err(ConditionError::NoBreakpoint);
+        }
+        if let Some(text) = condition {
+            expr::check(text)?;
+        }
+        self.breakpoints[index].condition = condition.map(str::to_string);
+        Ok(self)
+    }
+
     /// Take the breakpoint at an address away.
     pub fn remove(&mut self, segment: u16, offset: u16) -> Option<Breakpoint> {
         let at = self
             .breakpoints
             .iter()
             .position(|b| b.segment == segment && b.offset == offset)?;
+        self.ids.remove(at);
         Some(self.breakpoints.remove(at))
     }
 
@@ -364,5 +418,44 @@ impl Breakpoints {
             }
         }
         report
+    }
+}
+
+/// What an entry of the listing is called.
+///
+/// The kind is the model's own: a breakpoint is a breakpoint and a
+/// watchpoint is a watchpoint, and the panel says which is which.
+#[must_use]
+pub fn kind_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Breakpoint => "breakpoint",
+        Kind::Watchpoint(_) => "watchpoint",
+    }
+}
+
+/// What an entry of the listing carries.
+///
+/// A breakpoint carries a condition, or none at all; a watchpoint carries
+/// no condition and says what it watches instead.
+#[must_use]
+pub fn detail_of(entry: &Entry) -> String {
+    match entry.kind {
+        Kind::Breakpoint => match entry.condition.as_deref() {
+            Some(text) if !text.is_empty() => text.to_string(),
+            _ => "no condition".to_string(),
+        },
+        Kind::Watchpoint(access) => access_of(access).to_string(),
+    }
+}
+
+/// What a watchpoint watches, in words.
+///
+/// The access says what it watches: a write, a read, or both.
+#[must_use]
+pub fn access_of(access: Access) -> &'static str {
+    match access {
+        Access::Write => "write",
+        Access::Read => "read",
+        Access::Both => "read and write",
     }
 }
