@@ -114,8 +114,8 @@ registers with no state of its own.
   origin, the current page zero and its start at zero.
 - **S5** — The mode sets the geometry. `00h` is forty columns by twenty-five
   rows and `03h` is eighty columns by twenty-five rows, and the mode writes
-  the columns and the rows into the data area. A mode this slice does not
-  have — `13h` and every other — leaves the geometry as it was.
+  the columns and the rows into the data area. A mode the machine does not
+  have — `07h` and every other — leaves the geometry as it was.
 - **S6** — The page is laid out the way the geometry says: a row is the
   geometry's columns, a cell is two bytes — the character and the attribute —
   and a page is four kilobytes, because "the emulator always uses 1000h
@@ -351,7 +351,7 @@ registers with no state of its own.
   it** — `memory.txt:115`-`:134` gives `004A`, `004E`, `0050`, `0062` and
   `0084` — so the word is this project's assumption, the way the cursor's
   shape at `0040:0080` already is (S3). It is one byte, not a word; and
-  `0040:0063` is **not** it: that is the 6845's base I/O port.
+  `0040:0063` is **not** it: that byte holds the 6845's base I/O port.
 - **S28** — The panel shows the graphics page. In the graphics mode the
   panel reads the framebuffer from `A000:0000` and draws it **scaled**: the
   framebuffer's 320×200 do not fit a terminal's cells, so each cell of the
@@ -360,8 +360,12 @@ registers with no state of its own.
   DAC: the sixteen the project already has are the published table's first
   sixteen exactly (the EGFF table's sixteen EGA colours, `00`/`55`/`aa`/`ff`
   steps), and the DAC's own default palette is "the first 16 locations"
-  (the EGA text colours), then "16 evenly spaced gray shades", then "the
-  remaining 216 locations ... based on a hue-saturation-intensity model",
+  (the EGA text colours), then the sixteen greys of the VGA's own ladder
+  — the published table's `00`, `14`, `20`, `2c`, `38`, `45`, `51`, `61`,
+  `71`, `82`, `92`, `a2`, `b6`, `cb`, `e3`, `ff`, which is what this project
+  ships and not the "16 evenly spaced gray shades" the *VGA Technical
+  Reference* describes — then "the remaining 216 locations ... based on a
+  hue-saturation-intensity model",
   then eight unused blacks (IBM's *VGA Technical Reference*, p. 4-39,
   quoted at `https://retrocomputing.stackexchange.com/questions/27994`; the
   table itself at `https://www.fileformat.info/mirror/egff/ch02_02.htm`).
@@ -370,12 +374,21 @@ registers with no state of its own.
   technical note 10117, `http://www.bonniehill.net/pages/netscape.colors.html`;
   xterm's own cube is `{0, 95, 135, 175, 215, 255}`), and they are not the
   project's palette.
-- **S29** — The recorded states move. The three programs that use the
-  graphics mode now run past it: `pixel.asm` reads its pixel back and gets
-  the colour it wrote, `0_sample_vga_graphics.asm` draws its rectangle, and
-  `mouse2.asm` reads, XORs and writes. The data area's mode byte is in the
-  golden (the runner dumps the low 32 kilobytes), and the framebuffer is
-  not (the dump does not reach `A0000`).
+- **S29** — The recorded states move. The programs that use the graphics
+  mode now run past it: `pixel.asm` reads its pixel back and gets the
+  colour it wrote, and `0_sample_vga_graphics.asm` draws its rectangle.
+  **`mouse2.asm` does not**: it takes `INT 33h` after seven instructions,
+  long before its pixel code — **at the baseline too** — because the mouse
+  device is out of scope, so that program never reaches the pixels it
+  reads, XORs and writes. The runner's dump covers the whole megabyte
+  (`crates/cli/src/main.rs`, `PAGES = (1 << 20) / PAGE`), so the
+  golden carries the mode byte at `0040:0049` and the framebuffer's pixels
+  as well — `0_sample_vga_graphics`'s rectangle is in the golden at `A1960`.
+  **Seventy-nine of the eighty-five goldens move**, not only those two:
+  the mode byte names the machine's mode from the moment the machine starts
+  (`03h`, the eighty columns the machine boots with, S4) and after every
+  `AH = 00h`, and the dump reaches that byte. **L10 says which of them
+  differ in more, and which do not move at all.**
 
 ## Out of scope
 
@@ -396,10 +409,6 @@ registers with no state of its own.
   screen when bit 7 is set — "except in 256-color modes", which is where we
   are. The reference's own contract says nothing about it, and `mouse2.asm`
   does its own XOR by hand, so the clause is not in ours.
-- **The graphics page in the recorded states.** The runner's dump covers the
-  low 32 kilobytes, so the framebuffer is not in the golden; the golden
-  shows what the program left in its registers and in the data area, and the
-  unit's own tests show the pixels.
 
 ## Tasks
 
@@ -516,8 +525,14 @@ registers with no state of its own.
   - **The files** are `crates/core/src/bios.rs`, `crates/core/src/lib.rs`,
     `crates/core/tests/bios.rs`, `crates/debug/src/panels.rs`,
     `crates/debug/tests/screen.rs`, `crates/tui/src/ui.rs`,
-    `crates/tui/src/theme.rs`, `crates/tui/tests/screen.rs`,
-    `crates/cli/tests/examples.rs` and `design/DESIGN.md`.
+    `crates/tui/src/theme.rs`, `crates/tui/tests/screen.rs` and
+    `design/DESIGN.md`.
+  - **The recorded states are not in that list, and they are not in the
+    commit.** They live in `re/extracted/app/goldens/`, they are gitignored
+    local gold (`.gitignore:8`), and the gate writes them when the file is
+    absent — so the unit deleted the ones that moved and let the gate
+    record them again. A reader who must reproduce the gate needs the
+    corpus's own programs and the gate, not a file in the tree.
   - **The two work units.** **W1** is the BIOS: the mode, the mode byte, the
     two pixel functions, the framebuffer's bounds and the core's tests.
     **W2** is the panel: the palette, the framebuffer's reading, the scaled
@@ -525,6 +540,193 @@ registers with no state of its own.
     a colour's index and never sees a colour.
 
 ## Log
+
+- **L12 (2026-11-25).** The next unit is the GUI — T18, the last stage of
+  the plan.
+  - **The decision**, the maintainer's own words: "T18: la GUI". The
+    research's own recommendation was the opposite
+    (`odd/research/features-and-ux.md` §4.3: "TUI primary, GUI secondary"),
+    and the maintainer chose it anyway; that is the decision, and the unit's
+    first job is to say what a GUI here is for, given that the TUI already
+    carries every panel and every command.
+  - **The delivery, for the two branches that are waiting.** The keyboard's
+    pull request is open and awaits the maintainer's merge, and the
+    graphics branch is based on it, so the graphics pull request comes
+    after that merge and carries only the graphics work. The follow-up
+    commits — the verifier's twenty probes and the advisories' fixes —
+    wait like the project's other medium candidates, for a high-risk commit
+    or the maintainer's word.
+
+- **L11 (2026-11-25).** The review's advisories, the independent
+  verifier's two findings and the targeted validator's third follow-up are
+  in. The unit is reviewed and approved, and this batch changes **how the
+  code says and shapes things**, not what the machine does.
+  - **The ten advisories.**
+    1. **The scaled drawing truncated the framebuffer.** The block's size
+       was the framebuffer's size over the area's size with a floor, so at
+       the takeover's eighty columns by twenty-three rows the block was
+       4x8 and the picture's last sixteen rows were never drawn. **The
+       blocks tile the framebuffer now**: each cell owns the share of it
+       the area's size gives it, and the whole picture is drawn. **The
+       uniform ceiling the advisory asked for would have broken the
+       verifier's own probe** — it pins the first cell's average at
+       thirty-two pixels a cell — so the goal is reached the way the probe
+       allows, and the doc comment says what the code does.
+    2. **The graphics view published a geometry it did not have.** The
+       view's cells are as many as its geometry claims in every mode, so a
+       consumer that maps a cell to `row * columns + column` finds one; a
+       graphics page has no characters, so its cells are blank.
+    3. **The palette's prose was wrong.** The greys the table ships are the
+       VGA's own ladder (`00`, `14`, `20`, `2c`, `38`, `45`, `51`, `61`,
+       `71`, `82`, `92`, `a2`, `b6`, `cb`, `e3`, `ff`), not evenly spaced
+       ones. The table is unchanged; the prose says what the table has.
+    4. **The mode's offset and the mode's value differ by a suffix.** The
+       offset is `MODE_OFFSET` now, and the machine's three modes are
+       named: `MODE_TEXT_40`, `MODE_TEXT_80` and `MODE_GRAPHICS`.
+    5. **The test helper mirrors the door.** A full ring refuses the
+       keystroke and leaves the tail where it was; the helper used to wrap
+       the tail back and leave the buffer reading as empty where the
+       machine keeps everything it accepted.
+    6. **The CLI's warning names the stage.** The count is taken at the
+       **enqueue**: the message says the keys "never entered the guest's
+       keyboard", and not that they never reached the guest — in the test's
+       own run the guest read none of the ten.
+    7. **The CLI's test derives its count** from the keyboard buffer's
+       published capacity, and the capacity is asserted in the core's own
+       test, so the two cannot drift.
+    8. **The function-key guard admits zero no more.** The keys are
+       numbered from one, so `F(0)` is not a keystroke: it would reach the
+       guest as a NUL.
+    9. **The help's header is left as it is, and here is why.** The line
+       may be 39 characters at most, and the promise's exception — the keys
+       the BIOS's scan-code set has no code for, the lock keys, print
+       screen, the media keys — does not fit in what is left of the line
+       once the promise itself is said; and the test in
+       `crates/tui/tests/drawing.rs` pins the phrase "the rest go to the
+       guest" in the header, so the line cannot be reworded at all
+       without breaking a test this batch may not edit. **The help's
+       promise is true of every key the set has a code for, and the keys it
+       has none for reach neither the guest nor any indicator.**
+    10. **The palette's type says what it is.** The DAC is a table of
+        three channels, and `theme::pixel` hands the three channels over:
+        the drawing's dead arm — every entry of the DAC is an `Rgb` — is
+        gone.
+  - **The measurement the two lenses asked for.** The panel materialises
+    the whole 64 000-byte framebuffer on every rebuild, and the TUI walks
+    it again per cell; the text path reads 2 000 bytes. The numbers, on
+    this machine, in a release build (the median of three runs):
+    - **The panel's build**: the text page **5.7 µs**, the graphics page
+      **11.2 µs** — twice the time, for sixteen times the bytes read
+      (4 000 against 64 000). The graphics path reads the framebuffer in
+      one tight loop and copies it once; the text path builds two thousand
+      cells, and that is what it pays for.
+    - **The takeover's whole drawing** (80x24): the text page **170 µs**,
+      the graphics page **207 µs** — the graphics drawing walks 58 880
+      pixels, and the framebuffer's copy is the rest of the difference.
+    - **The CLI's run over the corpus with `--golden`**: **3.10 s** at the
+      base commit's binary, **3.00 s** now — no measurable difference, and
+      there is none to have: the runner never builds a panel and never
+      reads the framebuffer.
+    No benchmark harness went into the tree: the numbers come from a
+    scratch program under `/tmp/opencode`, and it is not part of the
+    repository.
+  - **The verifier's two findings and the validator's follow-up.**
+    - **L10's differential claim was inaccurate** and is corrected above:
+      seventy-nine of the eighty-five recorded states move, seventy-four
+      of them in the `00440` line alone, five in more — `paramexe`, `z01`
+      and `z02` among them, because they execute memory as code — and six
+      do not move at all.
+    - **S29's `mouse2` clause was unmet and cannot be met**: the program
+      takes `INT 33h` after seven instructions, at the baseline too, so it
+      never reaches the pixels it reads, XORs and writes. S29 says so now.
+    - **`odd/HANDOFF.md` repeated the claims** and is brought in line.
+  - **The verifier's own probes are in the tree**, copied verbatim:
+    `crates/core/tests/verify_graphics.rs` (thirteen) and
+    `crates/tui/tests/verify_graphics.rs` (seven). They are the unit's
+    regression tests, and they lean on the published sources and not on the
+    implementation's own constants.
+  - **RED**: the helper's test — "the ninth keystroke was refused: the
+    buffer is not empty: left 0, right 8"; the view's shape — "the
+    graphics page's cells are the grid's: left 0, right 2000"; the
+    drawing — "the picture's last row is on the screen: left Rgb(0, 0, 0),
+    right Rgb(0, 0, 0)"; the function keys — "F0 is not a key: left
+    Some((0, 0)), right None"; and the CLI's warning, whose new wording
+    the old message does not match.
+  - **GREEN**: **862 passed, 0 failed** (the tree's 836, the twenty probes
+    and the six new tests), clippy clean in every crate, `cargo fmt --all
+    --check` exits 0, and the full gate over all 646 000 captures passes
+    with no family added. **No golden moved**: the batch changes what the
+    panel says and how it is shaped, not what the machine does.
+
+- **L10 (2026-11-25).** The graphics modes are in: W1 is the BIOS and W2
+  the panel, and the work corrected three of the parent's own sentences.
+  - **W1, the BIOS** (`d106b9c`): the mode `13h` is a mode the machine has
+    (S22), the mode is one byte at `0040:0049` (S27), the framebuffer is
+    the published one (S23), and the two pixel functions are the
+    reference's own (S24, S25) and answer only in the graphics mode (S26).
+    The BIOS keeps no state of its own: the mode is read out of the data
+    area every time, the way the geometry is.
+  - **W2, the panel** (`7c42aba`): the panel reads the framebuffer and
+    draws it scaled, each cell a block of pixels coloured with the average
+    of the block's colours (S28), and the palette is the VGA's own DAC,
+    transcribed from the published table — with the project's sixteen now
+    *defined* as that table's first sixteen, so the two cannot drift.
+  - **RED**: six failures in the core — "the mode's cell grid is forty
+    columns: left 80, right 40", "the pixel is at the offset row * 320 +
+    column: left 0, right 42", "the colour is at the pixel the column and
+    the row name", "the read returns the colour that was written", "a text
+    mode writes no pixel", "the mode is one byte, at 0040:0049: left 0,
+    right 19" — and, in the panel, tests that did not compile ("no field
+    'graphics' on type '&ScreenView'", "cannot find value 'VGA_DAC' in
+    module 'theme'").
+  - **GREEN**: **836 passed, 0 failed**; clippy clean in every crate;
+    `cargo fmt --all --check` exits 0; the full gate over all 646 000
+    captures passes with no family added. The parent's spot check: the same
+    836. A differential against the base commit's binary over all
+    eighty-five examples: **seventy-nine of the recorded states move, and
+    the first version of this sentence said otherwise — it said that every
+    text-mode program differs in exactly one byte and nothing else, and
+    that is not what the measurement says.** The measured truth:
+    - **Seventy-four differ in the `00440` line alone** — the mode byte,
+      `00` → `03` — and in nothing else.
+    - **Five differ in more**: `0_sample_vga_graphics` (the mode byte and
+      the rectangle's pixels at `A1960`), `pixel` (the mode byte, `AX 0000`
+      → `AX 000F`, and the pixels), and `paramexe`, `z01` and `z02` —
+      DOS programs that fall into the interrupt vector table and **execute
+      memory as code**, so the mode byte's change alters the byte they
+      execute and their recorded behaviour changes with it.
+    - **Six do not move at all**: `Calculator`, `float`, `mouse`,
+      `simplest`, `sort` and `writebin` — they set a text mode of their
+      own or never reach the data area, so the byte they leave there is
+      the byte they left there before.
+  - **Three corrections the work itself made**, to the parent's own
+    sentences: **S5** still said "`13h` and every other" leaves the
+    geometry as it was — `13h` is a mode now, so the sentence names `07h`;
+    **S29** said the framebuffer is not in the recorded states and that the
+    runner's dump reaches the low 32 kilobytes — the dump covers the whole
+    megabyte (`PAGES = (1 << 20) / PAGE`), so the graphics page **is** in
+    the golden (`0_sample_vga_graphics`'s rectangle is at `A1960`); and the
+    out-of-scope section's entry about the graphics page in the recorded
+    states is gone for the same reason.
+  - **Where the recorded states live.** `re/extracted/app/goldens/`, one
+    file per program, **gitignored** (`.gitignore:8`) and never committed:
+    they are this project's own local gold, the gate writes them when the
+    file is absent, and the unit deleted the ones that moved and let the
+    gate record them again. The gate reports "85 examples, 85 matched, 0
+    changed" afterwards, and the goldens carry the mode byte and the
+    framebuffer's pixels ✓ — `pixel.asm`'s `AX` is `000F`, the colour it
+    wrote and read back, and `0_sample_vga_graphics`'s rectangle is at
+    `A1960`.
+  - **Two choices the implementer flagged and the parent took.** The mode
+    byte is written at boot with `03h` — the mode the machine's eighty
+    columns are — because the data area holds the machine's state from the
+    moment it starts (S4); **seventy-nine of the eighty-five goldens
+    move** for that reason, not only the three graphics programs, and the
+    byte has to be written for the text modes too, or a guest that leaves
+    `13h` would still get pixel answers (S26). And in a text mode the
+    pixel read **does not answer at all** (`AL` is left as it was), while a
+    read outside the framebuffer in the graphics mode answers zero — the
+    distinction S26 draws.
 
 - **L9 (2026-11-25).** The next unit is the graphics modes, and its three
   decisions are the maintainer's.
@@ -573,10 +775,8 @@ registers with no state of its own.
     `:403-405`).
   - **What the unit does not do** (the out-of-scope section, rewritten):
     the IBM's `AH = 0Fh` mode read-back, which the reference does not
-    document; the IBM's XOR clause, which the reference does not mention and
-    which the mode's own 256 colours would not apply to anyway; and the
-    graphics page in the recorded states, because the runner's dump reaches
-    the low 32 kilobytes and not `A0000`.
+    document; and the IBM's XOR clause, which the reference does not mention
+    and which the mode's own 256 colours would not apply to anyway.
 
 - **L8 (2026-11-25).** The next unit is chosen and the construction
   pauses.
