@@ -692,7 +692,9 @@ fn assembly_error(path: &str, error: &Error) -> String {
             Error::Include { message }
             | Error::RecursiveMacro { message }
             | Error::JumpOutOfRange { message }
-            | Error::NoConvergence { message } => message.clone(),
+            | Error::NoConvergence { message }
+            | Error::Directive { message }
+            | Error::Build { message } => message.clone(),
             Error::UnknownInstruction { name } => format!("unknown instruction `{name}`"),
             Error::BadInitialiser { name, message } => {
                 format!("`{name}`: {message}")

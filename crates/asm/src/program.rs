@@ -46,6 +46,10 @@ pub enum Error {
     /// A register initialiser that is not a number, in the reference's own
     /// words.
     BadInitialiser { name: String, message: String },
+    /// A `#directive` the reference refuses, or a malformed `#mem=`.
+    Directive { message: String },
+    /// A build request the reference aborts, in its own words.
+    Build { message: String },
     /// Something went wrong on a line of the source.
     AtLine { line: usize, error: Box<Error> },
 }
@@ -136,6 +140,51 @@ impl Register {
     }
 }
 
+/// The output type a build directive asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Output {
+    /// `#make_com#`.
+    Com,
+    /// `#make_bin#`.
+    Bin,
+    /// `#make_boot#`.
+    Boot,
+    /// `#make_exe#`. The reference's DOS MZ header is not emitted yet; the
+    /// kind is recorded so the directive is not mistaken for an unknown one.
+    Exe,
+}
+
+/// Where a `#mem=` entry writes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemoryTarget {
+    /// A physical address, as `1000`.
+    Physical(u32),
+    /// A logical address, as `0100:FFFE`.
+    Logical { segment: u16, offset: u16 },
+}
+
+impl MemoryTarget {
+    /// The physical address the machine's memory sees.
+    #[must_use]
+    pub fn physical(self) -> u32 {
+        match self {
+            MemoryTarget::Physical(address) => address,
+            MemoryTarget::Logical { segment, offset } => {
+                (u32::from(segment) * 16 + u32::from(offset)) & 0x000F_FFFF
+            }
+        }
+    }
+}
+
+/// One `#mem=` entry: bytes written before the program starts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MemoryWrite {
+    /// The address the entry names.
+    pub target: MemoryTarget,
+    /// The bytes it writes.
+    pub bytes: Vec<u8>,
+}
+
 /// One line of the source, and where it landed.
 ///
 /// A line that produced no bytes - a comment, a directive, a label on a
@@ -164,8 +213,111 @@ pub struct Program {
     /// The state the program asks to start in, by the reference's own
     /// register initialisers.
     pub initial: Vec<(Register, u16)>,
+    /// The output type a `#make_*#` directive asks for, if one does.
+    pub output: Option<Output>,
+    /// The bytes `#mem=` asks to write before the program starts.
+    pub memory: Vec<MemoryWrite>,
     /// The lines that produced bytes, and where each of them landed.
     pub lines: Vec<SourceLine>,
+}
+
+impl Program {
+    /// The `.binf` load-state file the reference writes beside a `.bin` or
+    /// `.boot` binary, if this program asks for one.
+    ///
+    /// The lines are positional: load segment, load offset, the eight byte
+    /// registers, `DS ES SI DI BP CS IP SS SP`. An unspecified register
+    /// takes the reference's defaults: load segment `0100`, load offset
+    /// `0000`, the segments following the load segment, `IP` the load
+    /// offset, and the byte registers zero. A `#make_boot#` binary defaults
+    /// its load address to `0000:7C00h`. A `#mem=` line follows when the
+    /// source has memory writes. At most the last initialiser for a
+    /// register counts, as the reference's `.binf` holds one value per
+    /// register.
+    #[must_use]
+    pub fn binf(&self) -> Option<String> {
+        if matches!(self.output, Some(Output::Com | Output::Exe)) {
+            return None;
+        }
+        if self.output.is_none() && self.initial.is_empty() && self.memory.is_empty() {
+            return None;
+        }
+        let declared = |register: Register| {
+            self.initial
+                .iter()
+                .rev()
+                .find(|(named, _)| *named == register)
+                .map(|(_, value)| *value)
+        };
+        let boot = self.output == Some(Output::Boot);
+        let default_segment = if boot { 0x0000 } else { 0x0100 };
+        let default_offset = if boot { 0x7C00 } else { 0x0000 };
+        let load_segment = declared(Register::LoadSegment)
+            .or_else(|| declared(Register::Cs))
+            .unwrap_or(default_segment);
+        let load_offset = declared(Register::LoadOffset)
+            .or_else(|| declared(Register::Ip))
+            .unwrap_or(default_offset);
+        let cs = declared(Register::Cs).unwrap_or(load_segment);
+        let ip = declared(Register::Ip).unwrap_or(load_offset);
+        let ss = declared(Register::Ss).unwrap_or(load_segment);
+        let ds = declared(Register::Ds).unwrap_or(load_segment);
+        let es = declared(Register::Es).unwrap_or(ds);
+        let sp = declared(Register::Sp).unwrap_or(0xFFFE);
+        let byte = |register: Register| declared(register).unwrap_or(0) as u8;
+        let mut out = String::new();
+        let word = |out: &mut String, value: u16, label: &str| {
+            out.push_str(&format!("{value:04X}   ; {label}\n"));
+        };
+        word(&mut out, load_segment, "load segment.");
+        word(&mut out, load_offset, "load offset.");
+        for (register, label) in [
+            (Register::Al, "AL"),
+            (Register::Ah, "AH"),
+            (Register::Bl, "BL"),
+            (Register::Bh, "BH"),
+            (Register::Cl, "CL"),
+            (Register::Ch, "CH"),
+            (Register::Dl, "DL"),
+            (Register::Dh, "DH"),
+        ] {
+            out.push_str(&format!("{:02X}     ;   {label}\n", byte(register)));
+        }
+        for (value, label) in [
+            (ds, "DS"),
+            (es, "ES"),
+            (declared(Register::Si).unwrap_or(0), "SI"),
+            (declared(Register::Di).unwrap_or(0), "DI"),
+            (declared(Register::Bp).unwrap_or(0), "BP"),
+            (cs, "CS"),
+            (ip, "IP"),
+            (ss, "SS"),
+            (sp, "SP"),
+        ] {
+            word(&mut out, value, label);
+        }
+        if !self.memory.is_empty() {
+            out.push('\n');
+            let entries: Vec<String> = self
+                .memory
+                .iter()
+                .map(|write| {
+                    let address = match write.target {
+                        MemoryTarget::Physical(address) => format!("{address:04X}"),
+                        MemoryTarget::Logical { segment, offset } => {
+                            format!("{segment:04X}:{offset:04X}")
+                        }
+                    };
+                    let data: String = write.bytes.iter().map(|b| format!("{b:02X}")).collect();
+                    format!("{address},{data}")
+                })
+                .collect();
+            out.push_str("MEM=");
+            out.push_str(&entries.join("-"));
+            out.push('\n');
+        }
+        Some(out)
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -178,7 +330,9 @@ impl std::fmt::Display for Error {
             Error::RecursiveMacro { message }
             | Error::JumpOutOfRange { message }
             | Error::NoConvergence { message }
-            | Error::Include { message } => f.write_str(message),
+            | Error::Include { message }
+            | Error::Directive { message }
+            | Error::Build { message } => f.write_str(message),
             Error::BadInitialiser { name, message } => write!(f, "`{name}`: {message}"),
             Error::AtLine { line, error } => write!(f, "line {line}: {error}"),
         }
@@ -230,10 +384,10 @@ pub fn assemble_program(source: &str) -> Result<Program, Error> {
         .filter(|(_, raw)| !raw.trim().is_empty())
         .collect();
     let source_lines = expand_macros(source_lines, &macros)?;
-    // The register initialisers are not code - they are the state the
-    // program asks to start in - and they are read before the lines that
-    // are not code are dropped.
-    let initial = initial_of(&source_lines)?;
+    // The build directives are not code - they are the state and the output
+    // the program asks for - and they are read before the lines that are
+    // not code are dropped.
+    let directives = directives_of(&source_lines)?;
     // The labels come after the macros are expanded: the body of a macro
     // carries labels of its own, and the reference's own examples write
     // them without a colon.
@@ -300,7 +454,9 @@ pub fn assemble_program(source: &str) -> Result<Program, Error> {
         origin,
         bytes: Vec::new(),
         names: names.clone(),
-        initial,
+        initial: directives.initial,
+        output: directives.output,
+        memory: directives.memory,
         lines: Vec::new(),
     };
     let mut address = origin;
@@ -352,7 +508,30 @@ pub fn assemble_program(source: &str) -> Result<Program, Error> {
             }
         }
     }
+    validate_build(&program, &segments)?;
     Ok(program)
+}
+
+/// The output type guards the reference aborts on.
+fn validate_build(program: &Program, segments: &[String]) -> Result<(), Error> {
+    let message = match program.output {
+        Some(Output::Com) if program.origin != 0x0100 => {
+            "COM file not built, aborted - ORG 100h not found!"
+        }
+        Some(Output::Com) if segments.iter().any(|name| name == "stack") => {
+            "Cannot generate a COM file. Remove the stack segment."
+        }
+        Some(Output::Boot) if program.origin != 0x7C00 => {
+            "boot record file not built, aborted - \"org 7c00h\" not found!"
+        }
+        Some(Output::Exe) if program.origin == 0x0100 => {
+            "EXE file not built, aborted - ORG 100h found!"
+        }
+        _ => return Ok(()),
+    };
+    Err(Error::Build {
+        message: message.to_string(),
+    })
 }
 
 /// Assemble a file, with the includes it names.
@@ -560,47 +739,168 @@ fn known_names(macros: &[Macro]) -> Vec<String> {
     names
 }
 
-/// The state the program's own directives ask for.
+/// The state and the build the program's own directives ask for.
 ///
 /// The reference writes the register initialisers as `#cs=1234#` and the
 /// rest, and it writes them into the `.binf` file beside the binary. The
 /// values are hex: that file's own words are all hex, and the reference's
 /// own example writes `#cs=1234#` with no suffix at all.
 ///
-/// The other directives the reference writes - `#make_bin#`, `#mem=...#`
-/// and the rest - say nothing about the registers, and they say nothing
-/// here either: they are the build directives, and this assembler does not
-/// build files yet.
-fn initial_of(lines: &[(usize, String)]) -> Result<Vec<(Register, u16)>, Error> {
+/// The build directives are `#make_bin#`, `#make_com#`, `#make_boot#`,
+/// `#make_exe#` and `#mem=...#`; `#start=...#` names a device the reference
+/// launches and `#fasm#`/`#masm#` select its other assembler, so those are
+/// accepted and say nothing to the bytes. Any other `#directive` is refused
+/// in the reference's own words.
+#[derive(Default)]
+struct Directives {
+    initial: Vec<(Register, u16)>,
+    output: Option<Output>,
+    memory: Vec<MemoryWrite>,
+}
+
+/// The body of a `#directive#` line, cut before its closing `#` or a
+/// trailing comment.
+fn hash_body(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix('#')?;
+    let end = rest.find(['#', ';']).unwrap_or(rest.len());
+    Some(rest[..end].trim().to_string())
+}
+
+/// The pair of byte registers a word register name stands for.
+fn word_register(name: &str) -> Option<(Register, Register)> {
+    Some(match name {
+        "ax" => (Register::Al, Register::Ah),
+        "bx" => (Register::Bl, Register::Bh),
+        "cx" => (Register::Cl, Register::Ch),
+        "dx" => (Register::Dl, Register::Dh),
+        _ => return None,
+    })
+}
+
+/// A hex value with the optional `h` suffix, as the initialisers write it.
+fn initialiser_value(text: &str, name: &str, number: usize) -> Result<u16, Error> {
+    let hex = text.trim_end_matches(['h', 'H']);
+    u16::from_str_radix(hex, 16).map_err(|_| Error::AtLine {
+        line: number,
+        error: Box::new(Error::BadInitialiser {
+            name: name.to_string(),
+            message: format!("cannot convert to 16 bit value: {text}"),
+        }),
+    })
+}
+
+/// A directive the reference refuses.
+fn directive_error(number: usize, message: String) -> Error {
+    Error::AtLine {
+        line: number,
+        error: Box::new(Error::Directive { message }),
+    }
+}
+
+/// One hex number, with the digit count the form allows.
+fn parse_hex_digits(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
+/// One `#mem=` entry's address: physical or `segment:offset`, in hex.
+fn parse_memory_target(text: &str) -> Option<MemoryTarget> {
+    let text = text.trim();
+    if let Some((segment, offset)) = text.split_once(':') {
+        let segment = u16::try_from(parse_hex_digits(segment.trim())?).ok()?;
+        let offset = u16::try_from(parse_hex_digits(offset.trim())?).ok()?;
+        return Some(MemoryTarget::Logical { segment, offset });
+    }
+    let address = parse_hex_digits(text)?;
+    (address <= 0x000F_FFFF).then_some(MemoryTarget::Physical(address))
+}
+
+/// The `#mem=` entries, separated by `-`, each `address,bytestring`.
+fn parse_memory(value: &str, number: usize) -> Result<Vec<MemoryWrite>, Error> {
     let mut out = Vec::new();
-    for (number, raw) in lines {
-        let code = raw.trim();
-        if !code.starts_with('#') {
-            continue;
+    for entry in value.split('-') {
+        let entry = entry.trim();
+        let wrong = || directive_error(number, format!("wrong record for MEM=...: {entry}"));
+        let (address, bytes) = entry.split_once(',').ok_or_else(wrong)?;
+        let target = parse_memory_target(address).ok_or_else(wrong)?;
+        let clean: String = bytes.chars().filter(|c| !c.is_whitespace()).collect();
+        if clean.is_empty() || !clean.len().is_multiple_of(2) {
+            return Err(wrong());
         }
-        let Some((name, value)) = code[1..].split_once('=') else {
-            continue;
-        };
-        let Some(register) = Register::from_name(name) else {
-            continue;
-        };
-        // The value ends at the `#` that closes the directive, and a
-        // comment may follow it: the reference's own `robot.asm` writes
-        // `#ss = 500#    ; stack`.
-        let text = value.split(['#', ';']).next().unwrap_or("").trim();
-        let hex = text.trim_end_matches(['h', 'H']);
-        let Ok(value) = u16::from_str_radix(hex, 16) else {
-            return Err(Error::AtLine {
-                line: *number,
-                error: Box::new(Error::BadInitialiser {
-                    name: name.trim().to_string(),
-                    message: format!("cannot convert to 16 bit value: {text}"),
-                }),
-            });
-        };
-        out.push((register, value));
+        let mut parsed = Vec::with_capacity(clean.len() / 2);
+        for pair in clean.as_bytes().chunks(2) {
+            let pair = std::str::from_utf8(pair).map_err(|_| wrong())?;
+            let byte = u8::from_str_radix(pair, 16).map_err(|_| wrong())?;
+            parsed.push(byte);
+        }
+        out.push(MemoryWrite {
+            target,
+            bytes: parsed,
+        });
+    }
+    if out.is_empty() {
+        return Err(directive_error(
+            number,
+            format!("wrong record for MEM=...: {value}"),
+        ));
     }
     Ok(out)
+}
+
+/// Read every `#directive` line of the source.
+fn directives_of(lines: &[(usize, String)]) -> Result<Directives, Error> {
+    let mut out = Directives::default();
+    for (number, raw) in lines {
+        let Some(body) = hash_body(raw) else {
+            continue;
+        };
+        let (name, value) = match body.split_once('=') {
+            Some((name, value)) => (name.trim().to_ascii_lowercase(), Some(value.trim())),
+            None => (body.trim().to_ascii_lowercase(), None),
+        };
+        let unknown = || {
+            directive_error(
+                *number,
+                format!("wrong assembler directive: {}", body.trim()),
+            )
+        };
+        match (name.as_str(), value) {
+            ("make_bin", None) => set_output(&mut out.output, Output::Bin),
+            ("make_com", None) => set_output(&mut out.output, Output::Com),
+            ("make_boot", None) => set_output(&mut out.output, Output::Boot),
+            ("make_exe", None) => set_output(&mut out.output, Output::Exe),
+            ("fasm" | "masm", None) => {}
+            ("start", Some(start)) if !start.is_empty() => {}
+            ("mem", Some(memory)) => out.memory.extend(parse_memory(memory, *number)?),
+            (_, Some(value)) => {
+                let Some(value) = (!value.is_empty()).then_some(value) else {
+                    return Err(unknown());
+                };
+                if let Some(register) = Register::from_name(&name) {
+                    let parsed = initialiser_value(value, &name, *number)?;
+                    out.initial.push((register, parsed));
+                } else if let Some((low, high)) = word_register(&name) {
+                    let parsed = initialiser_value(value, &name, *number)?;
+                    out.initial.push((low, u16::from(parsed as u8)));
+                    out.initial.push((high, parsed >> 8));
+                } else {
+                    return Err(unknown());
+                }
+            }
+            _ => return Err(unknown()),
+        }
+    }
+    Ok(out)
+}
+
+/// The first output type directive wins, as the reference's own message says.
+fn set_output(slot: &mut Option<Output>, output: Output) {
+    if slot.is_none() {
+        *slot = Some(output);
+    }
 }
 
 /// Give a leading name a colon, when the name is a label and not an
