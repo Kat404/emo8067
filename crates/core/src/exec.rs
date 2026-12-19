@@ -1872,11 +1872,12 @@ fn mul_group(cpu: &mut crate::Cpu, opcode: u8) -> Result<(), ExecError> {
         // ---- signed divide
         (8, 7) => {
             let divisor = operand as u8 as i8;
-            if divisor == 0 {
+            // `checked_div` covers the zero divisor and the one overflow
+            // Rust's signed division panics on: `i16::MIN / -1`.
+            let Some(quotient) = (ax as i16).checked_div(i16::from(divisor)) else {
                 divide_error(cpu);
                 return Ok(());
-            }
-            let quotient = (ax as i16) / i16::from(divisor);
+            };
             // The quotient has to fit in **seven** bits, not eight. The manual
             // says "larger than 7 bits" and the chip agrees: `idiv` with
             // `AX = 3354h` and a divisor of `9Ah` (-102) gives `-128h`, and the
@@ -1893,12 +1894,13 @@ fn mul_group(cpu: &mut crate::Cpu, opcode: u8) -> Result<(), ExecError> {
         }
         (16, 7) => {
             let divisor = operand as i16;
-            if divisor == 0 {
+            let dividend = ((u32::from(dx) << 16) | u32::from(ax)) as i32;
+            // `checked_div` covers the zero divisor and the one overflow
+            // Rust's signed division panics on: `i32::MIN / -1`.
+            let Some(quotient) = dividend.checked_div(i32::from(divisor)) else {
                 divide_error(cpu);
                 return Ok(());
-            }
-            let dividend = ((u32::from(dx) << 16) | u32::from(ax)) as i32;
-            let quotient = dividend / i32::from(divisor);
+            };
             // The same seven-bit rule as the byte form, one width up: the
             // quotient must fit in **fifteen** bits, so `-32768h` faults even
             // though it fits in a signed word. No capture covers the word

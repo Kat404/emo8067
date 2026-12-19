@@ -3420,6 +3420,45 @@ fn idiv_r_m16_still_computes_the_largest_negative_quotient_that_fits() {
     assert_eq!(c.regs.word(Reg16::Dx), 0x0000, "and no remainder");
 }
 
+/// The byte form takes the divide error when the dividend is `i16::MIN` and
+/// the divisor is `-1`, instead of panicking in Rust's signed division.
+#[test]
+fn idiv_r_m8_takes_the_divide_error_when_the_dividend_is_i16_min_and_the_divisor_is_minus_one() {
+    let mut c = cpu(&[0xF6, 0xF9]); // IDIV CL
+    stack_grows_down(&c);
+    c.regs.flags.set(IF, true);
+    c.mem.write_u16(0x0000, 0x0000, 0x0400);
+    c.mem.write_u16(0x0000, 0x0002, 0x0500);
+    c.regs.set_word(Reg16::Ax, 0x8000); // -32768
+    c.regs.set_byte(Reg8::Cl, 0xFF); // -1
+    c.step().unwrap();
+
+    assert_eq!(c.stop_reason, StopReason::Interrupt(0));
+    assert_eq!(c.regs.segment(Seg::Cs), 0x0500);
+    assert_eq!(c.regs.ip, 0x0400);
+    assert_eq!(c.regs.word(Reg16::Sp), 0x0100 - 6, "FLAGS, CS, IP pushed");
+}
+
+/// The word form takes the same divide error when the dividend is `i32::MIN`
+/// and the divisor is `-1`, instead of panicking in Rust's signed division.
+#[test]
+fn idiv_r_m16_takes_the_divide_error_when_the_dividend_is_i32_min_and_the_divisor_is_minus_one() {
+    let mut c = cpu(&[0xF7, 0xFB]); // IDIV BX
+    stack_grows_down(&c);
+    c.regs.flags.set(IF, true);
+    c.mem.write_u16(0x0000, 0x0000, 0x0400);
+    c.mem.write_u16(0x0000, 0x0002, 0x0500);
+    c.regs.set_word(Reg16::Dx, 0x8000);
+    c.regs.set_word(Reg16::Ax, 0x0000); // i32::MIN
+    c.regs.set_word(Reg16::Bx, 0xFFFF); // -1
+    c.step().unwrap();
+
+    assert_eq!(c.stop_reason, StopReason::Interrupt(0));
+    assert_eq!(c.regs.segment(Seg::Cs), 0x0500);
+    assert_eq!(c.regs.ip, 0x0400);
+    assert_eq!(c.regs.word(Reg16::Sp), 0x0100 - 6, "FLAGS, CS, IP pushed");
+}
+
 /// The same rule reaches the `FF /6` push, where the stack pointer is the
 /// register operand: `FF F4` is `PUSH SP` in the `FF` group.
 ///
