@@ -42,10 +42,10 @@ reviews:
   # The corpus of the reference implementation and the research notes are
   # not this project's code: a review of them is noise.
   path_filters:
-    - "re/**"
-    - "odd/research/**"
-    - "target/**"
-    - "**/*.lock"
+    - "!re/**"
+    - "!odd/research/**"
+    - "!target/**"
+    - "!**/*.lock"
 
   path_instructions:
     - path: "**/*.rs"
@@ -110,15 +110,11 @@ reviews:
       enabled: false
     phpstan:
       enabled: false
-    psalm:
-      enabled: false
-    php_codesniffer:
+    phpcs:
       enabled: false
     phpmd:
       enabled: false
     golangci-lint:
-      enabled: false
-    revive:
       enabled: false
     eslint:
       enabled: false
@@ -130,7 +126,7 @@ reviews:
       enabled: false
     sqlfluff:
       enabled: false
-    prisma:
+    prismaLint:
       enabled: false
     pylint:
       enabled: false
@@ -167,7 +163,6 @@ chat:
   auto_reply: true
 
 knowledge_base:
-  opt_out: false
   web_search:
     enabled: true
   code_guidelines:

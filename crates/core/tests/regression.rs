@@ -3380,6 +3380,85 @@ fn idiv_r_m8_still_computes_a_quotient_that_fits() {
     assert_eq!(c.regs.byte(Reg8::Ah), 0x00, "and no remainder");
 }
 
+/// The quotient of `IDIV r/m16` has to fit in fifteen bits, so `-32768h`
+/// takes the type 0 interrupt even though it fits in a signed word.
+///
+/// No capture covers the word form; the rule comes from the chip's division
+/// microcode (Shirriff, *Reverse-engineering the division microcode in the
+/// Intel 8086 processor*, note 7, from Jenner's disassembly): signed division
+/// converts both operands to positive values, divides unsigned, and rejects
+/// any quotient whose top bit is set, which keeps the result in
+/// `-32767..32767`.
+#[test]
+fn idiv_r_m16_takes_the_divide_error_when_the_quotient_does_not_fit_in_fifteen_bits() {
+    let mut c = cpu(&[0xF7, 0xFB]); // IDIV BX
+    stack_grows_down(&c);
+    c.regs.flags.set(IF, true);
+    c.mem.write_u16(0x0000, 0x0000, 0x0400);
+    c.mem.write_u16(0x0000, 0x0002, 0x0500);
+    c.regs.set_word(Reg16::Dx, 0xFFFF);
+    c.regs.set_word(Reg16::Ax, 0x8000); // -32768
+    c.regs.set_word(Reg16::Bx, 0x0001);
+    c.step().unwrap();
+
+    assert_eq!(c.stop_reason, StopReason::Interrupt(0));
+    assert_eq!(c.regs.segment(Seg::Cs), 0x0500);
+    assert_eq!(c.regs.ip, 0x0400);
+    assert_eq!(c.regs.word(Reg16::Sp), 0x0100 - 6, "FLAGS, CS, IP pushed");
+}
+
+/// The largest negative quotient that fits in fifteen bits still comes out.
+#[test]
+fn idiv_r_m16_still_computes_the_largest_negative_quotient_that_fits() {
+    let mut c = cpu(&[0xF7, 0xFB]); // IDIV BX
+    c.regs.set_word(Reg16::Dx, 0xFFFF);
+    c.regs.set_word(Reg16::Ax, 0x8001); // -32767
+    c.regs.set_word(Reg16::Bx, 0x0001);
+    c.step().unwrap();
+
+    assert_eq!(c.regs.word(Reg16::Ax), 0x8001, "-32767 / 1");
+    assert_eq!(c.regs.word(Reg16::Dx), 0x0000, "and no remainder");
+}
+
+/// The byte form takes the divide error when the dividend is `i16::MIN` and
+/// the divisor is `-1`, instead of panicking in Rust's signed division.
+#[test]
+fn idiv_r_m8_takes_the_divide_error_when_the_dividend_is_i16_min_and_the_divisor_is_minus_one() {
+    let mut c = cpu(&[0xF6, 0xF9]); // IDIV CL
+    stack_grows_down(&c);
+    c.regs.flags.set(IF, true);
+    c.mem.write_u16(0x0000, 0x0000, 0x0400);
+    c.mem.write_u16(0x0000, 0x0002, 0x0500);
+    c.regs.set_word(Reg16::Ax, 0x8000); // -32768
+    c.regs.set_byte(Reg8::Cl, 0xFF); // -1
+    c.step().unwrap();
+
+    assert_eq!(c.stop_reason, StopReason::Interrupt(0));
+    assert_eq!(c.regs.segment(Seg::Cs), 0x0500);
+    assert_eq!(c.regs.ip, 0x0400);
+    assert_eq!(c.regs.word(Reg16::Sp), 0x0100 - 6, "FLAGS, CS, IP pushed");
+}
+
+/// The word form takes the same divide error when the dividend is `i32::MIN`
+/// and the divisor is `-1`, instead of panicking in Rust's signed division.
+#[test]
+fn idiv_r_m16_takes_the_divide_error_when_the_dividend_is_i32_min_and_the_divisor_is_minus_one() {
+    let mut c = cpu(&[0xF7, 0xFB]); // IDIV BX
+    stack_grows_down(&c);
+    c.regs.flags.set(IF, true);
+    c.mem.write_u16(0x0000, 0x0000, 0x0400);
+    c.mem.write_u16(0x0000, 0x0002, 0x0500);
+    c.regs.set_word(Reg16::Dx, 0x8000);
+    c.regs.set_word(Reg16::Ax, 0x0000); // i32::MIN
+    c.regs.set_word(Reg16::Bx, 0xFFFF); // -1
+    c.step().unwrap();
+
+    assert_eq!(c.stop_reason, StopReason::Interrupt(0));
+    assert_eq!(c.regs.segment(Seg::Cs), 0x0500);
+    assert_eq!(c.regs.ip, 0x0400);
+    assert_eq!(c.regs.word(Reg16::Sp), 0x0100 - 6, "FLAGS, CS, IP pushed");
+}
+
 /// The same rule reaches the `FF /6` push, where the stack pointer is the
 /// register operand: `FF F4` is `PUSH SP` in the `FF` group.
 ///
