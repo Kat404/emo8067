@@ -921,13 +921,15 @@ wins, so a device that writes a port byte does not reach the program.
     which holds the 6845's base port. **See "Where the 2026-11-25 work is"
     above.**
     T12 a fondo, the eighty-five examples run with their own baseline pinned;
-    the assembler's build directives (`#make_bin#`, `#make_com#`,
-    `#mem=...#` and the `.binf` file itself), which are not written yet;
-    an unknown `#directive=`, which the reference refuses and this
-    ignores; the two load models (the headless runner's and the debugger
-    crate's loader), which agree today and should be one; and `#MEM=`,
-    the memory the reference's `.binf` file can carry, which both
-    frontends ignore.
+    the two load models (the headless runner's and the debugger crate's
+    loader), which agree today and should be one; and `#MEM=`, the memory
+    the reference's `.binf` file can carry, which both frontends ignore.
+    The assembler now parses the build directives (`#make_bin#`,
+    `#make_com#`, `#make_boot#`, `#make_exe#`, `#mem=…#`), refuses an
+    unknown `#directive=` with the reference's `wrong assembler
+    directive:`, and `Program::binf()` renders the positional `.binf`
+    content; its `#make_exe#` MZ header and the `.binf` file writer in a
+    build command are still open (`odd/tasks/assembler.md` T8, L11).
 
 ## Files worth reading first
 

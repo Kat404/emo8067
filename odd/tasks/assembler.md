@@ -246,6 +246,26 @@ checked against.
   produce the bytes to compare against. The gate is therefore "they
   assemble", and the byte-for-byte comparison waits for a way to run the
   reference.
+- **T8** — **DONE, the build directives and the `.binf` content.** The
+  assembler reads `#make_bin#`, `#make_com#`, `#make_boot#`, `#make_exe#`,
+  `#mem=…#` and the register initialisers (including the `#AX`/`#BX`/
+  `#CX`/`#DX` word forms the reference's template uses), accepts
+  `#start=…#`, `#fasm#` and `#masm#` as directives that say nothing to the
+  bytes, and refuses any unknown `#directive` with the reference's own
+  `wrong assembler directive:` message. `Program` carries the output kind,
+  the register initialisers and the parsed `#mem` writes; `Program::binf`
+  renders the positional 19-line load-state file and its `MEM=` line.
+  The output guards are the reference's: `#make_com#` needs `ORG 100h` and no
+  stack segment,
+  `#make_boot#` needs `ORG 7C00h` and defaults its load address to
+  `0000:7C00h`, and `#make_exe#` refuses `ORG 100h`. `#make_exe#` is
+  recorded but its DOS MZ header is not emitted yet; `#mem=` is parsed and
+  written to the `.binf` but the frontends do not apply it to memory yet;
+  no CLI command writes the `.binf` file because there is no build command
+  in this tree, and output auto-selection (an `ORG 100h` turning into COM on
+  its own) is not wired; only an explicit `#make_*#` sets the output. **Tests**: `crates/asm/tests/build_directives.rs` (12
+  tests). **Evidence**: `cargo nextest run --workspace` 1071 of 1071,
+  fmt and clippy clean; the 85-example gate still assembles all examples.
 
 ## Log
 - **L9 (2026-10-21).** S9 verified against the reference's own words, and
@@ -588,3 +608,21 @@ checked against.
   and `self_modifying_code.asm`'s own `es:[40h]`, whose patched address
   moves by the extra byte. Their behaviour changed because the override is
   honoured now, which is what the reference does.
+
+- **L11 (2026-12-19).** T8, the build directives. `crates/asm/src/program.rs`
+  now parses the `#…` lines in one place (`directives_of`) instead of
+  ignoring every line without a register name. `Program` gains `output`,
+  `memory` and `binf()`. The `#mem=` form follows `compiler.txt` and
+  `default.binf`: physical `nnnn` or logical `nnnn:nnnn`, hex bytes with
+  whitespace ignored, entries separated by `-`. The `.binf` writer follows
+  `default.binf`'s positional order of 19 lines and appends `MEM=` when
+  there are writes. Defaults are the documented ones plus the project's
+  existing `SP=FFFE`; the first output directive wins (the reference's
+  `first output type directive` message). The reference's guards are
+  implemented with its own words. `#make_exe#` is recognised and recorded
+  only; its MZ header and the frontends' application of `#MEM=` remain
+  open, as does writing the `.binf` from an actual build command (none
+  exists yet). Evidence: 12 new tests in `crates/asm/tests/build_directives.rs`,
+  1071 of 1071 workspace tests, fmt and clippy clean, and the 85 examples
+  still assemble. A `#start=…#` directive is accepted and ignored; it
+  names a reference device this tree does not run.
