@@ -319,3 +319,20 @@ initial list plus the bytes the chip wrote. Nothing has to be inferred.
     old rule), the three family pins in
     `crates/core/tests/hardware_full.rs`, and the gate's own output: 36
     divergences before, 0 after.
+
+- **L18 (2026-12-19) — `IDIV r/m16`'s `-32768h` quotient is closed, by the
+  microcode rather than the captures.** The capture set cannot decide the
+  word form: no `F7.7` capture has `DX = FFFFh`, so no dividend produces a
+  quotient of `-32768h`. The chip's division microcode does (Ken Shirriff,
+  *Reverse-engineering the division microcode in the Intel 8086 processor*,
+  note 7, from Andrew Jenner's 8086 microcode disassembly): signed division
+  negates both operands, divides unsigned, and `POSTIDIV` rejects a quotient
+  whose top bit is set. The word quotient is therefore restricted to
+  `-32767..32767`, and `-32768h` takes the type 0 interrupt even though it
+  fits in a signed word. The emulator now applies the fifteen-bit rule in
+  `mul_group()` (`crates/core/src/exec.rs`); the tests are in
+  `crates/core/tests/regression.rs`:
+  `idiv_r_m16_takes_the_divide_error_when_the_quotient_does_not_fit_in_fifteen_bits`
+  (RED before the change) and
+  `idiv_r_m16_still_computes_the_largest_negative_quotient_that_fits`.
+  `odd/research/documentation-guide.md` §2.6 records the rule.

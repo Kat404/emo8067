@@ -1899,7 +1899,14 @@ fn mul_group(cpu: &mut crate::Cpu, opcode: u8) -> Result<(), ExecError> {
             }
             let dividend = ((u32::from(dx) << 16) | u32::from(ax)) as i32;
             let quotient = dividend / i32::from(divisor);
-            if !(-32768..=32767).contains(&quotient) {
+            // The same seven-bit rule as the byte form, one width up: the
+            // quotient must fit in **fifteen** bits, so `-32768h` faults even
+            // though it fits in a signed word. No capture covers the word
+            // form; the microcode does (Shirriff, "Reverse-engineering the
+            // division microcode in the Intel 8086 processor", note 7, from
+            // Jenner's disassembly): signed division negates both operands,
+            // divides unsigned, and rejects a quotient whose top bit is set.
+            if !(-32767..=32767).contains(&quotient) {
                 divide_error(cpu);
                 return Ok(());
             }

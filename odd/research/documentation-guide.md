@@ -664,15 +664,21 @@ page or segment boundary either.
   (PDF p. 50).
 - `INTO` generates a **type 4** interrupt if and only if OF is set [1].
 - The CPU generates a **type 0** interrupt immediately after a `DIV` or `IDIV`
-  whose quotient does not fit in the destination [1]. **For `IDIV r/m8` the
+  whose quotient does not fit in the destination [1]. **For `IDIV` the
   chip is stricter than that print**: the **magnitude** of the quotient
-  has to fit in seven bits, so a quotient of `-128h` takes the interrupt even
-  though it fits in the signed byte the quotient goes to. The captures from a real P80C86A-2
-  decide it — `idiv` with `AX = 3354h` and a divisor of `9Ah` (-102) gives
+  has to fit in seven bits for the byte form and fifteen for the word form,
+  so a quotient of `-128h` or `-32768h` takes the interrupt even though it
+  fits in the signed destination. The captures from a real P80C86A-2 decide
+  the byte form — `idiv` with `AX = 3354h` and a divisor of `9Ah` (-102) gives
   `-128h` and the chip faults (test hash `2bf85c12cc23051f`) — and the print
-  is an erratum for the byte form. **The word form is not covered by any
-  capture**: no capture in the set has a dividend that can produce a quotient
-  of `-32768h`, so `IDIV r/m16` still follows the print.
+  is an erratum. **The word form is not covered by any capture**: no capture
+  in the set has a dividend that can produce a quotient of `-32768h`. The
+  chip's division microcode decides it instead (Shirriff,
+  *Reverse-engineering the division microcode in the Intel 8086 processor*,
+  <https://www.righto.com/2023/04/reverse-engineering-8086-divide-microcode.html>,
+  note 7, from Jenner's disassembly): signed division negates both operands,
+  divides unsigned, and rejects a quotient whose top bit is set, which keeps
+  the word quotient in `-32767..32767`. So `IDIV r/m16` faults on `-32768h`.
 - NMI is **type 2** and needs no type code from the bus; it cannot be disabled
   [1][2].
 - Maskable interrupts go through two `INTA` bus cycles; IF is cleared while the
