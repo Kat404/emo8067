@@ -1,1 +1,12 @@
 namespace emo8067.core
+
+/// Why the CPU stopped.
+@derive(Copy, Eq, Show)
+pub enum StopReason {
+    /// Running, or stopped because a step budget was exhausted.
+    None
+    /// `HLT` executed with `IF=1`. Resumes on an interrupt.
+    Halted
+    /// An interrupt vector was taken; the payload is its number.
+    Interrupt(u8)
+}

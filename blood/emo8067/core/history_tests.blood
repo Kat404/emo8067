@@ -1,0 +1,82 @@
+namespace emo8067.core
+
+priv fn undo(writes: u64) -> Undo {
+    let w: Vec<(u32, u8)> = []
+    let i = 0u64
+    while i < writes {
+        w.push((i.to_u32(), 0u8))
+        i += 1u64
+    }
+    Undo {
+        regs: Registers.new()
+        writes: w
+        halted: false
+        stop_reason: StopReason.None
+        call_depth: 0
+        counted: true
+    }
+}
+
+test "a journal with zero limit is off" {
+    let h = History.new(0)
+    assert !h.is_enabled()
+    h.push(undo(0))
+    assert h.len() == 0 && h.is_empty()
+    assert h.pop() is .None
+}
+
+test "a journal keeps its limit and drops the oldest" {
+    let h = History.new(2)
+    assert h.is_enabled()
+    h.push(undo(1))
+    h.push(undo(1))
+    h.push(undo(1))
+    assert h.len() == 2
+    assert h.writes() == 2
+}
+
+test "pop gives the newest undo back" {
+    let h = History.new(2)
+    let first = undo(0)
+    first.counted = true
+    h.push(first)
+    let second = undo(1)
+    second.counted = false
+    h.push(second)
+    match h.pop() {
+        .Some(got) => assert !got.counted && got.writes.len() == 1,
+        .None => assert false,
+    }
+    match h.pop() {
+        .Some(got) => assert got.counted && got.writes.len() == 0,
+        .None => assert false,
+    }
+    assert h.pop() is .None
+}
+
+test "the write budget discards old records" {
+    let h = History.new(2)
+    h.push(undo(MAXIMUM_WRITES))
+    assert !h.is_discarded()
+    h.push(undo(1))
+    assert h.is_discarded()
+    assert h.writes() <= MAXIMUM_WRITES
+    assert h.len() == 1
+}
+
+test "a host write discards the journal" {
+    let h = History.new(2)
+    h.push(undo(0))
+    h.discard_by_a_host_write()
+    assert h.len() == 0 && h.writes() == 0
+    assert h.discarded_by_a_host_write()
+    assert h.pop() is .None
+}
+
+test "marking broken clears the journal and refuses pops" {
+    let h = History.new(2)
+    h.push(undo(0))
+    h.mark_broken()
+    assert h.is_broken() && h.len() == 0 && h.writes() == 0
+    assert h.pop() is .None
+}
