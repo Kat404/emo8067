@@ -828,14 +828,14 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
 ///
 /// The service signature is `needs { std.sys.Fs }` and paths are plain
 /// `str`: the reference API takes host `Path`/`PathBuf`, which Blood does
-/// not spell in this in-memory assembler. `read_text` refuses malformed
-/// UTF-8, where the reference reads lossily.
+/// not spell in this in-memory assembler. Reads are lossy UTF-8, matching
+/// the reference.
 pub fn splice_includes(path: str, include_dirs: Vec<str>) -> Result<str, Error> needs { std.sys.Fs } {
     let outcome: Result<str, Error> = try {
-        .Ok(std.sys.Fs.read_text(path)?)
+        let bytes = std.sys.Fs.read(path)?
+        .Ok(std.text.from_utf8_lossy(bytes))
     } catch {
         std.sys.IoError { .. } => .Err(Error.Include { message: "file not found: ${path}" })
-        std.Malformed { .. } => .Err(Error.Include { message: "file not found: ${path}" })
     }
     let text = match outcome {
         .Ok(v) => v
@@ -879,10 +879,10 @@ priv fn splice_text(
             .None => return .Err(Error.Include { message: "file not found: ${requested}" })
         }
         let loaded: Result<str, Error> = try {
-            .Ok(std.sys.Fs.read_text(located)?)
+            let bytes = std.sys.Fs.read(located)?
+            .Ok(std.text.from_utf8_lossy(bytes))
         } catch {
             std.sys.IoError { .. } => .Err(Error.Include { message: "file not found: ${requested}" })
-            std.Malformed { .. } => .Err(Error.Include { message: "file not found: ${requested}" })
         }
         let included = match loaded {
             .Ok(v) => v
@@ -940,11 +940,9 @@ priv fn find_include(name: str, directory: str, include_dirs: Vec<str>) -> Optio
     }
     for candidate in candidates {
         let present: bool = try {
-            let _ignored = std.sys.Fs.read_text(candidate)?
-            true
+            std.sys.Fs.exists(candidate)?
         } catch {
             std.sys.IoError { .. } => false
-            std.Malformed { .. } => false
         }
         if present {
             return .Some(candidate.clone())

@@ -1,0 +1,55 @@
+namespace emo8067.asm.examples
+
+priv fn out_of_range(error: emo8067.asm.program.Error) -> Option<str> {
+    match error {
+        .AtLine { line: _, error: inner } => out_of_range(inner)
+        .JumpOutOfRange { message } => .Some(message.clone())
+        _ => .None
+    }
+}
+
+test "examples all assemble when the local gold is present" {
+    provide { std.sys.Host } {
+        let directory = "../re/extracted/app/examples"
+        let library = "../re/extracted/app/inc"
+        if !(std.sys.Fs.exists(directory) ?? false) || !(std.sys.Fs.exists(library) ?? false) {
+            return
+        }
+        let entries = std.sys.Fs.list(directory)?
+        let sources: Vec<str> = []
+        for entry in entries {
+            if entry.name.ends_with(".asm") {
+                sources.push(entry.name.clone())
+            }
+        }
+        sources.sort()
+        let failures: Vec<str> = []
+        for name in sources {
+            let path = std.path.join(directory, name.clone())
+            let text = match emo8067.asm.program.splice_includes(path, [library.clone()]) {
+                .Ok(t) => t,
+                .Err(_) => {
+                    failures.push("${name}: include failed")
+                    continue
+                }
+            }
+            match emo8067.asm.program.assemble_program(text) {
+                .Ok(_) => {}
+                .Err(err) => {
+                    let why = match out_of_range(err) {
+                        .Some(message) => message.clone()
+                        .None => "assemble failed"
+                    }
+                    failures.push("${name}: ${why}")
+                }
+            }
+        }
+        if failures.len() > 0 {
+            for failure in failures {
+                std.sys.Stdio.eprintln(failure)
+            }
+            assert false
+        }
+        assert failures.len() == 0
+    }
+}
