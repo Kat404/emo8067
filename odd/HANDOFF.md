@@ -15,10 +15,11 @@ a real open item, not a reminder.
 and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.25 pinned;
 `blood check`, `blood test --all-reaching`, `blood lint` and `blood build`
 are green on the six skeleton packages). The Rust crates remain the working
-product and oracle; no Rust source has been removed or ported yet. The
-maintainer accepted the Blood 0.0.25 platform risk; the plan's T2 (core
-foundation) is next. `main` also carries the published `Cargo.toml` manifest
-normalization (`173df79`).
+product and oracle; no Rust source has been removed or ported yet. T2 ported
+the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
+30 Blood tests green. The maintainer accepted the Blood 0.0.25 platform
+risk; the plan's T3 (core execution) is next. `main` also carries the
+published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
 
