@@ -22,10 +22,12 @@ the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
 `bb2afa3` completed the execution families, the 64-test exec suite and the
 19 journal probes; `0dc0b9c` replaced the bus stub with the real devices and
 the wire protocol; `a5333fa` ported the complete BIOS (28 tests) and
-`269785f` the Unix device socket server. T5 has `literals.blood`,
-`table.blood` with the generated 256-cell map, `line.blood`, `macros.blood`
-and `directives.blood` (`986d632`, `3e1a8e6`, `997c924`; 195 Blood tests
-green). The maintainer accepted the Blood 0.0.25 platform risk. `main` also carries the
+`269785f` the Unix device socket server. T5 is complete with
+`literals.blood`, `table.blood` plus the generated 256-cell map,
+`line.blood`, `macros.blood`, `directives.blood` and `program.blood`'s
+build directives/`.binf` (`986d632`, `3e1a8e6`, `997c924`, `2652f1a`,
+`df34376`; 203 Blood tests green). The maintainer accepted the Blood
+0.0.25 platform risk; T6 (assembler back half) is next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
