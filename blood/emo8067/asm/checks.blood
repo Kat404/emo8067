@@ -1,0 +1,280 @@
+namespace emo8067.asm.checks
+
+/// What kind of thing an operand is.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// An eight-bit register.
+    Register8
+    /// A sixteen-bit register.
+    Register16
+    /// A segment register.
+    Segment
+    /// The instruction pointer.
+    Ip
+    /// An address whose width the source did not say.
+    Address
+    /// An eight-bit address.
+    Address8
+    /// A sixteen-bit address.
+    Address16
+    /// An immediate value.
+    Immediate
+    /// A jump's target: a name, and not a value.
+    Target
+}
+
+/// The kind an operand is.
+pub fn kind_of(operand: emo8067.asm.operands.Operand) -> Kind {
+    match operand {
+        .Register(name) => {
+            if name == "AL" || name == "CL" || name == "DL" || name == "BL"
+                || name == "AH" || name == "CH" || name == "DH" || name == "BH"
+            {
+                Kind.Register8
+            } else if name == "AX" || name == "CX" || name == "DX" || name == "BX"
+                || name == "SP" || name == "BP" || name == "SI" || name == "DI"
+            {
+                Kind.Register16
+            } else if name == "CS" || name == "DS" || name == "ES" || name == "SS" {
+                Kind.Segment
+            } else if name == "IP" {
+                Kind.Ip
+            } else {
+                Kind.Register16
+            }
+        }
+        .Immediate(_) => Kind.Immediate,
+        .Memory(memory) => {
+            match memory.width {
+                .Some(.Byte) => Kind.Address8,
+                .Some(.Word) => Kind.Address16,
+                .None => Kind.Address,
+            }
+        }
+        .Relative(_) | .Name(_) | .Far(_, _) => Kind.Target,
+    }
+}
+
+/// Check the operands against the form that would encode them.
+///
+/// The form is the document's own, so the check knows what it wanted: an
+/// eight-bit register, a sixteen-bit address, an immediate, a segment.
+pub fn check(form: str, operands: [emo8067.asm.operands.Operand]) -> Result<(), str> {
+    let parts: Vec<str> = []
+    for raw in form.split(",") {
+        parts.push(raw.trim().clone())
+    }
+    if parts.len() != operands.len() {
+        return .Ok(())
+    }
+    if parts.len() == 0 {
+        return .Ok(())
+    }
+    // The first operand of a form that does not take one.
+    // A form that takes an immediate, or a place to jump to, is the only
+    // one whose first operand may be one.
+    if !(parts[0] == "i8"
+        || parts[0] == "i16"
+        || parts[0] == "1"
+        || parts[0] == "3"
+        || parts[0] == "near"
+        || parts[0] == "far"
+        || parts[0] == "short"
+        || parts[0] == "short (intra)")
+        && kind_of(operands[0]) == Kind.Immediate
+    {
+        return .Err("first operand cannot be an immediate value")
+    }
+    // A jump's target and a label's address are names, not values.
+    if kind_of(operands[0]) == Kind.Target
+        && !(parts[0] == "near"
+            || parts[0] == "far"
+            || parts[0] == "short"
+            || parts[0] == "short (intra)"
+            || parts[0] == "m8"
+            || parts[0] == "m16"
+            || parts[0] == "r16/m16 (intra)"
+            || parts[0] == "m16 (inter)"
+            || parts[0] == "i8"
+            || parts[0] == "i16")
+    {
+        return .Err("first operand cannot be an immediate value")
+    }
+    // The second operand, when the form wants eight bits of it.
+    if parts.len() > 1
+        && parts[1] == "i8"
+        && (operands[1] is .Immediate(value))
+        && value > 0xFF
+    {
+        return .Err("second operand is over 8 bits!")
+    }
+    let index = 0u64
+    while index < parts.len() {
+        match check_part(parts[index], operands[index], index) {
+            .Ok(_) => {}
+            .Err(message) => return .Err(message),
+        }
+        index += 1u64
+    }
+    .Ok(())
+}
+
+/// The checks that need no form: they look at the pair of operands alone.
+///
+/// These are the ones whose answer does not depend on which instruction the
+/// source meant, so they are the same whatever form is being looked at.
+pub fn check_pair(operands: [emo8067.asm.operands.Operand]) -> Result<(), str> {
+    // Two segment registers.
+    let segments: u64 = 0
+    for operand in operands {
+        if kind_of(operand) == Kind.Segment {
+            segments += 1u64
+        }
+    }
+    if segments > 1 {
+        return .Err("segment registers cannot go together!")
+    }
+    // Memory to memory.
+    if operands.len() > 1 {
+        let all_memory = true
+        for operand in operands {
+            match operand {
+                .Memory(_) => {}
+                _ => all_memory = false,
+            }
+        }
+        if all_memory {
+            return .Err("memory to memory is not allowed for 8086:")
+        }
+    }
+    // A segment register with an immediate value.
+    let has_segment = false
+    let has_immediate = false
+    for operand in operands {
+        if kind_of(operand) == Kind.Segment {
+            has_segment = true
+        }
+        if kind_of(operand) == Kind.Immediate {
+            has_immediate = true
+        }
+    }
+    if has_segment && has_immediate {
+        return .Err("cannot use segment register with an immediate value")
+    }
+    // The instruction pointer: the reference would not write it and would
+    // not read it either.
+    let index = 0u64
+    while index < operands.len() {
+        if kind_of(operands[index]) == Kind.Ip {
+            return .Err(ip_message(index))
+        }
+        index += 1u64
+    }
+    .Ok(())
+}
+
+/// Check one operand against one part of a form.
+///
+/// The two wordings of a mismatch - an eight-bit register against a
+/// sixteen-bit address - belong to the position: the first operand says it
+/// one way and the second says it the other.
+priv fn check_part(part: str, operand: emo8067.asm.operands.Operand, index: u64) -> Result<(), str> {
+    let kind = kind_of(operand)
+    if part == "sreg" {
+        // A segment register's own form. CS is the one segment that cannot
+        // be written to at all.
+        if index == 0 && is_cs(operand) {
+            return .Err("CS cannot be modified directly (use far JMP or CALL)")
+        }
+        return .Ok(())
+    }
+    // An immediate.
+    if part == "i8" || part == "i16" || part == "1" {
+        match kind {
+            .Segment => return .Err("cannot use segment register with an immediate value"),
+            _ => return .Ok(()),
+        }
+    }
+    // The interrupt three is the number three.
+    if part == "3" {
+        match operand {
+            .Immediate(value) => {
+                if value == 3 {
+                    return .Ok(())
+                }
+                return .Err("the interrupt three is the number three")
+            }
+            _ => return .Err("the interrupt three is the number three"),
+        }
+    }
+    // Eight bits.
+    if part == "r8" || part == "r/m8" || part == "m8" || part == "AL" {
+        match kind {
+            .Register8 | .Address8 | .Address => return .Ok(()),
+            .Register16 => {
+                if index == 0 {
+                    return .Err("16 bit and 8 bit register")
+                }
+                return .Err("8 bit and 16 bit register")
+            }
+            .Address16 => {
+                if index == 0 {
+                    return .Err("16 bit register and 8 bit address")
+                }
+                return .Err("8 bit address and 16 bit register")
+            }
+            .Segment => return .Err(segment_message(operand, index)),
+            .Ip => return .Err(ip_message(index)),
+            .Immediate => return .Ok(()),
+            .Target => return .Ok(()),
+        }
+    }
+    // Sixteen bits.
+    if part == "r16" || part == "r/m16" || part == "m16" || part == "AX" {
+        match kind {
+            .Register16 | .Address16 | .Address => return .Ok(()),
+            .Register8 => {
+                if index == 0 {
+                    return .Err("8 bit and 16 bit register")
+                }
+                return .Err("16 bit and 8 bit register")
+            }
+            .Address8 => {
+                if index == 0 {
+                    return .Err("8 bit register and 16 bit address (add 'b.' before ...)")
+                }
+                return .Err("16 bit address and 8 bit register (add 'b.' before ...)")
+            }
+            .Segment => return .Err(segment_message(operand, index)),
+            .Ip => return .Err(ip_message(index)),
+            .Immediate => return .Ok(()),
+            .Target => return .Ok(()),
+        }
+    }
+    .Ok(())
+}
+
+/// What the reference says about a segment register in the wrong place.
+priv fn segment_message(operand: emo8067.asm.operands.Operand, index: u64) -> str {
+    // CS is the one segment that cannot be written to at all.
+    if index == 0 && is_cs(operand) {
+        return "CS cannot be modified directly (use far JMP or CALL)"
+    }
+    "wrong use of segment register"
+}
+
+/// What the reference says about the instruction pointer.
+priv fn ip_message(index: u64) -> str {
+    if index == 0 {
+        "IP cannot be modified directly (use JMP or CALL)"
+    } else {
+        "cannot get value of IP register (use POP after CALL)"
+    }
+}
+
+priv fn is_cs(operand: emo8067.asm.operands.Operand) -> bool {
+    match operand {
+        .Register(name) => name == "CS",
+        _ => false,
+    }
+}
