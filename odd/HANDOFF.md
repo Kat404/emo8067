@@ -35,8 +35,10 @@ T6 now also has `operands.blood`, `checks.blood` and `assemble.blood`
 gates pass (`eb30bba`, `7a4ceda`; 261 Blood tests green). T6 is done; T8
 (debugger model: `source`, `expr`, `machine`, `breakpoints`, `console`,
 plus initial `Register`/`Flag` in `panels.blood`) is now done in `f0b4721`
-(301 Blood tests green in `--release`). T9 (full `panels.blood` and
-`debugger.blood` controller) is next. `main` also carries the
+(301 Blood tests green in `--release`). T9 (`panels.blood` full model
+and `debugger.blood` controller) is now done in `18cd2c4` (320 Blood
+tests green in `--release`, zero lint findings in `emo8067.debug`).
+T10 (`emo8067.cli`) is next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
