@@ -13,11 +13,11 @@ pub fn parse(text: str) -> Result<i64, Error> {
     let trimmed = text.trim()
     let bad = Error.NotANumber { text: trimmed.clone() }
     let cleaned = trimmed.replace("_", "")
-    let text = cleaned
+    let body = cleaned
 
     // A character: 'H'. A longer run between quotes is not a number.
-    if text.len() >= 3 && text.starts_with("'") && text.ends_with("'") {
-        let inner = text[1..text.len() - 1]
+    if body.len() >= 3 && body.starts_with("'") && body.ends_with("'") {
+        let inner = body[1..body.len() - 1]
         if std.text.char_count(inner) != 1 {
             return .Err(bad)
         }
@@ -28,7 +28,7 @@ pub fn parse(text: str) -> Result<i64, Error> {
 
     // MASM's radix: base$digits, e.g. 16$FF.
     let pair: Option<std.text.Pair> = try {
-        Option.Some(text.split_once("$")?)
+        Option.Some(body.split_once("$")?)
     } catch {
         std.NotFound { .. } => .None
     }
@@ -55,8 +55,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // 0x spelling.
-    if text.starts_with("0x") || text.starts_with("0X") {
-        let hex = text[2..]
+    if body.starts_with("0x") || body.starts_with("0X") {
+        let hex = body[2..]
         let parsed = try {
             std.num.parse_i64_radix(hex, 16u8)?
         } catch {
@@ -66,8 +66,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // &HFF or ^HFF.
-    if text.starts_with("&") || text.starts_with("^") {
-        let rest = text[1..]
+    if body.starts_with("&") || body.starts_with("^") {
+        let rest = body[1..]
         if !(rest.starts_with("H") || rest.starts_with("h")) {
             return .Err(bad)
         }
@@ -81,8 +81,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // 1234h or 1234H.
-    if text.ends_with("h") || text.ends_with("H") {
-        let hex = text[..text.len() - 1]
+    if body.ends_with("h") || body.ends_with("H") {
+        let hex = body[..body.len() - 1]
         if hex.len() > 0 {
             let first = hex.byte(0)
             if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
@@ -98,8 +98,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // Octal: 10o.
-    if text.ends_with("o") || text.ends_with("O") {
-        let digits = text[..text.len() - 1]
+    if body.ends_with("o") || body.ends_with("O") {
+        let digits = body[..body.len() - 1]
         let parsed = try {
             std.num.parse_i64_radix(digits, 8u8)?
         } catch {
@@ -109,8 +109,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // Binary: 11101100b.
-    if text.ends_with("b") || text.ends_with("B") {
-        let bits = text[..text.len() - 1]
+    if body.ends_with("b") || body.ends_with("B") {
+        let bits = body[..body.len() - 1]
         let parsed = try {
             std.num.parse_i64_radix(bits, 2u8)?
         } catch {
@@ -120,8 +120,8 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     // Negative decimal.
-    if text.starts_with("-") {
-        let rest = text[1..]
+    if body.starts_with("-") {
+        let rest = body[1..]
         let parsed = try {
             std.num.parse_i64(rest)?
         } catch {
@@ -131,7 +131,7 @@ pub fn parse(text: str) -> Result<i64, Error> {
     }
 
     let parsed = try {
-        std.num.parse_i64(text)?
+        std.num.parse_i64(body)?
     } catch {
         _ => return .Err(bad)
     }
