@@ -1,0 +1,40 @@
+namespace emo8067.core
+
+/// The I/O bus. This first stage keeps the bare-chip behaviour: no device is
+/// attached yet, so every port reads as all ones and writes are swallowed.
+/// T4 replaces this with the full device set.
+pub struct DeviceBus {
+    priv marker: u8
+}
+
+pub fn DeviceBus.new() -> DeviceBus {
+    DeviceBus { marker: 0 }
+}
+
+pub fn DeviceBus.has(_b: DeviceBus, _port: u16) -> bool {
+    false
+}
+
+pub fn DeviceBus.len(_b: DeviceBus) -> u64 {
+    0
+}
+
+pub fn DeviceBus.is_empty(_b: DeviceBus) -> bool {
+    true
+}
+
+pub fn DeviceBus.read(_b: DeviceBus, _port: u16) -> u8 {
+    0xFF
+}
+
+pub fn DeviceBus.write(_b: DeviceBus, _port: u16, _value: u8) {}
+
+pub fn DeviceBus.read_word(_b: DeviceBus, _port: u16) -> u16 {
+    0xFFFF
+}
+
+pub fn DeviceBus.write_word(_b: DeviceBus, _port: u16, _value: u16) {}
+
+pub fn empty_bus() -> DeviceBus {
+    DeviceBus.new()
+}

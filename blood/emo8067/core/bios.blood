@@ -1,0 +1,18 @@
+namespace emo8067.core
+
+/// The BIOS ROM entry constants; the services themselves are T4 work.
+pub const ENTRY_SEGMENT: u16 = 0xF400
+pub const ENTRY_OFFSET: u16 = 0x0190
+pub const KEYBOARD_ENTRY_OFFSET: u16 = 0x01C0
+pub const ENTRY_BYTE: u8 = 0xCF
+
+/// Initialise the BIOS data area. T4 fills the defaults in.
+pub fn init(mut _cpu: Cpu) {}
+
+/// Run one BIOS service. T4 fills this in.
+pub fn service(mut _cpu: Cpu) {}
+
+/// Run one keyboard service; `true` when a key was delivered. T4 fills this in.
+pub fn keyboard_service(mut _cpu: Cpu) -> bool {
+    true
+}

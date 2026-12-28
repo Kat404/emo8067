@@ -1,0 +1,149 @@
+namespace emo8067.core
+
+/// Which repeat prefix a `F2`/`F3` byte set on the REP latch.
+@derive(Copy, Eq, Show)
+pub enum Rep {
+    /// `F3`: repeat while the comparison says equal, i.e. while `ZF` is set.
+    Rep
+    /// `F2`: repeat while the comparison says unequal, i.e. while `ZF` is clear.
+    RepNe
+}
+
+/// The whole processor state.
+pub struct Cpu {
+    /// Registers, `CS:IP` and FLAGS.
+    pub regs: Registers
+    /// Physical memory.
+    pub mem: Memory
+    /// The segment the pending override prefix named.
+    pub seg_override: Option<Seg>
+    /// The repeat prefix the pending instruction carries.
+    pub rep: Option<Rep>
+    /// Set when an instruction asked to stop.
+    pub halted: bool
+    /// The reason execution stopped.
+    pub stop_reason: StopReason
+    /// The I/O bus.
+    pub bus: DeviceBus
+    /// The journal of the steps the machine can undo.
+    pub history: History
+    /// How deep the machine is in the calls it made.
+    pub call_depth: i32
+}
+
+/// A fresh processor: FLAGS start with interrupts enabled and bit 1 set.
+pub fn Cpu.new() -> Cpu {
+    let cpu = Cpu {
+        regs: Registers.new()
+        mem: Memory.new()
+        seg_override: .None
+        rep: .None
+        halted: false
+        stop_reason: StopReason.None
+        bus: empty_bus()
+        history: History.new(0)
+        call_depth: 0
+    }
+    init(mut cpu)
+    cpu
+}
+
+/// Turn the journal on, so that the machine can be rewound.
+pub fn Cpu.enable_history(mut cpu: Cpu) {
+    cpu.history = History.new(MAXIMUM_STEPS_BACK)
+    cpu.mem.set_logging(true)
+}
+
+/// Turn the journal off, and let go of the steps it holds.
+pub fn Cpu.disable_history(mut cpu: Cpu) {
+    cpu.history = History.new(0)
+    cpu.mem.set_logging(false)
+}
+
+/// Take an `INT n`, the way an 8086 does.
+pub fn Cpu.interrupt(mut cpu: Cpu, n: u8) {
+    let pushed = cpu.regs.flags.pushed()
+    push(mut cpu, pushed)
+    cpu.regs.flags.set(TF, false)
+    cpu.regs.flags.set(IF, false)
+
+    let cs = cpu.regs.segment(Seg.Cs)
+    push(mut cpu, cs)
+    let ip = cpu.regs.ip
+    push(mut cpu, ip)
+
+    let at = n.to_u16() * 4u16
+    let offset = cpu.mem.read_u16(0x0000, at)
+    let segment = cpu.mem.read_u16(0x0000, at + 2u16)
+
+    cpu.regs.set_segment(Seg.Cs, segment)
+    cpu.regs.ip = offset
+    cpu.stop_reason = StopReason.Interrupt(n)
+    cpu.call_depth = cpu.call_depth.saturating_add(1)
+}
+
+/// Execute exactly one instruction.
+pub fn Cpu.step(mut cpu: Cpu) -> Result<StepInfo, ExecError> {
+    let logging = cpu.history.is_enabled()
+    let before_regs = cpu.regs
+    let before_halted = cpu.halted
+    let before_reason = cpu.stop_reason
+    let before_depth = cpu.call_depth
+    cpu.mem.clear_writes()
+    cpu.stop_reason = StopReason.None
+    cpu.halted = false
+    let outcome = step(mut cpu)
+    if logging {
+        if cpu.mem.is_truncated() {
+            cpu.history.mark_broken()
+            let _ = cpu.mem.take_writes()
+        } else {
+            let writes = cpu.mem.take_writes()
+            cpu.history.push(Undo {
+                regs: before_regs
+                writes: writes
+                halted: before_halted
+                stop_reason: before_reason
+                call_depth: before_depth
+                counted: outcome.is_ok()
+            })
+        }
+    } else {
+        cpu.mem.clear_writes()
+    }
+    outcome
+}
+
+/// Rewind the machine one instruction.
+pub fn Cpu.step_back(mut cpu: Cpu) -> bool {
+    match cpu.rewind() {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+/// Rewind the machine one instruction and return the record undone.
+pub fn Cpu.rewind(mut cpu: Cpu) -> Option<Undo> {
+    match cpu.history.pop() {
+        .Some(undo) => {
+            cpu.regs = undo.regs
+            cpu.halted = undo.halted
+            cpu.stop_reason = undo.stop_reason
+            cpu.call_depth = undo.call_depth
+            cpu.mem.restore(undo.writes)
+            .Some(undo)
+        }
+        .None => .None,
+    }
+}
+
+/// What one `Cpu.step` did.
+@derive(Copy, Eq, Show)
+pub struct StepInfo {
+    /// The `CS:IP` the instruction started at.
+    pub at: u16
+    /// The opcode byte that dispatched it.
+    pub opcode: u8
+    /// The `CS:IP` of the next instruction.
+    pub next_ip: u16
+}
