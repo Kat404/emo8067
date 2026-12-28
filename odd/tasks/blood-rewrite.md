@@ -1,0 +1,92 @@
+# The Blood rewrite — plan only
+
+Objective: rewrite emo8067 from Rust to Blood in a dedicated branch, planned here before any `.blood` source is written. Branch: `feat/blood-rewrite`, created from `origin/main` at `da3ab03` (PR #8 merged). Delivery: plan-only now; later, phased work-unit commits on this branch, with the Rust tree kept as the executable oracle until each phase passes. Test runner (target): `blood test`, `blood check`, `blood lint`, `blood build` with Blood 0.0.25 pinned; during migration the existing Rust suite and Python/golden gates stay in place as differential oracles.
+
+## Specs
+
+**S1 — Plan only.** This phase writes only this document. No `.blood` files, no Blood workspace/package manifests, no Rust deletions, no CI changes, and no modification of `Cargo.toml` or the Rust crates. The next phase starts only from this plan.
+
+**S2 — Target package map and dependency direction.** The Blood workspace lives in an isolated `blood/` subtree at the repository root with `blood/workspace.blood` and members mirroring the six Rust crates:
+- `emo8067.core` (from `crates/core`): memory, registers, flags, ModR/M, execution, history/rewind, BIOS video/keyboard, devices, transport. No dependency on other project packages.
+- `emo8067.asm` (from `crates/asm`): opcode table reader, line/literals/macros/directives, assembler, disassembler, x87, checks, `Program` and `.binf` state. No dependency on other project packages.
+- `emo8067.debug` (from `crates/debug`): expression evaluator, machine loader, breakpoints/watchpoints/conditions, console, source map, `Panels`, `Debugger` controller. Depends on `core` and `asm`.
+- `emo8067.cli` (from `crates/cli`): headless `run`/`disasm`, flags, device socket, exit codes and help text. Depends on `core` and `asm`.
+- `emo8067.tui` (from `crates/tui`): terminal front end over the shared controller. Depends on `core`, `asm` and `debug`.
+- `emo8067.gui` (from `crates/gui`): windowed front end over the same controller. Depends on `core`, `asm` and `debug`.
+The dependency graph stays acyclic in that order. Manifest syntax (`Package { name, entry, deps, test_deps, caps, toolchain }`, `Workspace { members, toolchain }`), member paths and namespaces are validated in T1 from `blood guide packages` and `blood new --workspace`; they are not guessed here.
+
+**S3 — Behavioral contracts are preserved.** The existing documents remain the specification: `design/DESIGN.md` (tokens, layout, takeover, graphics, actions, keys, prompts), `odd/tasks/*.md` and their specs, `odd/HANDOFF.md`, `odd/research/documentation-guide.md` (opcode table and flag contracts), `re/FINDINGS.md` and the reference research (verbatim diagnostics, `.binf`, load model, debugger commands). The rewrite must preserve:
+- core hardware behavior: registers, flags, interrupts, 20-bit address wrapping, video/keyboard BIOS, devices, journal/rewind, exact 8086 divide/shift/wrap semantics;
+- assembler behavior: grammar, directives, macros, jump rewrites, error strings, `.binf` output, disassembly;
+- CLI behavior: `run`/`disasm`, all flags, stdout/stderr text, exit codes 0/1/2/3, device socket protocol, deterministic output and golden pages;
+- debugger model: expression language and refusals, panel model purity, breakpoints/watchpoints, controller actions, prompts and console vocabulary;
+- front-end behavior: TUI takeover/panels/screenshot geometry and GUI layout/actions/guest screen/input routing, using the exact design tokens and colour roles.
+Clean-room constraints stay intact: no decompiled third-party code, no committed proprietary examples/goldens, and the 85-example and 646,000-capture gates remain local oracles that stand aside when absent.
+
+**S4 — Language mapping and semantic traps.** Each Rust construct maps explicitly, with tests pinning the mapping:
+- types and values: `String`/`&str` -> `str`/`view str`; `Vec<u8>`/byte buffers -> `std.bytes.Bytes` or `[u8]`; `Vec<T>` -> `Vec<T>`; `HashMap`/`BTreeMap` -> `Map`/`SecureMap`/`OrderedMap`; `Option`/`Result` -> `Option`/`Result` and `fails`/`?`/`??`; `Box<dyn Trait>` (notably `devices::Device`) has no trait-object equivalent and is redesigned as an enum/service or indexed handles; `Rc<RefCell<...>>`/`Arc<Mutex<...>>` (device bus, GUI galley cache) -> `Shared`/`Mutex`, arena/handle ownership, or single-owner borrowing, chosen per module and proven by tests.
+- arithmetic: Blood checks `+ - *` and division in every build including release. The 8086 emulator needs wrapping 8/16-bit operations and explicit divide-error behavior: annotate exact functions with `@overflow(wrap)` or use wrapping/checked helpers, keep `MIN / -1`, `MIN % -1` and division-by-zero mapped to the guest's exception/interrupt path, and prove every opcode/flag with the existing flag-contract and hardware tests.
+- casts and shifts: no `as`; use `to_u8()`/`to_i16()`/etc. with explicit sign/zero-extension helpers; shifts and rotate semantics are pinned by tests, not assumed.
+- control flow and closures: no iterator adapters or `for` over `Map`; use index loops, `for_each`, `keys_view`/`values_view`; stored callbacks (`fn(T) -> R`) cannot capture, so commands/actions/UI edits become data enums and explicit controller calls instead of captured closures.
+- traits/generics/services: no `dyn` objects or blanket impls; use enums, generics, services/layers (`needs`/`provide`) and `extern service` only at FFI. Host I/O moves to `std.sys` services; tests use `MemFs`, `Stdio.Capture`, `Clock.Test`, `Env.Test`, `Process.Test`, `std.tasks.PoolTasks`/`Deterministic`.
+- formatting/diagnostics: error display strings and help text are byte-for-byte contracts; Blood `Show`/string interpolation replaces Rust `Display`/`Debug` but the rendered output must not drift. Blood has no `Rc`, no `unsafe` requirement, no `unsafe_code` attribute: file APIs use linear `std.os.Fd`/`DirFd` and `defer`.
+- tests: port behavior into sibling `*_tests.blood` files (or `tests.blood`) using `test "..." { assert ... }`; `blood test` selection rules (`TARGET`, `-k`, `--list`, `--engine vm` for tape/fiber tests) are recorded per phase.
+
+**S5 — Opcode-table generation and research data.** Rust `crates/asm/src/table.rs` embeds `odd/research/documentation-guide.md` with `include_str!` and parses §1.3 at compile/run time; Blood's documented language surface has no `include_str!` equivalent. Keep the Markdown guide as the single canonical source. T1 decides between a checked-in generated Blood table/data file produced by a script from the guide (extending the existing Python verification path in `odd/research/verify_opcodes.py`) and a runtime parser fed by embedded generated constants. Either way, `verify_opcodes.py`, table tests and round-trip tests must prove the guide and Blood assembler cannot drift. Research files, capture fixtures and goldens are inputs/specifications, never source to translate blindly and never committed when the existing tree keeps them local.
+
+**S6 — Differential migration and phase gates.** The Rust tree stays buildable and runnable on every step until the final cutover. For each phase:
+- port the phase's behavior and its tests to Blood;
+- run Blood `check`, `lint`, `test` (focus + full package as applicable) and `build`;
+- run differential comparisons against the Rust baseline binaries/tests: identical assembled bytes, `.binf` text, disassembly, golden state/pages, debugger panel snapshots, TUI/golden screens and CLI stdout/stderr/exit codes;
+- keep the existing Python/golden gates (`verify_opcodes.py`, extraction contract, 85-example harness, 646,000-capture gate) passing or explicitly standing aside only where their gitignored local inputs are absent;
+- no Rust crate is deleted or bypassed until its corresponding Blood package and gates pass, and the final cutover task is separate.
+
+**S7 — Platform and toolchain guard.** Blood 0.0.25 is early pre-alpha with no backward compatibility before 1.0; its prebuilt toolchain covers Linux x86-64-v3 (and arm64), macOS 15+ arm64 (Intel macOS only cross-compile), and Windows is experimental. emo8067's README promises Linux, macOS and Windows. T1 records the exact platform matrix and `blood check/test/build` results on this host; release parity for Windows/macOS Intel is a maintainer gate. The rewrite branch is experimental until Blood supports the promised platforms or the maintainer explicitly narrows/defers one. CI must pin `toolchain: "0.0.25"` and the Blood store/toolchain setup, require Clang 16+, and add Blood jobs beside the Rust jobs until cutover; release builds keep overflow checks and measure both `BLOOD_CPU=generic` and the default x86-64-v3 target for portability. The Rust release workflow remains the shipping path until the final cutover spec is met.
+
+**S8 — UI migration through Blood packages.** Replace toolkits, never duplicate the controller:
+- TUI uses `pkg/tui` over `pkg/terminal` (`tui.Runtime`, `View<Msg>`, `TestApp`, `ui.tokens`/`terminal`), preserving `design/DESIGN.md` tokens, layout, glyphs, focus, keys, prompts, takeover, guest screen and graphics scaling. `pkg/tui`/`pkg/terminal` need no C/FFI.
+- GUI uses `pkg/ui`/`pkg/ui.app` (`ui.app.run` or `ui.app.Runner`, `View<Msg>`, `ui.Window.headless`, `ui.FakeShell`, `ui.OutlineText`, `ui.kit`, `ui.tokens`) with the manifest's required `allow_ffi`/`allow_callbacks` grants for `ui`/`ui.app`; preserve all panels visible at once, header buttons/actions, prompts, console command line, guest screen window, framebuffer pixels, designated layout probes and input routing.
+- Both front ends keep one `Debugger` controller with explicit delegation (Blood has no `Deref`); neither owns a machine or duplicates an action.
+- T1 verifies which UI package capabilities exist (text input/history, scrolling, custom canvas/pixels, accessibility/outline, headless tests, window hosting, screenshot/golden hooks). A missing required capability is recorded as a phase gate and escalated to the maintainer; it is never silently dropped.
+- TUI and GUI implementation order is TUI first (primary face) then GUI, both after the debugger controller; each has its own parity gate and test fixtures.
+
+**S9 — Reproducible toolchain and verification gates.** Use the installed Blood 0.0.25 (`~/.blood/bin/blood`, `blood --version` -> `0.0.25 (store vintage #e480e909)`), pin `toolchain: "0.0.25"` in `blood/workspace.blood`, and document Clang 16+, store/cache location and offline/frozen behaviour. Inner loop: edit + `blood test` (selected tests and reachable code); finish gate per task: `blood check` + `blood lint` + `blood build` for binaries, plus `blood test --release` where the Rust suite ran release. Record `blood profile`/`blood bench` baselines before changing hot emulator paths; keep release overflow checks on and compare like-for-like.
+
+**S10 — Documentation, tracking and cutover.** Each task records its status, commit and evidence in this document's Log, updates `odd/HANDOFF.md` with the current rewrite state, and keeps the plan's open decisions current. `README.md`/platform claims change only at the cutover decision. The complete Blood state means: all six packages build in CI, the CLI/TUI/GUI behavioral contracts and existing gates are green, platform support is decided and documented, and a dedicated final task removes Rust/Cargo and retires Rust-only CI only after that gate; until then both trees coexist and the Rust tree remains the reference.
+
+## Tasks
+
+| ID | Spec | Scope | Route | Status | Commit |
+|---|---|---|---|---|---|
+| T1 | S1, S2, S7, S9 | Toolchain/manifest probe: validate `blood new --workspace`, member layout/namespaces, toolchain pin, capabilities, `blood check/test/build`, platform matrix, UI package APIs and table-generation option; record decisions in Log | inline (pending) | pending | — |
+| T2 | S2, S4, S6 | `emo8067.core` foundation: flags, registers, memory, ModR/M and explicit wrapping/extension helpers; port unit tests + differential flag/memory vectors | pending | pending | — |
+| T3 | S3, S4, S6 | `emo8067.core` execution: fetch/decode/exec instruction families, interrupts, history/rewind, call depth and stop reasons; port core tests and differential states | pending | pending | — |
+| T4 | S3, S4, S6 | `emo8067.core` devices/BIOS/transport: video/keyboard BIOS, device bus (no `dyn Device`), robot/stepper/traffic devices, device socket transport; run core parity gates | pending | pending | — |
+| T5 | S3, S4, S5 | `emo8067.asm` front half: generated opcode-table pipeline from `documentation-guide.md`, literals, line parser, macros, directives and build directives; table/verify/round-trip tests | pending | pending | — |
+| T6 | S3, S4, S6 | `emo8067.asm` back half: addressing, operands, groups, ModR/M encoding, x87, assembler, jump rewrites, `Program`, register initialisers and `.binf`; port assembler/error tests | pending | pending | — |
+| T7 | S3, S6 | `emo8067.asm` disassembler and full assembler gates: disasm output, include handling, round-trip table, 85-example golden harness against Rust baseline | pending | pending | — |
+| T8 | S3, S4, S6 | `emo8067.debug` model: expression evaluator/refusals, machine loader, breakpoints/watchpoints/conditions, console commands/log, source map; port debug tests | pending | pending | — |
+| T9 | S3, S4, S6, S8 | `emo8067.debug` controller: `Debugger` actions/bookkeeping, `Panels` model, prompts/edit payloads, guest key door; port controller/panels/screen tests | pending | pending | — |
+| T10 | S3, S6 | `emo8067.cli`: `run`/`disasm` verbs, all flags/help/usage, exit codes 0/1/2/3, device socket client, deterministic output and golden pages; differential CLI harness vs Rust binary | pending | pending | — |
+| T11 | S3, S8, S6 | `emo8067.tui` state/runtime: app state, theme tokens, keys/focus/prompts, controller delegation, terminal screen/render loop and input forwarding; TUI unit probes | pending | pending | — |
+| T12 | S3, S8, S6 | `emo8067.tui` views: panels, source strip, stack/conditions/console, takeover, guest screen text/graphics scaling, help/status; screenshot/layout golden probes vs Rust | pending | pending | — |
+| T13 | S3, S8, S6 | `emo8067.gui` shell: window/app state, actions/buttons, panels layout, prompts, console field, guest key routing, input logic; headless UI probes | pending | pending | — |
+| T14 | S3, S8, S6 | `emo8067.gui` guest screen/framebuffer and parity: custom canvas/pixel mapping, DAC colours, text/grid rendering, layout/a11y/input probes, visual/golden comparisons vs Rust | pending | pending | — |
+| T15 | S6, S7, S9 | Blood CI/release gates: pinned toolchain + Clang, `blood check/lint/test/build` jobs, release profile/overflow checks, `BLOOD_CPU` portability matrix, differential/reference gates, performance profiles; keep Rust jobs beside Blood | pending | pending | — |
+| T16 | S7, S10 | Documentation/cutover decision: update README/HANDOFF/platform matrix, record maintainer platform/UI decisions, audit all S# gates, then (separate cutover commit) remove Rust/Cargo and retire Rust-only CI only when every phase gate is green | pending | pending | — |
+
+Phase order: T1 gates everything; core (T2–T4) and asm (T5–T7) are independent packages and may be worked in either order or parallel only with disjoint file ownership and one parent on git; debug (T8–T9) starts after core+asm APIs are stable; CLI (T10) after core+asm; TUI (T11–T12) and GUI (T13–T14) after debug controller parity; T15–T16 close the feature. Each task follows ODD: observed RED test for a behavior before the implementation, then GREEN, then the task/finish gates, with evidence logged here. A task that hits a Blood language/package gap records the exact diagnostic and either a bounded adaptation with tests or a maintainer decision; it does not widen scope silently.
+
+## Log
+
+**L1 — the maintainer's request, verbatim:**
+
+> Hagamos una re-escritura completa de nuestro proyecto que está hecho en Rust a Blood en otra rama, de momento todo es plan only para luego dar pie a la escritura de Rust -> Blood, creo que ya todo el contenido que necesitas en cuanto a docs está en la carpeta local que ya te pasé.
+
+**L2 — the maintainer's toolchain note, verbatim:**
+
+> Se me olvidó mencionar que ya tiene 'blood' en el PATH, usa 'blood help' y también puedes buscar documentación en https://blood-lang.org/
+
+**L3 — evidence, 2026-12-28.** Toolchain is installed at `~/.blood/bin/blood` (the shell PATH of this session did not include it until exported); `blood --version` -> `blood 0.0.25 (store vintage #e480e909)`. `blood help`, `blood guide list`, `guide packages`, `guide ui`, `guide testing`, `guide ffi`, `guide perf`, `guide language`, `guide effects`, `guide std` and `guide style` were read, plus the local skill `SKILL.md`, `references/{language,traps,errors}.md`, all examples, and the website/llms.txt. A scratch workspace/package was created and passed `blood check`, `blood test` and `blood build` in `/tmp/opencode`; no Blood files were created in the repository. Blood 0.0.25 documents: `Workspace { members: [...] }`, `Package { name, entry, deps, test_deps, caps, toolchain }`, sibling `*_tests.blood`, `package.blood`/`workspace.blood` manifests, `pkg/ui`/`pkg/ui.app`/`pkg/tui`/`pkg/terminal` packages, `--emit staticlib/cdylib` FFI, pinned `toolchain`, checked arithmetic default and `@overflow(wrap)`, and pre-alpha platform limits (Linux x86-64-v3/arm64, macOS 15+ arm64, Windows experimental; crypto/TLS unaudited). Repo inventory at `origin/main` (`da3ab03`): 54,659 Rust LOC total (23,217 src / 31,442 tests), ~1,070 test declarations; crate source/test split: core 7,670/14,328, asm 5,907/2,296, debug 3,816/2,678, cli 876/1,291, tui 2,463/6,003, gui 1,984/4,846.
+
+**L4 — plan decision, 2026-12-28.** Branch `feat/blood-rewrite` was created from `origin/main` (`da3ab03`). This commit adds only this plan document. The local uncommitted `Cargo.toml` change in the working tree was not staged or committed. Route for this phase: inline plan document; no implementation task has started and no Blood source, Rust deletion, or CI change is authorized by this plan-only phase. Open decisions for T1/gates: Blood workspace/member layout and namespaces; generated vs embedded opcode table; UI package capability gaps; Windows/macOS Intel platform support; whether any Rust crate remains behind C ABI during transition (differential testing is planned first, FFI only if a phase requires it).
