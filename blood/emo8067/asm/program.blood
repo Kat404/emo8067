@@ -377,7 +377,8 @@ priv fn parse_hex_digits(text: str) -> Option<u32> {
     let parsed = try {
         std.num.parse_u64_radix(text, 16u8)?
     } catch {
-        _ => return .None,
+        std.Malformed { .. } => return .None
+        std.Overflow {} => return .None
     }
     if parsed > 0xFFFF_FFFF {
         return .None
