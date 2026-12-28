@@ -1,0 +1,97 @@
+namespace emo8067.asm.line
+
+priv fn parsed(text: str) -> Line {
+    match parse(text) {
+        .Ok(line) => line,
+        .Err(_) => {
+            assert false
+            Line { prefixes: [], label: .None, mnemonic: "", operands: [], qualifier: .None }
+        }
+    }
+}
+
+test "line is a mnemonic and its operands" {
+    let line = parsed("MOV AX, BX")
+    assert line.mnemonic == "MOV"
+    assert line.operands.len() == 2
+    assert line.operands[0] == "AX"
+    assert line.operands[1] == "BX"
+    assert line.prefixes.len() == 0
+}
+
+test "line comma inside brackets does not split operands" {
+    let line = parsed("MOV AX, [BX+SI+4]")
+    assert line.operands.len() == 2
+    assert line.operands[1] == "[BX+SI+4]"
+    let line = parsed("MOV [BX+DI], WORD 1234h")
+    assert line.operands.len() == 2
+    assert line.operands[0] == "[BX+DI]"
+    assert line.operands[1] == "WORD 1234h"
+}
+
+test "line prefixes come before the instruction" {
+    let line = parsed("REPE MOVSB")
+    assert line.prefixes.len() == 1
+    assert line.prefixes[0] == Prefix.RepeatEqual
+    assert line.mnemonic == "MOVSB"
+
+    let line = parsed("LOCK INC WORD [BX]")
+    assert line.prefixes.len() == 1
+    assert line.prefixes[0] == Prefix.Lock
+
+    let line = parsed("CS: MOV AX, [SI]")
+    assert line.prefixes.len() == 1
+    assert line.prefixes[0] == Prefix.Segment("CS")
+    assert line.mnemonic == "MOV"
+}
+
+test "line segment override may carry a dot" {
+    let line = parsed(".CS: MOV AX, [SI]")
+    assert line.prefixes.len() == 1
+    assert line.prefixes[0] == Prefix.Segment("CS")
+    assert line.mnemonic == "MOV"
+}
+
+test "line comment is not code" {
+    let line = parsed("MOV AX, BX ; the whole point")
+    assert line.operands.len() == 2
+    assert line.operands[0] == "AX"
+    assert line.operands[1] == "BX"
+}
+
+test "line empty line is not a line" {
+    assert match parse("   ") {
+        .Err(Error.Empty) => true,
+        _ => false,
+    }
+    assert match parse("; only a comment") {
+        .Err(Error.Empty) => true,
+        _ => false,
+    }
+}
+
+test "line labels qualifiers and glued prefixes" {
+    let line = parsed("cs:mov ax,1")
+    assert line.prefixes.len() == 1
+    assert line.prefixes[0] == Prefix.Segment("CS")
+    assert line.mnemonic == "mov"
+
+    let line = parsed("start: call far es:[bx]")
+    assert line.label is .Some("start")
+    assert line.mnemonic == "call"
+    assert line.qualifier is .Some("FAR")
+    assert line.operands[0] == "es:[bx]"
+
+    let line = parsed("msg0:db 'x'")
+    assert line.label is .Some("msg0")
+    assert line.mnemonic == "db"
+    assert line.operands[0] == "'x'"
+}
+
+test "line prefix bytes come from the guide map" {
+    let line = parsed("REPE CS: MOVSB")
+    let bytes = line.prefix_bytes()
+    assert bytes.len() == 2
+    assert bytes[0] == 0xF3
+    assert bytes[1] == 0x2E
+}

@@ -1,0 +1,65 @@
+namespace emo8067.asm.directives
+
+test "directives identify sections" {
+    assert is_segment("data")
+    assert is_segment("CODE")
+    assert is_segment("stack")
+    assert !is_segment("extra")
+}
+
+test "directives parse org data label and end" {
+    match parse("ORG", ["100h"]) {
+        .Some(.Org(v)) => assert v == 0x100,
+        _ => assert false,
+    }
+    match parse("db", ["1", "2", "?"]) {
+        .Some(.Db(v)) => assert v.len() == 3 && v[0] == 1 && v[1] == 2 && v[2] == 0,
+        _ => assert false,
+    }
+    match parse("DW", ["1234h"]) {
+        .Some(.Dw(v)) => assert v.len() == 1 && v[0] == 0x1234,
+        _ => assert false,
+    }
+    match parse("DD", ["1"]) {
+        .Some(.Dd(v)) => assert v[0] == 1,
+        _ => assert false,
+    }
+    match parse("LABEL", ["start"]) {
+        .Some(.Label(name)) => assert name == "start",
+        _ => assert false,
+    }
+    match parse("END", []) {
+        .Some(.End) => {}
+        _ => assert false,
+    }
+}
+
+test "directives parse strings and dup runs" {
+    match parse("DB", ["'hi'"]) {
+        .Some(.Db(v)) => assert v.len() == 2 && v[0] == 104 && v[1] == 105,
+        _ => assert false,
+    }
+    match parse("DB", ["3 dup(0)"]) {
+        .Some(.Db(v)) => assert v.len() == 3 && v[0] == 0 && v[2] == 0,
+        _ => assert false,
+    }
+    match parse("DB", ["2 DUP(5)"]) {
+        .Some(.Db(v)) => assert v.len() == 2 && v[0] == 5 && v[1] == 5,
+        _ => assert false,
+    }
+    match parse("DB", ["2 dup('ab')"]) {
+        .Some(.Db(v)) => assert v.len() == 4 && v[0] == 97 && v[2] == 97,
+        _ => assert false,
+    }
+    match parse("DB", ["2 dup(?)"]) {
+        .Some(.Db(v)) => assert v.len() == 2 && v[0] == 0,
+        _ => assert false,
+    }
+}
+
+test "directives ignore sections and unknown names" {
+    assert match parse(".data", []) { .Some(.Ignored) => true, _ => false }
+    assert match parse("PROC", []) { .Some(.Ignored) => true, _ => false }
+    assert match parse("bogus", []) { .None => true, _ => false }
+    assert match parse(".bogus", []) { .None => true, _ => false }
+}

@@ -1,0 +1,203 @@
+namespace emo8067.asm.directives
+
+/// What a directive says.
+@derive(Eq, Show)
+pub enum Directive {
+    Org(u16)
+    Db(Vec<i64>)
+    Dw(Vec<i64>)
+    Dd(Vec<i64>)
+    Equ(str, i64)
+    Label(str)
+    End
+    Ignored
+}
+
+/// The names of the directives the assembler knows.
+pub const NAMES: [str; 23] = [
+    "ORG", "DB", "DW", "DD", "EQU", "LABEL", "MACRO", "ENDM", "LOCAL", "INCLUDE", "END", "START",
+    "SEGMENT", "ENDS", "ASSUME", "PROC", "ENDP", "STACK", "NONE", "NEAR", "FAR", "SHORT", "NAME",
+]
+
+priv const IGNORED: [str; 12] = [
+    "NAME", "SEGMENT", "ENDS", "ASSUME", "PROC", "ENDP", "STACK", "NEAR", "FAR", "COMMENT", "PAGE",
+    "TITLE",
+]
+
+priv const SECTIONS: [str; 3] = ["DATA", "CODE", "STACK"]
+
+priv const DOTTED: [str; 7] = ["DATA", "CODE", "STACK", "MODEL", "EXIT", "PUBLIC", "EXTRN"]
+
+/// Whether a name is one of the program's sections.
+pub fn is_segment(name: str) -> bool {
+    let upper = std.text.ascii_upper_str(name)
+    upper == "DATA" || upper == "CODE" || upper == "STACK"
+}
+
+/// Read a directive, if the line is one.
+pub fn parse(mnemonic: str, operands: Vec<str>) -> Option<Directive> {
+    let name = std.text.ascii_upper_str(mnemonic)
+    if name.starts_with(".") {
+        let dotted = name[1..].clone()
+        for item in DOTTED {
+            if item == dotted {
+                return .Some(Directive.Ignored)
+            }
+        }
+        return .None
+    }
+    for item in IGNORED {
+        if item == name {
+            return .Some(Directive.Ignored)
+        }
+    }
+    if name == "ORG" {
+        if operands.len() == 0 {
+            return .None
+        }
+        match emo8067.asm.parse_word(operands[0]) {
+            .Ok(word) => return .Some(Directive.Org(word)),
+            .Err(_) => return .None,
+        }
+    }
+    if name == "DB" || name == "DUP" {
+        match values(operands) {
+            .Some(v) => return .Some(Directive.Db(v)),
+            .None => return .None,
+        }
+    }
+    if name == "DW" {
+        match values(operands) {
+            .Some(v) => return .Some(Directive.Dw(v)),
+            .None => return .None,
+        }
+    }
+    if name == "DD" {
+        match values(operands) {
+            .Some(v) => return .Some(Directive.Dd(v)),
+            .None => return .None,
+        }
+    }
+    if name == "LABEL" {
+        if operands.len() == 0 {
+            return .None
+        }
+        return .Some(Directive.Label(operands[0].clone()))
+    }
+    if name == "END" {
+        return .Some(Directive.End)
+    }
+    .None
+}
+
+/// The numbers a data directive lists.
+fn values(operands: Vec<str>) -> Option<Vec<i64>> {
+    let out: Vec<i64> = []
+    for original in operands {
+        let text = original.trim()
+        if text == "?" {
+            out.push(0)
+            continue
+        }
+        match string_of(text) {
+            .Some(string) => {
+                let i = 0u64
+                while i < string.len() {
+                    out.push(string.byte(i).to_i64())
+                    i += 1u64
+                }
+                continue
+            }
+            .None => {}
+        }
+        let dup: Option<std.text.Pair> = try {
+            Option.Some(text.split_once(" dup")?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        let dup2: Option<std.text.Pair> = if dup is .None {
+            try {
+                Option.Some(text.split_once(" DUP")?)
+            } catch {
+                std.NotFound { .. } => .None
+            }
+        } else {
+            dup
+        }
+        match dup2 {
+            .Some(pair) => {
+                let count_text = pair.before.trim()
+                let count = match emo8067.asm.parse(count_text) {
+                    .Ok(v) => v,
+                    .Err(_) => return .None,
+                }
+                let value = trim_parens(pair.after.trim())
+                if value == "?" {
+                    let i = 0i64
+                    while i < count {
+                        out.push(0)
+                        i += 1i64
+                    }
+                    continue
+                }
+                match string_of(value) {
+                    .Some(string) => {
+                        let j = 0i64
+                        while j < count {
+                            let k = 0u64
+                            while k < string.len() {
+                                out.push(string.byte(k).to_i64())
+                                k += 1u64
+                            }
+                            j += 1i64
+                        }
+                        continue
+                    }
+                    .None => {}
+                }
+                let parsed = match emo8067.asm.parse(value) {
+                    .Ok(v) => v,
+                    .Err(_) => return .None,
+                }
+                let j = 0i64
+                while j < count {
+                    out.push(parsed)
+                    j += 1i64
+                }
+                continue
+            }
+            .None => {}
+        }
+        let parsed = match emo8067.asm.parse(text) {
+            .Ok(v) => v,
+            .Err(_) => return .None,
+        }
+        out.push(parsed)
+    }
+    .Some(out)
+}
+
+priv fn trim_parens(text: str) -> str {
+    let start = 0u64
+    let end = text.len()
+    while start < end && text.byte(start) == '(' {
+        start += 1u64
+    }
+    while end > start && text.byte(end - 1) == ')' {
+        end -= 1u64
+    }
+    text[start..end].trim().clone()
+}
+
+/// The characters of a string the source wrote, if it wrote one.
+fn string_of(text: str) -> Option<str> {
+    let trimmed = text.trim()
+    if trimmed.len() >= 2 {
+        let first = trimmed.byte(0)
+        let last = trimmed.byte(trimmed.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return .Some(trimmed[1..trimmed.len() - 1].clone())
+        }
+    }
+    .None
+}

@@ -1,0 +1,47 @@
+namespace emo8067.asm
+
+/// How many cells each row of the map has: one cell per opcode.
+pub const CELLS_PER_ROW: u64 = 16
+
+/// One cell of the opcode map.
+@derive(Eq, Show)
+pub struct Form {
+    pub opcode: u8
+    pub column: u8
+    pub mnemonic: str
+    pub operands: str
+}
+
+/// Whether the cell names an instruction rather than a group.
+pub fn Form.is_instruction(f: Form) -> bool {
+    !f.mnemonic.is_empty() && !f.mnemonic.starts_with("G")
+}
+
+/// One cell, copied out of the generated table.
+pub fn form(opcode: u8) -> Form {
+    let row = TABLE[opcode.to_u64()]
+    Form {
+        opcode: row.opcode
+        column: row.column
+        mnemonic: row.mnemonic.clone()
+        operands: row.operands.clone()
+    }
+}
+
+/// Read the opcode map out of the generated table.
+pub fn forms() -> Vec<Form> {
+    let out: Vec<Form> = []
+    let i = 0u64
+    while i < 256 {
+        out.push(form(i.to_u8()))
+        i += 1u64
+    }
+    out
+}
+
+/// The forms of one opcode.
+pub fn forms_of(opcode: u8) -> Vec<Form> {
+    let out: Vec<Form> = []
+    out.push(form(opcode))
+    out
+}

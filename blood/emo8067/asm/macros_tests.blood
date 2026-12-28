@@ -1,0 +1,65 @@
+namespace emo8067.asm.macros
+
+test "macros read both definition forms" {
+    let macros = read("MACRO twice value\n  mov ax, value\n  add ax, value\nENDM\n")
+    assert macros.len() == 1
+    assert macros[0].name == "twice"
+    assert macros[0].parameters.len() == 1
+    assert macros[0].parameters[0] == "value"
+    assert macros[0].body.len() == 2
+
+    let macros = read("PUTC MACRO char\n  mov al, char\nPUTC ENDM\n")
+    assert macros.len() == 1
+    assert macros[0].name == "PUTC"
+    assert macros[0].parameters[0] == "char"
+    assert macros[0].body.len() == 1
+}
+
+test "macros keep hash directives inside the body" {
+    let macros = read("unused MACRO\n#make_com#\n#mem=1000,00#\nENDM\nnop\n")
+    assert macros.len() == 1
+    assert macros[0].body.len() == 2
+    assert macros[0].body[0] == "#make_com#"
+    assert macros[0].body[1] == "#mem=1000,00#"
+}
+
+test "macros strip definitions and keep active hash lines" {
+    let lines = strip("MACRO loop\n  nop\nENDM\n#make_bin#\nnop\n")
+    assert lines.len() == 2
+    assert lines[0].0 == 4
+    assert lines[0].1 == "#make_bin#"
+    assert lines[1].0 == 5
+    assert lines[1].1 == "nop"
+    let annotated = strip("#make_com#\nENDM\n")
+    assert annotated.len() == 2
+    assert annotated[1].0 == 2
+}
+
+test "macros expand parameters locals and whole words" {
+    let macros = read("PRINT MACRO sdat\n  s_dcl DB sdat, 0\nENDM\n")
+    let out = expand(macros[0], ["'hi'"], 1)
+    assert out.len() == 1
+    assert out[0] == "  s_dcl DB 'hi', 0"
+
+    let macros = read("LOC MACRO name\nLOCAL done\ndone:\n  jmp done\nname done\nENDM\n")
+    let expanded = expand(macros[0], ["x"], 7)
+    assert expanded.len() == 3
+    assert expanded[0] == "done$7:"
+    assert expanded[1] == "  jmp done$7"
+    assert expanded[2] == "x done$7"
+}
+
+test "macros collect LOCAL names and comma parameters" {
+    let macros = read("MACRO inner a, b\nLOCAL x, y\n  nop\nENDM\n")
+    assert macros.len() == 1
+    assert macros[0].parameters.len() == 2
+    assert macros[0].locals.len() == 2
+    assert macros[0].locals[0] == "x"
+    assert macros[0].locals[1] == "y"
+}
+
+test "macros replace word boundaries only" {
+    let macros = read("MACRO p sdat\n  xsdat, sdat, sdat_extra\nENDM\n")
+    let out = expand(macros[0], ["Z"], 0)
+    assert out[0] == "  xsdat, Z, sdat_extra"
+}
