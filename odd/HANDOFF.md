@@ -33,7 +33,10 @@ T6 now also has `operands.blood`, `checks.blood` and `assemble.blood`
 (`4f457bb`, `c7b8c20`); `disasm.blood` is ported (`c18bbda`); `program.blood` now has the full
 `assemble_program` pipeline, and round-trip plus local 85-example assembly
 gates pass (`eb30bba`, `7a4ceda`; 261 Blood tests green). T6 is done; T8
-(debugger model/controller) is next. `main` also carries the
+(debugger model: `source`, `expr`, `machine`, `breakpoints`, `console`,
+plus initial `Register`/`Flag` in `panels.blood`) is now done in `f0b4721`
+(301 Blood tests green in `--release`). T9 (full `panels.blood` and
+`debugger.blood` controller) is next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
