@@ -1,3 +1,54 @@
 namespace emo8067.cli
 
 test "cli package loads" { assert true }
+
+test "cli script parses escapes and arrows" {
+    let keys = script_of("a\\n\\r\\e\\b\\t\\\\\\up\\down\\left\\right")
+    assert keys.len() == 11
+    assert keys[0] == (emo8067.core.scan_code(97u8), 97u8)
+    assert keys[1] == (emo8067.core.SCAN_ENTER, 0x0Du8)
+    assert keys[2] == (emo8067.core.SCAN_ENTER, 0x0Du8)
+    assert keys[3] == (emo8067.core.SCAN_ESCAPE, 0x1Bu8)
+    assert keys[4] == (emo8067.core.SCAN_BACKSPACE, 0x08u8)
+    assert keys[5] == (emo8067.core.SCAN_TAB, 0x09u8)
+    assert keys[6] == (emo8067.core.scan_code(92u8), 92u8)
+    assert keys[7] == (emo8067.core.SCAN_UP, 0u8)
+    assert keys[8] == (emo8067.core.SCAN_DOWN, 0u8)
+    assert keys[9] == (emo8067.core.SCAN_LEFT, 0u8)
+    assert keys[10] == (emo8067.core.SCAN_RIGHT, 0u8)
+}
+
+test "cli help returns exit zero and unknown command fails" {
+    provide { std.sys.Host } {
+        let help_args: [str; 1] = ["--help"]
+        assert dispatch(help_args[0..1]) == .Ok(0u8)
+        let bad_args: [str; 1] = ["bogus"]
+        assert dispatch(bad_args[0..1]).is_err()
+    }
+}
+
+test "cli runs asm program and reports exit codes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-test")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let src = std.path.join(dir.path(), "prog.asm")
+        std.sys.write_text(src, "org 100h\nmov ax, 1234h\nhlt\n")?
+
+        let run_args: [str; 3] = ["run", src.clone(), "--golden"]
+        assert dispatch(run_args[0..3]) == .Ok(0u8)
+
+        let dis_args: [str; 2] = ["disasm", src.clone()]
+        assert dispatch(dis_args[0..2]) == .Ok(0u8)
+
+        let wait_src = std.path.join(dir.path(), "wait.asm")
+        std.sys.write_text(wait_src, "org 100h\nmov ah, 0\nint 16h\nhlt\n")?
+        let wait_args: [str; 4] = ["run", wait_src, "--max", "5"]
+        assert dispatch(wait_args[0..4]) == .Ok(3u8)
+    }
+}
