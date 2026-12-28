@@ -58,3 +58,29 @@ test "transport serves reads writes and port space" {
         _ => assert false,
     }
 }
+
+test "transport unix server serves a write and a read" {
+    provide { std.sys.Host } {
+        let path = "/tmp/emo8067-blood-socket-test.sock"
+        let server = DeviceServer.bind(path)?
+        let bus = DeviceBus.new()
+        bus.add_counter(0x60, 0x00)
+        let client = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move client)
+        let request = Frame.Write(0x60, 0x2A).encode_request()
+        std.sys.Net.send(client, request)?
+        server.poll(mut bus)?
+        let chunk = std.bytes.Bytes.with_capacity(16)
+        let n = std.sys.Net.recv_upto(client, mut chunk, 16)?
+        assert n == 1
+        assert chunk.byte(0) == 0x2B
+        let request = Frame.Read(0x60).encode_request()
+        std.sys.Net.send(client, request)?
+        server.poll(mut bus)?
+        let reply = std.bytes.Bytes.with_capacity(16)
+        let n = std.sys.Net.recv_upto(client, mut reply, 16)?
+        assert n == 1
+        assert reply.byte(0) == 0x2B
+        server.close()
+    }
+}

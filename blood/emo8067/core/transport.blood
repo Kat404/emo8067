@@ -107,3 +107,141 @@ pub fn serve(mut bus: DeviceBus, request: Frame) -> Frame {
         .Space(_) => Frame.Space(bus.port_space())
     }
 }
+
+/// A Unix-socket device server: it listens on a path and serves the bus.
+pub struct DeviceServer {
+    priv listener: i32
+    priv path: str
+    priv clients: Vec<(i32, std.bytes.Bytes)>
+}
+
+priv fn unix_accept(raw: i32) -> Option<std.os.Fd> needs { std.sys.Unix } {
+    let listener = std.os.from_raw(raw)
+    let outcome: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Unix.accept(listener)?)
+    } catch {
+        err => .Err(err)
+    }
+    let _ = std.os.into_raw(move listener)
+    match outcome {
+        .Ok(fd) => .Some(fd)
+        .Err(_) => .None
+    }
+}
+
+priv fn unix_recv(raw: i32, mut chunk: std.bytes.Bytes) -> (bool, u64) needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let outcome: Result<u64, std.sys.IoError> = try {
+        .Ok(std.sys.Net.recv_upto(fd, mut chunk, 256)?)
+    } catch {
+        err => .Err(err)
+    }
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(n) => (true, n)
+        .Err(err) => {
+            match err.kind {
+                .WouldBlock => (true, 0)
+                _ => (false, 0),
+            }
+        }
+    }
+}
+
+priv fn unix_send(raw: i32, bytes: [u8]) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let outcome: bool = try {
+        std.sys.Net.send(fd, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    outcome
+}
+
+/// Listen on a path. A stale socket file is removed first.
+pub fn DeviceServer.bind(path: str) -> DeviceServer needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let _ = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let listener = std.sys.Unix.listen(path, 8)?
+    let nonblocking: Result<(), std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        .Ok(())
+    } catch {
+        err => .Err(err)
+    }
+    let raw = std.os.into_raw(move listener)
+    match nonblocking {
+        .Ok(_) => {}
+        .Err(err) => fail err,
+    }
+    DeviceServer {
+        listener: raw
+        path: path.clone()
+        clients: []
+    }
+}
+
+pub fn DeviceServer.path(server: DeviceServer) -> str {
+    server.path.clone()
+}
+
+/// Close the listener and every client.
+pub fn DeviceServer.close(move server: DeviceServer) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(std.os.from_raw(server.listener))
+    for client in server.clients {
+        std.sys.Net.close_quiet(std.os.from_raw(client.0))
+    }
+}
+
+/// Answer whatever connected devices have sent, without waiting.
+pub fn DeviceServer.poll(mut server: DeviceServer, mut bus: DeviceBus) -> () needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+    loop {
+        match unix_accept(server.listener) {
+            .Some(client) => {
+                let nonblocking: Result<(), std.sys.IoError> = try {
+                    std.sys.Net.set_nonblocking(client, true)?
+                    .Ok(())
+                } catch {
+                    err => .Err(err)
+                }
+                let raw = std.os.into_raw(move client)
+                match nonblocking {
+                    .Ok(_) => {}
+                    .Err(err) => fail err,
+                }
+                server.clients.push((raw, std.bytes.Bytes.with_capacity(256)))
+            }
+            .None => break,
+        }
+    }
+    let i = 0u64
+    while i < server.clients.len() {
+        let raw = server.clients[i].0
+        loop {
+            let chunk = std.bytes.Bytes.with_capacity(256)
+            let pair = unix_recv(raw, mut chunk)
+            if !pair.0 || pair.1 == 0 {
+                break
+            }
+            server.clients[i].1.push_bytes(chunk.view_of())
+        }
+        loop {
+            let decoded = decode_request(server.clients[i].1.view_of())
+            match decoded {
+                .Some(pair) => {
+                    server.clients[i].1.consume(pair.1)
+                    let answer = serve(mut bus, pair.0)
+                    let _ = unix_send(raw, answer.encode_reply())
+                }
+                .None => break,
+            }
+        }
+        i += 1u64
+    }
+}
