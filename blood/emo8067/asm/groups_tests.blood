@@ -1,0 +1,42 @@
+namespace emo8067.asm.groups
+
+test "group tables are read" {
+    let all = forms()
+    assert all.len() == 96
+    let group_one = 0u64
+    for f in all {
+        if f.opcode == 0x80 {
+            group_one += 1u64
+        }
+    }
+    assert group_one == 8
+}
+
+test "group operation chooses its digit" {
+    match find(0x80, "ADD") {
+        .Some(add) => {
+            assert add.digit == 0
+            assert add.operands() == "r/m8,i8"
+        }
+        .None => assert false,
+    }
+    match find(0x80, "AND") {
+        .Some(and) => assert and.digit == 4,
+        .None => assert false,
+    }
+    match find(0xD0, "ROL") {
+        .Some(rol) => {
+            assert rol.digit == 0
+            assert rol.operands() == "r/m8,1"
+        }
+        .None => assert false,
+    }
+    match find_text(0xFF, "CALL", "CALL m16 (inter)") {
+        .Some(f) => assert f.digit == 3,
+        .None => assert false,
+    }
+    match find_digit(0xFF, 2) {
+        .Some(f) => assert f.operands() == "r16/m16 (intra)",
+        .None => assert false,
+    }
+}

@@ -1,0 +1,64 @@
+namespace emo8067.asm.modrm
+
+/// The 16-bit registers, in the order the REG and R/M fields name them.
+pub const REG16: [str; 8] = ["AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI"]
+
+/// The 8-bit registers the REG field names.
+pub const REG8: [str; 8] = ["AL", "CL", "DL", "BL", "AH", "CH", "DH", "BH"]
+
+/// The 8-bit registers the R/M field names.
+pub const RM8: [str; 8] = ["AL", "CL", "DL", "BL", "AH", "CH", "DH", "BH"]
+
+/// The width of an operand.
+@derive(Copy, Eq, Show)
+pub enum Width {
+    Byte
+    Word
+}
+
+pub fn Width.field_of(w: Width, name: str) -> Option<u8> {
+    let table = if w == .Byte { REG8 } else { REG16 }
+    let i = 0u64
+    while i < 8 {
+        if table[i] == name {
+            return .Some(i.to_u8())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Width.rm_field_of(w: Width, name: str) -> Option<u8> {
+    let table = if w == .Byte { RM8 } else { REG16 }
+    let i = 0u64
+    while i < 8 {
+        if table[i] == name {
+            return .Some(i.to_u8())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// The MOD field: how the operand is addressed.
+@derive(Copy, Eq, Show)
+pub enum Mod {
+    Memory
+    Byte
+    Word
+    Register
+}
+
+pub fn Mod.value(m: Mod) -> u8 {
+    match m {
+        .Memory => 0b00
+        .Byte => 0b01
+        .Word => 0b10
+        .Register => 0b11
+    }
+}
+
+/// Build a ModR/M byte.
+pub fn byte_for(modrm: Mod, reg: u8, rm: u8) -> u8 {
+    (modrm.value() << 6u8) | ((reg & 0b111) << 3u8) | (rm & 0b111)
+}

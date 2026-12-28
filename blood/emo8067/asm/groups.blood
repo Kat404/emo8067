@@ -1,0 +1,113 @@
+namespace emo8067.asm.groups
+
+/// One form of a group.
+@derive(Eq, Show)
+pub struct GroupForm {
+    pub opcode: u8
+    pub digit: u8
+    pub text: str
+}
+
+pub fn GroupForm.mnemonic(g: GroupForm) -> str {
+    if g.text.contains(" ") {
+        let pair = g.text.split_once(" ") ?? std.text.Pair { before: g.text.clone(), after: "" }
+        pair.before.clone()
+    } else {
+        g.text.clone()
+    }
+}
+
+pub fn GroupForm.mnemonic_form(g: GroupForm) -> (str, str) {
+    if g.text.contains(" ") {
+        let pair = g.text.split_once(" ") ?? std.text.Pair { before: g.text.clone(), after: "" }
+        (pair.before.clone(), pair.after.trim().clone())
+    } else {
+        (g.text.clone(), "")
+    }
+}
+
+pub fn GroupForm.names(g: GroupForm) -> Vec<str> {
+    let out: Vec<str> = []
+    let mnemonic = g.mnemonic()
+    for part in mnemonic.split("/") {
+        out.push(part.trim().clone())
+    }
+    out
+}
+
+pub fn GroupForm.operands(g: GroupForm) -> str {
+    let pair = g.mnemonic_form()
+    pair.1
+}
+
+pub fn forms() -> Vec<GroupForm> {
+    let out: Vec<GroupForm> = []
+    for i in 0..GROUP_FORMS.len() {
+        let f = GROUP_FORMS[i]
+        out.push(GroupForm { opcode: f.opcode, digit: f.digit, text: f.text.clone() })
+    }
+    out
+}
+
+pub fn find_text(opcode: u8, mnemonic: str, text: str) -> Option<GroupForm> {
+    for f in move forms() {
+        if f.opcode == opcode && f.text == text {
+            for name in f.names() {
+                if std.text.eq_ignore_ascii_case(name, mnemonic) {
+                    return .Some(f)
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn find(opcode: u8, mnemonic: str) -> Option<GroupForm> {
+    for f in move forms() {
+        if f.opcode == opcode {
+            for name in f.names() {
+                if std.text.eq_ignore_ascii_case(name, mnemonic) {
+                    return .Some(f)
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn find_digit(opcode: u8, digit: u8) -> Option<GroupForm> {
+    for f in move forms() {
+        if f.opcode == opcode && f.digit == digit {
+            return .Some(f)
+        }
+    }
+    .None
+}
+
+pub fn find_for(opcode: u8, mnemonic: str, fits: Option<str>) -> Option<GroupForm> {
+    let candidates: Vec<GroupForm> = []
+    for f in move forms() {
+        if f.opcode == opcode {
+            for name in f.names() {
+                if std.text.eq_ignore_ascii_case(name, mnemonic) {
+                    candidates.push(f.clone())
+                    break
+                }
+            }
+        }
+    }
+    match fits {
+        .Some(want) => {
+            for i in 0..candidates.len() {
+                if candidates[i].operands() == want {
+                    return .Some(candidates[i].clone())
+                }
+            }
+        }
+        .None => {}
+    }
+    if candidates.len() > 0 {
+        return .Some(candidates[0].clone())
+    }
+    .None
+}
