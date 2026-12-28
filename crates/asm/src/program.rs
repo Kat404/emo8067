@@ -827,7 +827,10 @@ fn parse_memory(value: &str, number: usize) -> Result<Vec<MemoryWrite>, Error> {
         let (address, bytes) = entry.split_once(',').ok_or_else(wrong)?;
         let target = parse_memory_target(address).ok_or_else(wrong)?;
         let clean: String = bytes.chars().filter(|c| !c.is_whitespace()).collect();
-        if clean.is_empty() || !clean.len().is_multiple_of(2) {
+        if clean.is_empty()
+            || !clean.len().is_multiple_of(2)
+            || !clean.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
             return Err(wrong());
         }
         let mut parsed = Vec::with_capacity(clean.len() / 2);

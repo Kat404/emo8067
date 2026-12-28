@@ -146,6 +146,9 @@ fn a_malformed_mem_directive_is_refused_at_its_line() {
         "#mem=100000,00#",
         "#mem=1000#",
         "#mem=1000,#",
+        "#mem=1000,+1#",
+        "#mem=1000,+A#",
+        "#mem=1000,0g#",
     ] {
         let error = assemble_program(&format!("{bad}\nnop\n")).unwrap_err();
         let Error::AtLine { line, error } = error else {
