@@ -27,7 +27,8 @@ the wire protocol; `a5333fa` ported the complete BIOS (28 tests) and
 `line.blood`, `macros.blood`, `directives.blood` and `program.blood`'s
 build directives/`.binf` (`986d632`, `3e1a8e6`, `997c924`, `2652f1a`,
 `df34376`; 203 Blood tests green). The maintainer accepted the Blood
-0.0.25 platform risk; T6 (assembler back half) is next. `main` also carries the
+0.0.25 platform risk; T6 has started: `modrm.blood`, `groups.blood` (generated 96-row table) and
+`x87.blood` are ported with 7 tests (`c24cd5b`; 210 Blood tests green). `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
