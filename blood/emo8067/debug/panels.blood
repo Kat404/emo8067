@@ -1,5 +1,17 @@
 namespace emo8067.debug.panels
 
+/// The columns the guest's text page has by default.
+pub const SCREEN_COLUMNS: u64 = 80
+
+/// The rows the guest's text page has by default.
+pub const SCREEN_ROWS: u64 = 25
+
+/// The pages of text memory the hardware has.
+pub const SCREEN_PAGES: u8 = 8
+
+/// The bytes between two pages of text memory.
+const PAGE_STRIDE: u16 = 0x1000
+
 /// One of the thirteen registers the panel shows.
 @derive(Copy, Eq, Show)
 pub enum Register {
@@ -42,6 +54,14 @@ pub fn Register.name(r: Register) -> str {
     }
 }
 
+pub fn Register.write(r: Register, mut cpu: emo8067.core.Cpu, value: u16) {
+    match r {
+        .Word(reg) => cpu.regs.set_word(reg, value)
+        .Segment(seg) => cpu.regs.set_segment(seg, value)
+        .Ip => cpu.regs.ip = value
+    }
+}
+
 /// One of the nine flags the panel shows.
 @derive(Copy, Eq, Show)
 pub enum Flag {
@@ -79,5 +99,445 @@ pub fn Flag.name(f: Flag) -> str {
         .Of => "OF"
         .If => "IF"
         .Df => "DF"
+    }
+}
+
+pub fn Flag.mask(f: Flag) -> u16 {
+    match f {
+        .Cf => emo8067.core.CF
+        .Pf => emo8067.core.PF
+        .Af => emo8067.core.AF
+        .Zf => emo8067.core.ZF
+        .Sf => emo8067.core.SF
+        .Tf => emo8067.core.TF
+        .Of => emo8067.core.OF
+        .If => emo8067.core.IF
+        .Df => emo8067.core.DF
+    }
+}
+
+pub fn Flag.write(f: Flag, mut cpu: emo8067.core.Cpu, value: bool) {
+    cpu.regs.flags.set(f.mask(), value)
+}
+
+/// What is being edited, in place.
+@derive(Eq, Show)
+pub enum Edit {
+    Register { register: Register, text: str }
+    Flag { flag: Flag, text: str }
+    Byte { segment: u16, offset: u16, text: str }
+    Condition { index: u64, id: u64, segment: u16, offset: u16, text: str }
+}
+
+pub fn Edit.text(e: Edit) -> str {
+    match e {
+        .Register { text, .. } => text.clone()
+        .Flag { text, .. } => text.clone()
+        .Byte { text, .. } => text.clone()
+        .Condition { text, .. } => text.clone()
+    }
+}
+
+/// The address the memory window is jumped to.
+@derive(Eq, Show)
+pub struct Goto {
+    pub text: str
+}
+
+/// What the panels show, besides the machine's own state, and where the user is.
+@derive(Eq, Show)
+pub struct Ui {
+    pub memory_at: u16
+    pub memory_len: u64
+    pub disassembly_len: u64
+    pub stack_len: u64
+    pub screen_segment: u16
+    pub screen_page: u8
+    pub cursor: u64
+    pub register_cursor: u64
+    pub flag_cursor: u64
+    pub condition_cursor: u64
+    pub stack_scroll: u16
+    pub goto_segment: Option<u16>
+    pub edit: Option<Edit>
+    pub goto: Option<Goto>
+}
+
+pub fn Ui.default() -> Ui {
+    Ui {
+        memory_at: 0
+        memory_len: 256
+        disassembly_len: 16
+        stack_len: 8
+        screen_segment: 0xB800
+        screen_page: 0
+        cursor: 0
+        register_cursor: 0
+        flag_cursor: 0
+        condition_cursor: 0
+        stack_scroll: 0
+        goto_segment: .None
+        edit: .None
+        goto: .None
+    }
+}
+
+@overflow(wrap)
+priv fn wrap_add_u16(a: u16, b: u16) -> u16 {
+    a + b
+}
+
+@overflow(wrap)
+priv fn wrap_sub_u16(a: u16, b: u16) -> u16 {
+    a - b
+}
+
+@overflow(wrap)
+priv fn wrap_mul_u16(a: u16, b: u16) -> u16 {
+    a * b
+}
+
+pub fn Ui.memory_segment(ui: Ui, cpu: emo8067.core.Cpu) -> u16 {
+    match ui.goto_segment {
+        .Some(seg) => seg
+        .None => cpu.regs.segment(.Ds)
+    }
+}
+
+pub fn Ui.stack_at(ui: Ui, cpu: emo8067.core.Cpu) -> u16 {
+    wrap_add_u16(cpu.regs.word(.Sp), ui.stack_scroll)
+}
+
+pub fn Ui.anchored_at(_ui: Ui, cpu: emo8067.core.Cpu) -> u16 {
+    cpu.regs.ip
+}
+
+/// One line of the disassembly panel.
+@derive(Eq, Show)
+pub struct Line {
+    pub segment: u16
+    pub offset: u16
+    pub bytes: Vec<u8>
+    pub text: str
+}
+
+/// One register of the panel: which one it is, and what it holds.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    pub register: Register
+    pub value: u16
+}
+
+pub fn Cell.new(register: Register, value: u16) -> Cell {
+    Cell { register: register, value: value }
+}
+
+/// The registers panel.
+@derive(Copy, Eq, Show)
+pub struct Registers {
+    pub ax: u16
+    pub bx: u16
+    pub cx: u16
+    pub dx: u16
+    pub sp: u16
+    pub bp: u16
+    pub si: u16
+    pub di: u16
+    pub cs: u16
+    pub ds: u16
+    pub es: u16
+    pub ss: u16
+    pub ip: u16
+    pub flags: u16
+}
+
+pub fn Registers.cells(r: Registers) -> [Cell; 13] {
+    [
+        Cell.new(.Word(.Ax), r.ax),
+        Cell.new(.Word(.Bx), r.bx),
+        Cell.new(.Word(.Cx), r.cx),
+        Cell.new(.Word(.Dx), r.dx),
+        Cell.new(.Word(.Si), r.si),
+        Cell.new(.Word(.Di), r.di),
+        Cell.new(.Word(.Bp), r.bp),
+        Cell.new(.Word(.Sp), r.sp),
+        Cell.new(.Segment(.Cs), r.cs),
+        Cell.new(.Segment(.Ds), r.ds),
+        Cell.new(.Segment(.Es), r.es),
+        Cell.new(.Segment(.Ss), r.ss),
+        Cell.new(.Ip, r.ip)
+    ]
+}
+
+pub fn Registers.flag(r: Registers, flag: Flag) -> bool {
+    (r.flags & flag.mask()) != 0
+}
+
+/// The memory panel: the bytes around the cursor, and the same bytes as characters.
+@derive(Eq, Show)
+pub struct MemoryView {
+    pub segment: u16
+    pub at: u16
+    pub window_at: u16
+    pub cursor: u64
+    pub bytes: Vec<u8>
+    pub ascii: str
+}
+
+/// The stack panel: the words on the stack, from the top down.
+@derive(Eq, Show)
+pub struct StackView {
+    pub segment: u16
+    pub sp: u16
+    pub words: Vec<u16>
+}
+
+/// One cell of the guest's screen: what it says and how it is drawn.
+@derive(Copy, Eq, Show)
+pub struct ScreenCell {
+    pub character: u8
+    pub attribute: u8
+}
+
+pub fn ScreenCell.foreground(c: ScreenCell) -> u8 {
+    c.attribute & 0x07
+}
+
+pub fn ScreenCell.background(c: ScreenCell) -> u8 {
+    (c.attribute >> 4u8) & 0x0F
+}
+
+pub fn ScreenCell.blink(c: ScreenCell) -> bool {
+    (c.attribute & 0x08) != 0
+}
+
+/// Where the cursor is on the guest's screen.
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    pub row: u64
+    pub column: u64
+}
+
+/// The graphics page: the framebuffer of the graphical mode.
+@derive(Eq, Show)
+pub struct Graphics {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+/// The screen panel: the guest's text page or graphics page.
+@derive(Eq, Show)
+pub struct ScreenView {
+    pub segment: u16
+    pub page: u8
+    pub columns: u64
+    pub rows: u64
+    pub cells: Vec<ScreenCell>
+    pub cursor: Option<Cursor>
+    pub graphics: Option<Graphics>
+}
+
+/// Every panel, drawn from the machine and the UI's state.
+@derive(Eq, Show)
+pub struct Panels {
+    pub disassembly: Vec<Line>
+    pub registers: Registers
+    pub memory: MemoryView
+    pub stack: StackView
+    pub screen: ScreenView
+}
+
+pub fn Panels.of(cpu: emo8067.core.Cpu, ui: Ui) -> Panels {
+    let registers = Registers {
+        ax: cpu.regs.word(.Ax)
+        bx: cpu.regs.word(.Bx)
+        cx: cpu.regs.word(.Cx)
+        dx: cpu.regs.word(.Dx)
+        sp: cpu.regs.word(.Sp)
+        bp: cpu.regs.word(.Bp)
+        si: cpu.regs.word(.Si)
+        di: cpu.regs.word(.Di)
+        cs: cpu.regs.segment(.Cs)
+        ds: cpu.regs.segment(.Ds)
+        es: cpu.regs.segment(.Es)
+        ss: cpu.regs.segment(.Ss)
+        ip: cpu.regs.ip
+        flags: cpu.regs.flags.bits
+    }
+    Panels {
+        disassembly: disassembly_of(cpu, ui)
+        registers: registers
+        memory: memory_of(cpu, ui)
+        stack: stack_of(cpu, ui)
+        screen: screen_of(cpu, ui)
+    }
+}
+
+priv fn disassembly_of(cpu: emo8067.core.Cpu, ui: Ui) -> Vec<Line> {
+    let segment = cpu.regs.segment(.Cs)
+    let anchor = ui.anchored_at(cpu)
+    let bytes: Vec<u8> = []
+    let off: u16 = 0
+    while off <= 255 {
+        bytes.push(cpu.mem.read_u8(segment, wrap_add_u16(anchor, off)))
+        if off == 255 {
+            break
+        }
+        off += 1u16
+    }
+    let out: Vec<Line> = []
+    let at = anchor
+    let i: u64 = 0
+    while i < ui.disassembly_len {
+        let start = wrap_sub_u16(at, anchor).to_u64()
+        let rest: Vec<u8> = []
+        let k = start
+        while k < bytes.len() {
+            rest.push(bytes[k])
+            k += 1u64
+        }
+        let inst = match emo8067.asm.disasm.disassemble(rest.view_of(), at) {
+            .Ok(decoded) => decoded
+            .Err(_) => break
+        }
+        let take = if inst.length < rest.len() { inst.length } else { rest.len() }
+        let inst_bytes: Vec<u8> = []
+        let j: u64 = 0
+        while j < take {
+            inst_bytes.push(rest[j])
+            j += 1u64
+        }
+        out.push(Line {
+            segment: segment
+            offset: at
+            bytes: inst_bytes
+            text: inst.text
+        })
+        at = wrap_add_u16(at, inst.length.to_u16())
+        i += 1u64
+    }
+    out
+}
+
+priv fn memory_of(cpu: emo8067.core.Cpu, ui: Ui) -> MemoryView {
+    let count: u64 = if ui.memory_len > 0 { ui.memory_len } else { 1 }
+    let segment = ui.memory_segment(cpu)
+    let half = (count / 2u64).to_u16()
+    let window_at: u16 = if ui.memory_at > half { ui.memory_at - half } else { 0 }
+    let bytes: Vec<u8> = []
+    let ascii_bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < count {
+        let b = cpu.mem.read_u8(segment, wrap_add_u16(window_at, i.to_u16()))
+        bytes.push(b)
+        if b >= 0x20u8 && b < 0x7Fu8 {
+            ascii_bytes.push(b)
+        } else {
+            ascii_bytes.push(46u8)
+        }
+        i += 1u64
+    }
+    MemoryView {
+        segment: segment
+        at: ui.memory_at
+        window_at: window_at
+        cursor: wrap_sub_u16(ui.memory_at, window_at).to_u64()
+        bytes: bytes
+        ascii: std.text.from_utf8_lossy(ascii_bytes.view_of())
+    }
+}
+
+priv fn stack_of(cpu: emo8067.core.Cpu, ui: Ui) -> StackView {
+    let segment = cpu.regs.segment(.Ss)
+    let sp = cpu.regs.word(.Sp)
+    let at = ui.stack_at(cpu)
+    let words: Vec<u16> = []
+    let i: u64 = 0
+    while i < ui.stack_len {
+        let offset = wrap_add_u16(at, wrap_mul_u16(2u16, i.to_u16()))
+        words.push(cpu.mem.read_u16(segment, offset))
+        i += 1u64
+    }
+    StackView { segment: segment, sp: sp, words: words }
+}
+
+priv fn screen_of(cpu: emo8067.core.Cpu, ui: Ui) -> ScreenView {
+    let video = cpu.video()
+    if video.mode == emo8067.core.MODE_GRAPHICS {
+        return graphics_of(cpu, video)
+    }
+    let page = if ui.screen_page < SCREEN_PAGES { ui.screen_page } else { SCREEN_PAGES - 1u8 }
+    let base = page.to_u16() * PAGE_STRIDE
+    let columns = video.columns.to_u64()
+    let rows = video.rows.to_u64()
+    let total = columns * rows
+    let cells: Vec<ScreenCell> = []
+    let i: u64 = 0
+    while i < total {
+        let at = wrap_add_u16(base, wrap_mul_u16(2u16, i.to_u16()))
+        let ch = cpu.mem.read_u8(ui.screen_segment, at)
+        let attr = cpu.mem.read_u8(ui.screen_segment, wrap_add_u16(at, 1u16))
+        cells.push(ScreenCell {
+            character: printable_byte(ch)
+            attribute: attr
+        })
+        i += 1u64
+    }
+    let cursor: Option<Cursor> = if video.page == page && video.cursor_visible {
+        .Some(Cursor {
+            row: video.cursor_row.to_u64()
+            column: video.cursor_column.to_u64()
+        })
+    } else {
+        .None
+    }
+    ScreenView {
+        segment: ui.screen_segment
+        page: page
+        columns: columns
+        rows: rows
+        cells: cells
+        cursor: cursor
+        graphics: .None
+    }
+}
+
+priv fn graphics_of(cpu: emo8067.core.Cpu, video: emo8067.core.Video) -> ScreenView {
+    let width = emo8067.core.GRAPHICS_WIDTH.to_u64()
+    let height = emo8067.core.GRAPHICS_HEIGHT.to_u64()
+    let at = emo8067.core.Memory.physical(emo8067.core.GRAPHICS_SEGMENT, 0)
+    let slice = cpu.mem.slice(at, width * height)
+    let pixels: Vec<u8> = []
+    let p: u64 = 0
+    while p < slice.len() {
+        pixels.push(slice[p])
+        p += 1u64
+    }
+    let columns = video.columns.to_u64()
+    let rows = video.rows.to_u64()
+    let cells: Vec<ScreenCell> = []
+    let total = columns * rows
+    let i: u64 = 0
+    while i < total {
+        cells.push(ScreenCell { character: 32u8, attribute: 0u8 })
+        i += 1u64
+    }
+    ScreenView {
+        segment: emo8067.core.GRAPHICS_SEGMENT
+        page: 0
+        columns: columns
+        rows: rows
+        cells: cells
+        cursor: .None
+        graphics: .Some(Graphics { width: width, height: height, pixels: pixels })
+    }
+}
+
+priv fn printable_byte(b: u8) -> u8 {
+    if b >= 0x20u8 && b < 0x7Fu8 {
+        b
+    } else {
+        32u8
     }
 }

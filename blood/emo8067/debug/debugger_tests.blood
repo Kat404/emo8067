@@ -1,0 +1,218 @@
+namespace emo8067.debug.debugger
+
+priv fn debugger_with(code: [u8]) -> Debugger {
+    let d = Debugger.new()
+    assert d.cpu.mem.load_at(0, code).is_ok()
+    d.cpu.regs.set_segment(.Cs, 0x0000)
+    d.cpu.regs.set_segment(.Es, 0x0000)
+    d.cpu.regs.set_segment(.Ds, 0x0000)
+    d.cpu.regs.set_segment(.Ss, 0x0000)
+    d.cpu.regs.ip = 0x0000
+    d
+}
+
+test "debugger builds every edit payload" {
+    let d = Debugger.new()
+    d.cpu.regs.set_segment(.Ds, 0x2000)
+    d.ui.memory_at = 0x1234
+
+    assert d.register_edit(3) == .Some(.Register {
+        register: emo8067.debug.panels.ALL_REGISTERS[3]
+        text: ""
+    })
+    assert d.flag_edit(4) == .Some(.Flag {
+        flag: emo8067.debug.panels.ALL_FLAGS[4]
+        text: ""
+    })
+    assert d.byte_edit() == .Byte {
+        segment: 0x2000
+        offset: 0x1234
+        text: ""
+    }
+    assert d.register_edit(13) == .None
+    assert d.flag_edit(9) == .None
+}
+
+test "debugger successful load resets execution state and status" {
+    let d = Debugger.new()
+    let first = match emo8067.asm.program.assemble_program("org 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    assert d.load(move first).is_ok()
+    let _ = d.step()
+    assert d.finished
+    assert d.steps == 1
+    d.status = .Some("an old stop")
+
+    let second = match emo8067.asm.program.assemble_program("org 100h\nnop\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    assert d.load(move second).is_ok()
+    assert !d.finished
+    assert d.steps == 0
+    assert d.executed.len() == 0
+    assert d.last_ran == .None
+    assert d.status == .None
+
+    let before = d.cpu.regs.ip
+    let _ = d.step()
+    assert d.steps == 1
+    assert d.cpu.regs.ip != before
+}
+
+test "debugger execution marks track visits and rewind removes only last" {
+    let code: [u8; 2] = [0x90, 0x90]
+    let d = debugger_with(code[0..2])
+    let _ = d.step()
+    let _ = d.step()
+    assert d.executed.len() == 2
+    assert d.executed[0] == 0x0000
+    assert d.executed[1] == 0x0001
+
+    d.step_back()
+    assert d.executed.len() == 1
+    assert d.executed[0] == 0x0000
+
+    d.step_back()
+    assert d.executed.len() == 0
+}
+
+test "debugger loop visit rewinds only its own mark" {
+    let code: [u8; 2] = [0xEB, 0xFE]
+    let d = debugger_with(code[0..2])
+    let _ = d.step()
+    let _ = d.step()
+    assert d.executed.len() == 2
+    assert d.executed[0] == 0x0000
+    assert d.executed[1] == 0x0000
+
+    d.step_back()
+    assert d.executed.len() == 1
+    assert d.executed[0] == 0x0000
+
+    d.step_back()
+    assert d.executed.len() == 0
+}
+
+test "debugger refused rewind leaves marks and steps unchanged" {
+    let d = Debugger.new()
+    d.executed = [0x1234]
+    d.steps = 2
+    d.step_back()
+    assert d.executed.len() == 1
+    assert d.executed[0] == 0x1234
+    assert d.steps == 2
+    assert d.status == .Some("There are no recorded back steps ....")
+}
+
+test "debugger rewinding faulted step leaves counted steps and marks alone" {
+    let code: [u8; 3] = [0x90, 0xC4, 0xC0]
+    let d = debugger_with(code[0..3])
+    let _ = d.step()
+    assert d.steps == 1
+    assert d.executed.len() == 1
+
+    let _ = d.step()
+    assert d.finished
+    assert d.steps == 1
+    assert d.executed.len() == 1
+
+    d.step_back()
+    assert d.steps == 1
+    assert d.executed.len() == 1
+    assert d.executed[0] == 0x0000
+    assert d.cpu.regs.ip == 0x0001
+    assert !d.finished
+}
+
+test "debugger condition prompt edits selected breakpoint by identity" {
+    let d = Debugger.new()
+    assert d.breakpoints.add(0x1000, 0x0100, .Some("AX")).is_ok()
+    assert d.breakpoints.add(0x1000, 0x0100, .Some("BX")).is_ok()
+
+    let edit = match d.condition_edit_at(1) {
+        .Ok(e) => e
+        .Err(_) => {
+            assert false
+            emo8067.debug.panels.Edit.Byte { segment: 0, offset: 0, text: "" }
+        }
+    }
+    let filled = match edit {
+        .Condition { index, id, segment, offset, .. } => {
+            emo8067.debug.panels.Edit.Condition {
+                index: index
+                id: id
+                segment: segment
+                offset: offset
+                text: "CX"
+            }
+        }
+        other => other
+    }
+    d.ui.edit = .Some(filled)
+    d.commit_edit()
+
+    let listing = d.breakpoints.listing()
+    assert listing[0].condition == .Some("AX")
+    assert listing[1].condition == .Some("CX")
+}
+
+test "debugger watchpoint has no condition prompt" {
+    let d = Debugger.new()
+    d.breakpoints.watch(0x1000, 0x0200, .Write)
+    assert d.condition_edit_at(0) == .Err(.NoBreakpoint)
+}
+
+test "debugger removed breakpoint rejects condition commit" {
+    let d = Debugger.new()
+    assert d.breakpoints.add(0x1000, 0x0100, .Some("AX")).is_ok()
+    assert d.breakpoints.add(0x1000, 0x0110, .Some("BX")).is_ok()
+    let edit = match d.condition_edit_at(1) {
+        .Ok(e) => e
+        .Err(_) => {
+            assert false
+            emo8067.debug.panels.Edit.Byte { segment: 0, offset: 0, text: "" }
+        }
+    }
+    let filled = match edit {
+        .Condition { index, id, segment, offset, .. } => {
+            emo8067.debug.panels.Edit.Condition {
+                index: index
+                id: id
+                segment: segment
+                offset: offset
+                text: "CX"
+            }
+        }
+        other => other
+    }
+    d.ui.edit = .Some(filled)
+    let _ = d.breakpoints.remove(0x1000, 0x0110)
+    d.commit_edit()
+
+    assert d.ui.edit != .None
+    assert d.breakpoints.listing()[0].condition == .Some("AX")
+    assert d.status == .Some("no breakpoint there")
+}
+
+test "debugger console commands drive machine state and log" {
+    let d = Debugger.new()
+    d.cpu.bus.add_counter(0x0123, 0)
+    d.run_console_command("r AX 1234h")
+    assert d.cpu.regs.word(.Ax) == 0x1234
+    d.run_console_command("rf CF 1")
+    assert d.cpu.regs.flags.get(emo8067.core.CF)
+    d.run_console_command("r AX")
+    assert d.console.output.len() >= 2
+    assert d.console.output[d.console.output.len() - 1u64] == "AX 1234"
+    d.run_console_command("x")
+    assert d.status == .Some("the console does not know the command: x")
+}

@@ -1,0 +1,809 @@
+namespace emo8067.debug.debugger
+
+/// What the console says when the machine has stopped for good.
+const HALTED: str = "the machine is halted"
+
+/// How many instructions the machine may run before the budget is out.
+const BUDGET: u64 = 100_000
+
+priv fn out_of_budget() -> str {
+    "the budget of ${BUDGET} instructions ran out"
+}
+
+/// The debugger: the machine, the state around it, and the actions.
+pub struct Debugger {
+    pub cpu: emo8067.core.Cpu
+    pub name: str
+    pub program: Option<emo8067.asm.program.Program>
+    pub breakpoints: emo8067.debug.breakpoints.Breakpoints
+    pub executed: Vec<u16>
+    pub last_ran: Option<u16>
+    pub steps: u64
+    pub console: emo8067.debug.console.Console
+    pub ui: emo8067.debug.panels.Ui
+    pub finished: bool
+    pub status: Option<str>
+}
+
+pub fn Debugger.new() -> Debugger {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.enable_history()
+    Debugger {
+        cpu: cpu
+        name: "no program"
+        program: .None
+        breakpoints: emo8067.debug.breakpoints.Breakpoints.new()
+        executed: []
+        last_ran: .None
+        steps: 0
+        console: emo8067.debug.console.Console.new()
+        ui: emo8067.debug.panels.Ui.default()
+        finished: false
+        status: .None
+    }
+}
+
+pub fn Debugger.load(mut d: Debugger, move program: emo8067.asm.program.Program) -> Result<(), str> {
+    let cpu = emo8067.debug.machine.load(program)?
+    cpu.enable_history()
+    d.cpu = cpu
+    d.program = .Some(program)
+    d.finished = false
+    d.steps = 0
+    d.executed = []
+    d.last_ran = .None
+    d.status = .None
+    .Ok(())
+}
+
+pub fn Debugger.panels(d: Debugger) -> emo8067.debug.panels.Panels {
+    d.panels_with(d.ui.disassembly_len)
+}
+
+pub fn Debugger.panels_with(d: Debugger, disassembly_len: u64) -> emo8067.debug.panels.Panels {
+    let ui = d.ui.clone()
+    ui.disassembly_len = disassembly_len
+    ui.screen_page = d.cpu.video().page
+    emo8067.debug.panels.Panels.of(d.cpu, ui)
+}
+
+pub fn Debugger.memory_segment(d: Debugger) -> u16 {
+    d.ui.memory_segment(d.cpu)
+}
+
+pub fn Debugger.stack_at(d: Debugger) -> u16 {
+    d.ui.stack_at(d.cpu)
+}
+
+pub fn Debugger.source_view(d: Debugger, count: u64) -> emo8067.debug.source.SourceView {
+    match d.program {
+        .Some(program) => emo8067.debug.source.SourceView.of(program, d.cpu, count)
+        .None => emo8067.debug.source.SourceView { lines: [], current: .None }
+    }
+}
+
+pub fn Debugger.push_key(mut d: Debugger, scan_code: u8, ascii: u8) -> bool {
+    d.cpu.push_key(scan_code, ascii)
+}
+
+pub fn Debugger.step(mut d: Debugger) -> bool {
+    if d.finished {
+        return false
+    }
+    let at = d.cpu.regs.ip
+    match d.cpu.step() {
+        .Ok(info) => {
+            d.steps += 1u64
+            d.executed.push(at)
+            d.last_ran = .Some(at)
+            d.ui.cursor = 0
+            if info.opcode == 0xF4 {
+                d.finished = true
+            }
+            d.watchpoint_hit()
+        }
+        .Err(error) => {
+            d.finished = true
+            d.status = .Some("the machine stopped: ${error}")
+            false
+        }
+    }
+}
+
+priv fn Debugger.watchpoint_hit(mut d: Debugger) -> bool {
+    let write = d.cpu.mem.last_write
+    match write {
+        .Some((segment, offset, width)) => {
+            let report = d.breakpoints.written(.Some((segment, offset, width)))
+            if report.hit.len() > 0 {
+                let s = std.text.fmt_hex_u64_upper(segment.to_u64(), 4)
+                let o = std.text.fmt_hex_u64_upper(offset.to_u64(), 4)
+                d.status = .Some("the machine wrote ${s}:${o}")
+                true
+            } else {
+                d.status = .None
+                false
+            }
+        }
+        .None => {
+            d.status = .None
+            false
+        }
+    }
+}
+
+pub fn Debugger.run_to_the_next_breakpoint(mut d: Debugger) {
+    let i: u64 = 0
+    while i < BUDGET {
+        if d.at_breakpoint() {
+            d.ui.cursor = 0
+            return
+        }
+        let stopped = d.step()
+        if stopped || d.finished {
+            return
+        }
+        i += 1u64
+    }
+    d.status = .Some(out_of_budget())
+}
+
+pub fn Debugger.step_back(mut d: Debugger) {
+    let undo = match d.cpu.rewind() {
+        .Some(u) => u
+        .None => {
+            let msg: str = if d.cpu.history.is_broken() {
+                "the step was too big to undo"
+            } else if d.cpu.history.discarded_by_a_host_write() {
+                "the history was discarded by a key the host wrote"
+            } else if d.cpu.history.is_discarded() {
+                "the history was discarded by a step that wrote too much"
+            } else {
+                "There are no recorded back steps ...."
+            }
+            d.status = .Some(msg)
+            return
+        }
+    }
+    d.ui.cursor = 0
+    if undo.counted {
+        let at = undo.regs.ip
+        let i = d.executed.len()
+        while i > 0 {
+            i -= 1u64
+            if d.executed[i] == at {
+                let _ = try { d.executed.remove(i)? } catch { std.NotFound { .. } => 0u16 }
+                break
+            }
+        }
+        if d.steps > 0 {
+            d.steps -= 1u64
+        }
+        if d.executed.len() > 0 {
+            d.last_ran = .Some(d.executed[d.executed.len() - 1u64])
+        } else {
+            d.last_ran = .None
+        }
+    }
+    d.finished = d.cpu.halted
+    d.status = .None
+}
+
+pub fn Debugger.step_over(mut d: Debugger) {
+    let depth = d.cpu.call_depth
+    let i: u64 = 0
+    while i < BUDGET {
+        let stopped = d.step()
+        if stopped || d.finished {
+            return
+        }
+        if d.cpu.call_depth <= depth {
+            return
+        }
+        if d.at_breakpoint() {
+            d.status = .Some("the machine stopped at a breakpoint")
+            return
+        }
+        i += 1u64
+    }
+    d.status = .Some(out_of_budget())
+}
+
+priv fn Debugger.at_breakpoint(d: Debugger) -> bool {
+    d.breakpoints.stops_at(d.cpu, d.cpu.regs.segment(.Cs), d.cpu.regs.ip)
+}
+
+pub fn Debugger.toggle_watchpoint(mut d: Debugger) {
+    let segment = d.memory_segment()
+    let offset = d.ui.memory_at
+    if d.breakpoints.unwatch(segment, offset) != .None {
+        return
+    }
+    d.breakpoints.watch(segment, offset, .Write)
+}
+
+pub fn Debugger.toggle_breakpoint(mut d: Debugger) {
+    let panels = d.panels()
+    if d.ui.cursor >= panels.disassembly.len() {
+        return
+    }
+    let line = panels.disassembly[d.ui.cursor]
+    let address = line.offset
+    let segment = line.segment
+    if d.breakpoints.remove(segment, address) != .None {
+        return
+    }
+    let _ = d.breakpoints.add(segment, address, .None)
+}
+
+pub fn Debugger.commit_edit(mut d: Debugger) {
+    let edit = match d.ui.edit {
+        .Some(e) => e.clone()
+        .None => return
+    }
+    let text = emo8067.debug.panels.Edit.text(edit).trim().clone()
+    if text.len() == 0 {
+        match edit {
+            .Condition { index, id, .. } => {
+                d.commit_condition_at(index, id, .None)
+                return
+            }
+            _ => {
+                d.ui.edit = .None
+                d.status = .None
+                return
+            }
+        }
+    }
+    let value = match emo8067.debug.expr.evaluate(text, d.cpu) {
+        .Ok(v) => v
+        .Err(err) => {
+            d.status = .Some(emo8067.debug.expr.Error.text(err))
+            return
+        }
+    }
+    match edit {
+        .Register { register, .. } => {
+            if value < 0 || value > 0xFFFF {
+                d.status = .Some("value out of range: ${value}")
+                return
+            }
+            emo8067.debug.panels.Register.write(register, mut d.cpu, value.to_u16())
+        }
+        .Flag { flag, .. } => {
+            if value != 0 && value != 1 {
+                d.status = .Some("value out of range: ${value}")
+                return
+            }
+            emo8067.debug.panels.Flag.write(flag, mut d.cpu, value == 1)
+        }
+        .Byte { segment, offset, .. } => {
+            if value < 0 || value > 0xFF {
+                d.status = .Some("value out of range: ${value}")
+                return
+            }
+            d.cpu.mem.write_u8(segment, offset, value.to_u8())
+        }
+        .Condition { index, id, .. } => {
+            d.commit_condition_at(index, id, .Some(text))
+            return
+        }
+    }
+    d.ui.edit = .None
+    d.status = .None
+}
+
+pub fn Debugger.register_edit(_d: Debugger, index: u64) -> Option<emo8067.debug.panels.Edit> {
+    if index >= 13 {
+        return .None
+    }
+    .Some(.Register {
+        register: emo8067.debug.panels.ALL_REGISTERS[index]
+        text: ""
+    })
+}
+
+pub fn Debugger.flag_edit(_d: Debugger, index: u64) -> Option<emo8067.debug.panels.Edit> {
+    if index >= 9 {
+        return .None
+    }
+    .Some(.Flag {
+        flag: emo8067.debug.panels.ALL_FLAGS[index]
+        text: ""
+    })
+}
+
+pub fn Debugger.byte_edit(d: Debugger) -> emo8067.debug.panels.Edit {
+    .Byte {
+        segment: d.memory_segment()
+        offset: d.ui.memory_at
+        text: ""
+    }
+}
+
+pub fn Debugger.condition_edit_at(
+    d: Debugger,
+    index: u64
+) -> Result<emo8067.debug.panels.Edit, emo8067.debug.breakpoints.ConditionError> {
+    let id = match d.breakpoints.identity(index) {
+        .Some(v) => v
+        .None => return .Err(.NoBreakpoint)
+    }
+    let listing = d.breakpoints.listing()
+    if index >= listing.len() {
+        return .Err(.NoBreakpoint)
+    }
+    let entry = listing[index]
+    if entry.kind != .Breakpoint {
+        return .Err(.NoBreakpoint)
+    }
+    .Ok(.Condition {
+        index: index
+        id: id
+        segment: entry.segment
+        offset: entry.offset
+        text: ""
+    })
+}
+
+priv fn Debugger.commit_condition_at(mut d: Debugger, index: u64, id: u64, condition: Option<str>) {
+    match d.breakpoints.set_condition_at(index, id, condition) {
+        .Ok(_) => {
+            d.ui.edit = .None
+            d.status = .None
+        }
+        .Err(err) => {
+            d.status = .Some(emo8067.debug.breakpoints.ConditionError.text(err))
+        }
+    }
+}
+
+pub fn Debugger.commit_condition(mut d: Debugger, segment: u16, offset: u16, condition: Option<str>) {
+    match d.breakpoints.set_condition(segment, offset, condition) {
+        .Ok(_) => {
+            d.ui.edit = .None
+            d.status = .None
+        }
+        .Err(err) => {
+            d.status = .Some(emo8067.debug.breakpoints.ConditionError.text(err))
+        }
+    }
+}
+
+pub fn Debugger.commit_goto(mut d: Debugger) {
+    let goto = match d.ui.goto {
+        .Some(g) => g.clone()
+        .None => return
+    }
+    let text = goto.text.trim()
+    if text.len() == 0 {
+        d.ui.goto = .None
+        d.status = .None
+        return
+    }
+    match d.target_of(text) {
+        .Ok((offset, segment)) => {
+            d.ui.memory_at = offset
+            match segment {
+                .Some(seg) => d.ui.goto_segment = .Some(seg)
+                .None => {}
+            }
+            d.ui.goto = .None
+            d.status = .None
+        }
+        .Err(msg) => {
+            d.status = .Some(msg)
+        }
+    }
+}
+
+priv fn Debugger.target_of(d: Debugger, text: str) -> Result<(u16, Option<u16>), str> {
+    match d.program {
+        .Some(program) => {
+            let lower = std.text.ascii_lower_str(text)
+            let i: u64 = 0
+            while i < program.names.len() {
+                if std.text.ascii_lower_str(program.names[i].0) == lower {
+                    return .Ok((program.names[i].1, .None))
+                }
+                i += 1u64
+            }
+        }
+        .None => {}
+    }
+    match split_colon_dbg(text) {
+        .Some((left, right)) => {
+            let off = parse_hex_u16_dbg(right)?
+            let seg = d.segment_of_dbg(left)?
+            .Ok((off, .Some(seg)))
+        }
+        .None => {
+            let off = offset_of_dbg(text)?
+            .Ok((off, .None))
+        }
+    }
+}
+
+priv fn Debugger.segment_of_dbg(d: Debugger, text: str) -> Result<u16, str> {
+    let upper = std.text.ascii_upper_str(text.trim())
+    if upper == "CS" {
+        .Ok(d.cpu.regs.segment(.Cs))
+    } else if upper == "DS" {
+        .Ok(d.cpu.regs.segment(.Ds))
+    } else if upper == "ES" {
+        .Ok(d.cpu.regs.segment(.Es))
+    } else if upper == "SS" {
+        .Ok(d.cpu.regs.segment(.Ss))
+    } else {
+        parse_hex_u16_dbg(text)
+    }
+}
+
+pub fn Debugger.run_console_command(mut d: Debugger, text: str) {
+    let trimmed = text.trim()
+    if trimmed.len() == 0 {
+        return
+    }
+    d.status = .None
+    d.console.output.push("> ${trimmed}")
+    let command = match emo8067.debug.console.parse(trimmed, d.cpu) {
+        .Ok(cmd) => cmd
+        .Err(refusal) => {
+            d.refuse(refusal)
+            return
+        }
+    }
+    match d.run_command(command) {
+        .Ok(lines) => {
+            let i: u64 = 0
+            while i < lines.len() {
+                d.console.output.push(lines[i].clone())
+                i += 1u64
+            }
+            d.trim_console_output()
+        }
+        .Err(refusal) => d.refuse(refusal)
+    }
+}
+
+priv fn Debugger.refuse(mut d: Debugger, refusal: emo8067.debug.console.Refusal) {
+    let text = emo8067.debug.console.Refusal.text(refusal)
+    d.console.output.push(text.clone())
+    d.trim_console_output()
+    d.status = .Some(text)
+}
+
+priv fn Debugger.trim_console_output(mut d: Debugger) {
+    let total = d.console.output.len()
+    if total <= emo8067.debug.console.OUTPUT_LINES {
+        return
+    }
+    let start = total - emo8067.debug.console.OUTPUT_LINES
+    let kept: Vec<str> = []
+    let i = start
+    while i < total {
+        kept.push(d.console.output[i].clone())
+        i += 1u64
+    }
+    d.console.output = kept
+}
+
+@overflow(wrap)
+priv fn wrap_add_u16_dbg(a: u16, b: u16) -> u16 {
+    a + b
+}
+
+priv fn Debugger.run_command(
+    mut d: Debugger,
+    command: emo8067.debug.console.Command
+) -> Result<Vec<str>, emo8067.debug.console.Refusal> {
+    match command {
+        .Registers => {
+            let panels = d.panels()
+            let cells = panels.registers.cells()
+            let lines: Vec<str> = []
+            let i: u64 = 0
+            while i < 13 {
+                lines.push(register_text(cells[i]))
+                i += 1u64
+            }
+            if panels.disassembly.len() > 0 {
+                lines.push(line_text(panels.disassembly[0]))
+            }
+            .Ok(lines)
+        }
+        .ReadRegister(register) => {
+            let panels = d.panels()
+            let cells = panels.registers.cells()
+            let lines: Vec<str> = []
+            let i: u64 = 0
+            while i < 13 {
+                if cells[i].register == register {
+                    lines.push(register_text(cells[i]))
+                }
+                i += 1u64
+            }
+            .Ok(lines)
+        }
+        .WriteRegister { register, value } => {
+            emo8067.debug.panels.Register.write(register, mut d.cpu, value)
+            let panels = d.panels()
+            let cells = panels.registers.cells()
+            let lines: Vec<str> = []
+            let i: u64 = 0
+            while i < 13 {
+                if cells[i].register == register {
+                    lines.push(register_text(cells[i]))
+                }
+                i += 1u64
+            }
+            .Ok(lines)
+        }
+        .Flags => {
+            let panels = d.panels()
+            let lines: Vec<str> = []
+            let i: u64 = 0
+            while i < 9 {
+                let flag = emo8067.debug.panels.ALL_FLAGS[i]
+                lines.push(flag_text(flag, panels.registers.flag(flag)))
+                i += 1u64
+            }
+            .Ok(lines)
+        }
+        .ReadFlag(flag) => {
+            let panels = d.panels()
+            .Ok([flag_text(flag, panels.registers.flag(flag))])
+        }
+        .WriteFlag { flag, value } => {
+            emo8067.debug.panels.Flag.write(flag, mut d.cpu, value)
+            let panels = d.panels()
+            .Ok([flag_text(flag, panels.registers.flag(flag))])
+        }
+        .Step => {
+            if d.finished {
+                return .Ok([HALTED])
+            }
+            let _ = d.step()
+            if d.finished {
+                let msg = match d.status {
+                    .Some(s) => s.clone()
+                    .None => HALTED
+                }
+                return .Ok([msg])
+            }
+            let panels = d.panels()
+            if panels.disassembly.len() > 0 {
+                .Ok([line_text(panels.disassembly[0])])
+            } else {
+                .Ok([])
+            }
+        }
+        .StepOver => {
+            if d.finished {
+                return .Ok([HALTED])
+            }
+            d.step_over()
+            if d.finished {
+                let msg = match d.status {
+                    .Some(s) => s.clone()
+                    .None => HALTED
+                }
+                return .Ok([msg])
+            }
+            let panels = d.panels()
+            if panels.disassembly.len() > 0 {
+                .Ok([line_text(panels.disassembly[0])])
+            } else {
+                .Ok([])
+            }
+        }
+        .Dump { address, count } => {
+            let (segment, offset): (u16, u16) = match address {
+                .Some(addr) => (d.segment_of_address(addr.segment), addr.offset)
+                .None => match d.console.dump {
+                    .Some(dump) => (dump.segment, emo8067.debug.console.Dump.next(dump))
+                    .None => (d.cpu.regs.segment(.Cs), d.cpu.regs.ip)
+                }
+            }
+            let bytes: Vec<u8> = []
+            let i: u64 = 0
+            while i < count {
+                bytes.push(d.cpu.mem.read_u8(segment, wrap_add_u16_dbg(offset, i.to_u16())))
+                i += 1u64
+            }
+            let lines: Vec<str> = []
+            let row: u64 = 0
+            while row * 16u64 < bytes.len() {
+                let start = row * 16u64
+                let end = if start + 16u64 < bytes.len() { start + 16u64 } else { bytes.len() }
+                let chunk: Vec<u8> = []
+                let k = start
+                while k < end {
+                    chunk.push(bytes[k])
+                    k += 1u64
+                }
+                let at = wrap_add_u16_dbg(offset, start.to_u16())
+                lines.push(emo8067.debug.console.dump_row(segment, at, chunk.view_of()))
+                row += 1u64
+            }
+            d.console.dump = .Some(emo8067.debug.console.Dump {
+                segment: segment
+                offset: offset
+                count: count
+            })
+            .Ok(lines)
+        }
+        .ReadPort { port, word } => {
+            let p_str = std.text.fmt_hex_u64_upper(port.to_u64(), 4)
+            if word {
+                let value = d.cpu.bus.read_word(port)
+                let v_str = std.text.fmt_hex_u64_upper(value.to_u64(), 4)
+                .Ok(["port ${p_str} = ${v_str}"])
+            } else {
+                let value = d.cpu.bus.read(port)
+                let v_str = std.text.fmt_hex_u64_upper(value.to_u64(), 2)
+                .Ok(["port ${p_str} = ${v_str}"])
+            }
+        }
+        .WritePort { port, value, word } => {
+            let p_str = std.text.fmt_hex_u64_upper(port.to_u64(), 4)
+            if word {
+                d.cpu.bus.write_word(port, value)
+                let v_str = std.text.fmt_hex_u64_upper(value.to_u64(), 4)
+                .Ok(["wrote ${v_str} to port ${p_str}"])
+            } else {
+                d.cpu.bus.write(port, (value & 0xFF).to_u8())
+                let v_str = std.text.fmt_hex_u64_upper((value & 0xFF).to_u64(), 2)
+                .Ok(["wrote ${v_str} to port ${p_str}"])
+            }
+        }
+        .Compare { first, count, second } => {
+            let first_segment = d.segment_of_address(first.segment)
+            let second_segment = d.segment_of_address(second.segment)
+            let lines: Vec<str> = []
+            let i: u64 = 0
+            while i < count {
+                let at = i.to_u16()
+                let o1 = wrap_add_u16_dbg(first.offset, at)
+                let o2 = wrap_add_u16_dbg(second.offset, at)
+                let one = d.cpu.mem.read_u8(first_segment, o1)
+                let other = d.cpu.mem.read_u8(second_segment, o2)
+                if one != other {
+                    lines.push(emo8067.debug.console.compare_row(
+                        first_segment,
+                        o1,
+                        one,
+                        second_segment,
+                        o2,
+                        other
+                    ))
+                }
+                i += 1u64
+            }
+            .Ok(lines)
+        }
+    }
+}
+
+priv fn Debugger.segment_of_address(d: Debugger, segment: Option<emo8067.debug.console.Segment>) -> u16 {
+    match segment {
+        .Some(.Register(seg)) => d.cpu.regs.segment(seg)
+        .Some(.Number(number)) => number
+        .None => d.cpu.regs.segment(.Cs)
+    }
+}
+
+pub fn register_text(cell: emo8067.debug.panels.Cell) -> str {
+    let name = emo8067.debug.panels.Register.name(cell.register)
+    let val = std.text.fmt_hex_u64_upper(cell.value.to_u64(), 4)
+    "${name} ${val}"
+}
+
+pub fn flag_text(flag: emo8067.debug.panels.Flag, value: bool) -> str {
+    let name = emo8067.debug.panels.Flag.name(flag)
+    let bit = if value { "1" } else { "0" }
+    "${name} ${bit}"
+}
+
+pub fn line_text(line: emo8067.debug.panels.Line) -> str {
+    let seg = std.text.fmt_hex_u64_upper(line.segment.to_u64(), 4)
+    let off = std.text.fmt_hex_u64_upper(line.offset.to_u64(), 4)
+    let bytes = bytes_of(line)
+    let padded = bytes.clone()
+    while padded.len() < 12 {
+        padded.push(" ")
+    }
+    "${seg}:${off}  ${padded}  ${line.text}"
+}
+
+pub fn bytes_of(line: emo8067.debug.panels.Line) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < line.bytes.len() {
+        if i > 0 {
+            out.push(" ")
+        }
+        out.push(std.text.fmt_hex_u64_upper(line.bytes[i].to_u64(), 2))
+        i += 1u64
+    }
+    out
+}
+
+priv fn split_colon_dbg(text: str) -> Option<(str, str)> {
+    let bs = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < bs.len() {
+        if bs[i] == 58u8 {
+            let left: Vec<u8> = []
+            let j: u64 = 0
+            while j < i {
+                left.push(bs[j])
+                j += 1u64
+            }
+            let right: Vec<u8> = []
+            let k = i + 1u64
+            while k < bs.len() {
+                right.push(bs[k])
+                k += 1u64
+            }
+            return .Some((
+                std.text.from_utf8_lossy(left.view_of()),
+                std.text.from_utf8_lossy(right.view_of())
+            ))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn offset_of_dbg(text: str) -> Result<u16, str> {
+    let trimmed = text.trim()
+    let bs = std.bytes.of_str(trimmed)
+    if bs.len() == 0 {
+        return .Err(emo8067.debug.expr.Error.text(.BadSyntax))
+    }
+    let end = bs.len()
+    let last = bs[end - 1u64]
+    if last == 104u8 || last == 72u8 {
+        end -= 1u64
+    }
+    let digits: Vec<u8> = []
+    let i: u64 = 0
+    while i < end {
+        digits.push(bs[i])
+        i += 1u64
+    }
+    parse_hex_u16_dbg(std.text.from_utf8_lossy(digits.view_of()))
+}
+
+priv fn parse_hex_u16_dbg(text: str) -> Result<u16, str> {
+    let bs = std.bytes.of_str(text.trim())
+    if bs.len() == 0 {
+        return .Err(emo8067.debug.expr.Error.text(.BadSyntax))
+    }
+    let acc: u64 = 0
+    let i: u64 = 0
+    while i < bs.len() {
+        let b = bs[i]
+        let digit: Option<u64> = if b >= 48u8 && b <= 57u8 {
+            .Some((b - 48u8).to_u64())
+        } else if b >= 97u8 && b <= 102u8 {
+            .Some((b - 97u8 + 10u8).to_u64())
+        } else if b >= 65u8 && b <= 70u8 {
+            .Some((b - 65u8 + 10u8).to_u64())
+        } else {
+            .None
+        }
+        match digit {
+            .Some(d) => {
+                acc = acc * 16u64 + d
+                if acc > 0xFFFF {
+                    return .Err(emo8067.debug.expr.Error.text(.BadSyntax))
+                }
+            }
+            .None => return .Err(emo8067.debug.expr.Error.text(.BadSyntax))
+        }
+        i += 1u64
+    }
+    .Ok(acc.to_u16())
+}
