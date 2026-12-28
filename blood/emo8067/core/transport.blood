@@ -1,0 +1,109 @@
+namespace emo8067.core
+
+/// A read: the port, and nothing else.
+pub const READ: u8 = 0
+/// A write: the port, and the byte to write to it.
+pub const WRITE: u8 = 1
+/// The whole port space, the way the reference's file showed it.
+pub const SPACE: u8 = 2
+
+/// One message on the wire.
+@derive(Eq, Show)
+pub enum Frame {
+    Read(u16)
+    Write(u16, u8)
+    Value(u8)
+    Space(Vec<u8>)
+}
+
+/// The bytes of a request.
+pub fn Frame.encode_request(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match f {
+        .Read(port) => {
+            out.push(READ)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+        }
+        .Write(port, value) => {
+            out.push(WRITE)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+            out.push(value)
+        }
+        .Value(_) => out.push(READ)
+        .Space(_) => out.push(SPACE)
+    }
+    out
+}
+
+/// The bytes of a reply.
+pub fn Frame.encode_reply(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match f {
+        .Value(value) => out.push(value)
+        .Space(space) => {
+            out.push(SPACE)
+            out.push_bytes(space)
+        }
+        .Read(port) => {
+            out.push(READ)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+        }
+        .Write(port, value) => {
+            out.push(WRITE)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+            out.push(value)
+        }
+    }
+    out
+}
+
+/// Read one request out of a buffer, and say how many bytes it used.
+pub fn decode_request(buf: [u8]) -> Option<(Frame, u64)> {
+    if buf.len() == 0 {
+        return .None
+    }
+    let kind = buf[0]
+    if kind == READ {
+        if buf.len() < 3 {
+            return .None
+        }
+        let port = buf[1].to_u16() | (buf[2].to_u16() << 8u16)
+        return .Some((Frame.Read(port), 3))
+    }
+    if kind == WRITE {
+        if buf.len() < 4 {
+            return .None
+        }
+        let port = buf[1].to_u16() | (buf[2].to_u16() << 8u16)
+        return .Some((Frame.Write(port, buf[3]), 4))
+    }
+    if kind == SPACE {
+        return .Some((Frame.Space([]), 1))
+    }
+    .None
+}
+
+/// Read one reply out of a buffer: a single byte.
+pub fn decode_reply(buf: [u8]) -> Option<(Frame, u64)> {
+    if buf.len() == 0 {
+        return .None
+    }
+    .Some((Frame.Value(buf[0]), 1))
+}
+
+/// Apply a request to a bus, and say what to answer.
+pub fn serve(mut bus: DeviceBus, request: Frame) -> Frame {
+    match request {
+        .Read(port) => Frame.Value(bus.read(port))
+        .Write(port, value) => {
+            bus.write(port, value)
+            Frame.Value(bus.read(port))
+        }
+        .Value(value) => Frame.Value(value)
+        .Space(_) => Frame.Space(bus.port_space())
+    }
+}

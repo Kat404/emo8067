@@ -1,0 +1,60 @@
+namespace emo8067.core
+
+test "transport frames survive the wire" {
+    let request = Frame.Write(0x1234, 0x56)
+    let bytes = request.encode_request()
+    assert bytes.len() == 4
+    match decode_request(bytes) {
+        .Some(pair) => {
+            assert pair.0 == request
+            assert pair.1 == 4
+        }
+        .None => assert false,
+    }
+    let reply = Frame.Value(0x78)
+    let bytes = reply.encode_reply()
+    match decode_reply(bytes) {
+        .Some(pair) => {
+            assert pair.0 == reply
+            assert pair.1 == 1
+        }
+        .None => assert false,
+    }
+    let path = Frame.Read(0x00AB).encode_request()
+    assert path.len() == 3
+    match decode_request(path) {
+        .Some(pair) => assert pair.0 == Frame.Read(0x00AB),
+        .None => assert false,
+    }
+    let space = Frame.Space([1u8, 2, 3]).encode_reply()
+    assert space.len() == 4 && space[0] == SPACE
+}
+
+test "transport half a frame is not a frame" {
+    assert decode_request([0]).is_none()
+    assert decode_request([0, 0x34]).is_none()
+    assert decode_request([0, 0x34, 0x12]).is_some()
+    assert decode_request([9, 0, 0]).is_none()
+    assert decode_reply([]).is_none()
+}
+
+test "transport serves reads writes and port space" {
+    let bus = DeviceBus.new()
+    bus.add_counter(0x60, 7)
+    let answer = serve(mut bus, Frame.Read(0x60))
+    assert answer == Frame.Value(7)
+    let answer = serve(mut bus, Frame.Read(0x61))
+    assert answer == Frame.Value(0xFF)
+    let answer = serve(mut bus, Frame.Write(0x60, 41))
+    assert answer == Frame.Value(42)
+    let answer = serve(mut bus, Frame.Read(0x60))
+    assert answer == Frame.Value(42)
+    match serve(mut bus, Frame.Space([])) {
+        .Space(space) => {
+            assert space.len() == 0x10000
+            assert space[0x60] == 42
+            assert space[0x61] == 0xFF
+        }
+        _ => assert false,
+    }
+}
