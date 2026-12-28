@@ -1,0 +1,83 @@
+namespace emo8067.debug.panels
+
+/// One of the thirteen registers the panel shows.
+@derive(Copy, Eq, Show)
+pub enum Register {
+    Word(emo8067.core.Reg16)
+    Segment(emo8067.core.Seg)
+    Ip
+}
+
+pub const ALL_REGISTERS: [Register; 13] = [
+    Register.Word(.Ax),
+    Register.Word(.Bx),
+    Register.Word(.Cx),
+    Register.Word(.Dx),
+    Register.Word(.Si),
+    Register.Word(.Di),
+    Register.Word(.Bp),
+    Register.Word(.Sp),
+    Register.Segment(.Cs),
+    Register.Segment(.Ds),
+    Register.Segment(.Es),
+    Register.Segment(.Ss),
+    Register.Ip
+]
+
+pub fn Register.name(r: Register) -> str {
+    match r {
+        .Word(.Ax) => "AX"
+        .Word(.Bx) => "BX"
+        .Word(.Cx) => "CX"
+        .Word(.Dx) => "DX"
+        .Word(.Si) => "SI"
+        .Word(.Di) => "DI"
+        .Word(.Bp) => "BP"
+        .Word(.Sp) => "SP"
+        .Segment(.Cs) => "CS"
+        .Segment(.Ds) => "DS"
+        .Segment(.Es) => "ES"
+        .Segment(.Ss) => "SS"
+        .Ip => "IP"
+    }
+}
+
+/// One of the nine flags the panel shows.
+@derive(Copy, Eq, Show)
+pub enum Flag {
+    Cf
+    Pf
+    Af
+    Zf
+    Sf
+    Tf
+    Of
+    If
+    Df
+}
+
+pub const ALL_FLAGS: [Flag; 9] = [
+    Flag.Cf,
+    Flag.Pf,
+    Flag.Af,
+    Flag.Zf,
+    Flag.Sf,
+    Flag.Tf,
+    Flag.Of,
+    Flag.If,
+    Flag.Df
+]
+
+pub fn Flag.name(f: Flag) -> str {
+    match f {
+        .Cf => "CF"
+        .Pf => "PF"
+        .Af => "AF"
+        .Zf => "ZF"
+        .Sf => "SF"
+        .Tf => "TF"
+        .Of => "OF"
+        .If => "IF"
+        .Df => "DF"
+    }
+}

@@ -1,0 +1,700 @@
+namespace emo8067.debug.expr
+
+/// What went wrong.
+///
+/// The five refusals are the reference's own, word for word.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    TooComplex
+    BadOperator
+    BadSyntax
+    MissingOperand
+    BadExpression
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .TooComplex => "expression too complex"
+        .BadOperator => "bad operator in stack!"
+        .BadSyntax => "bad syntax"
+        .MissingOperand => "missing an operand"
+        .BadExpression => "bad expression"
+    }
+}
+
+/// How deep an expression may nest.
+const MAX_DEPTH: u64 = 64
+
+/// The registers an expression can name.
+const REGISTERS: [str; 21] = [
+    "AX", "BX", "CX", "DX", "SP", "BP", "SI", "DI", "CS", "DS", "ES", "SS", "IP",
+    "AH", "AL", "BH", "BL", "CH", "CL", "DH", "DL"
+]
+
+/// A context an expression can read registers and words from.
+/// Modeled as a trait so callers can pass either a real Cpu or a test table.
+pub trait Context {
+    fn register(x: Self, name: str) -> Option<i32>
+    fn word(x: Self, segment: u16, offset: u16) -> Option<i32>
+}
+
+@derive(Copy)
+priv struct Nothing {}
+
+impl Context for Nothing {
+    fn register(_x: Nothing, _name: str) -> Option<i32> {
+        .Some(0)
+    }
+    fn word(_x: Nothing, _segment: u16, _offset: u16) -> Option<i32> {
+        .Some(0)
+    }
+}
+
+/// An operator, and what binds tighter than what.
+@derive(Copy, Eq, Show)
+priv enum Op {
+    Not
+    Mul
+    Div
+    Mod
+    Add
+    Minus
+    Shl
+    Shr
+    And
+    Xor
+    Or
+    Equal
+    NotEqual
+    Less
+    Greater
+    LessEqual
+    GreaterEqual
+    AndAnd
+    OrOr
+}
+
+/// One thing the expression is made of.
+@derive(Eq, Show)
+priv enum Token {
+    Number(i32)
+    Register(str)
+    Memory { segment: u16, offset: u16 }
+    Operator(Op)
+    Open
+    Close
+}
+
+/// The expression, taken apart.
+priv struct Parser {
+    bytes: Vec<u8>
+    text: str
+    at: u64
+    depth: u64
+}
+
+priv fn Parser.new(text: str) -> Parser {
+    Parser { bytes: std.bytes.of_str(text), text: text.clone(), at: 0, depth: 0 }
+}
+
+priv fn Parser.spaces(mut p: Parser) {
+    while p.at < p.bytes.len() && is_ws(p.bytes[p.at]) {
+        p.at += 1u64
+    }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8)
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b)
+}
+
+priv fn slice_str(bytes: Vec<u8>, start: u64, end: u64) -> str {
+    let out: Vec<u8> = []
+    let i = start
+    while i < end {
+        out.push(bytes[i])
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn parse_radix_u64(digits: str, base: u64) -> Option<u64> {
+    let bs = std.bytes.of_str(digits)
+    if bs.len() == 0 {
+        return .None
+    }
+    let acc: u64 = 0
+    let i: u64 = 0
+    while i < bs.len() {
+        let b = bs[i]
+        let digit: Option<u64> = if b >= 48u8 && b <= 57u8 {
+            .Some((b - 48u8).to_u64())
+        } else if b >= 97u8 && b <= 102u8 {
+            .Some((b - 97u8 + 10u8).to_u64())
+        } else if b >= 65u8 && b <= 70u8 {
+            .Some((b - 65u8 + 10u8).to_u64())
+        } else {
+            .None
+        }
+        match digit {
+            .Some(d) => {
+                if d >= base {
+                    return .None
+                }
+                acc = acc * base + d
+            }
+            .None => return .None
+        }
+        i += 1u64
+    }
+    .Some(acc)
+}
+
+priv fn parse_hex_u16(text: str) -> Option<u16> {
+    match parse_radix_u64(text, 16) {
+        .Some(v) => {
+            if v <= 0xFFFF {
+                .Some(v.to_u16())
+            } else {
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+priv fn find_register(upper: str) -> Option<str> {
+    let i: u64 = 0
+    while i < 21 {
+        if REGISTERS[i] == upper {
+            return .Some(REGISTERS[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn Parser.starts_with_bytes(p: Parser, s: str) -> bool {
+    let pat = std.bytes.of_str(s)
+    if p.at + pat.len() > p.bytes.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < pat.len() {
+        if p.bytes[p.at + i] != pat[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn Parser.token(mut p: Parser) -> Result<Option<Token>, Error> {
+    p.spaces()
+    if p.at >= p.bytes.len() {
+        return .Ok(.None)
+    }
+    let first = p.bytes[p.at]
+    if is_ascii_alnum(first) || first == 95u8 {
+        let start = p.at
+        let end = p.at
+        let colon_at: Option<u64> = .None
+        while end < p.bytes.len() {
+            let c = p.bytes[end]
+            if is_ascii_alnum(c) || c == 95u8 || c == 58u8 {
+                if c == 58u8 && colon_at == .None {
+                    colon_at = .Some(end)
+                }
+                end += 1u64
+            } else {
+                break
+            }
+        }
+        let word = slice_str(p.bytes.clone(), start, end)
+        match colon_at {
+            .Some(pos) => {
+                // Ensure only one colon
+                let second = pos + 1u64
+                while second < end {
+                    if p.bytes[second] == 58u8 {
+                        return .Err(.BadSyntax)
+                    }
+                    second += 1u64
+                }
+                let left = slice_str(p.bytes.clone(), start, pos)
+                let right = slice_str(p.bytes.clone(), pos + 1u64, end)
+                match (parse_hex_u16(left), parse_hex_u16(right)) {
+                    (.Some(seg), .Some(off)) => {
+                        p.at = end
+                        return .Ok(.Some(.Memory { segment: seg, offset: off }))
+                    }
+                    _ => return .Err(.BadSyntax)
+                }
+            }
+            .None => {}
+        }
+        let upper = std.text.ascii_upper_str(word)
+        match find_register(upper) {
+            .Some(name) => {
+                p.at = end
+                return .Ok(.Some(.Register(name)))
+            }
+            .None => {}
+        }
+        let last = p.bytes[end - 1u64]
+        if is_ascii_digit(first) || last == 104u8 || last == 72u8 || last == 98u8 || last == 66u8 {
+            let (tok, taken) = p.parse_number(start, end)?
+            p.at = start + taken
+            return .Ok(.Some(tok))
+        }
+        return .Err(.BadExpression)
+    }
+    if p.starts_with_bytes("<<") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.Shl)))
+    }
+    if p.starts_with_bytes(">>") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.Shr)))
+    }
+    if p.starts_with_bytes("==") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.Equal)))
+    }
+    if p.starts_with_bytes("!=") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.NotEqual)))
+    }
+    if p.starts_with_bytes("<=") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.LessEqual)))
+    }
+    if p.starts_with_bytes(">=") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.GreaterEqual)))
+    }
+    if p.starts_with_bytes("&&") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.AndAnd)))
+    }
+    if p.starts_with_bytes("||") {
+        p.at += 2u64
+        return .Ok(.Some(.Operator(.OrOr)))
+    }
+    if first == 126u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Not)))
+    }
+    if first == 45u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Minus)))
+    }
+    if first == 42u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Mul)))
+    }
+    if first == 47u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Div)))
+    }
+    if first == 37u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Mod)))
+    }
+    if first == 43u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Add)))
+    }
+    if first == 38u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.And)))
+    }
+    if first == 94u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Xor)))
+    }
+    if first == 124u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Or)))
+    }
+    if first == 60u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Less)))
+    }
+    if first == 62u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Operator(.Greater)))
+    }
+    if first == 40u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Open))
+    }
+    if first == 41u8 {
+        p.at += 1u64
+        return .Ok(.Some(.Close))
+    }
+    if first == 61u8 || first == 33u8 {
+        return .Err(.BadOperator)
+    }
+    .Err(.BadSyntax)
+}
+
+priv fn strip_underscores(bytes: Vec<u8>, start: u64, end: u64) -> str {
+    let out: Vec<u8> = []
+    let i = start
+    while i < end {
+        if bytes[i] != 95u8 {
+            out.push(bytes[i])
+        }
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn Parser.parse_number(p: Parser, start: u64, end: u64) -> Result<(Token, u64), Error> {
+    if end <= start {
+        return .Err(.BadSyntax)
+    }
+    let len = end - start
+    let base: u64 = 10
+    let dstart = start
+    let dend = end
+    if len >= 2 && p.bytes[start] == 48u8 && (p.bytes[start + 1u64] == 120u8 || p.bytes[start + 1u64] == 88u8) {
+        base = 16
+        dstart = start + 2u64
+    } else if len >= 2 && p.bytes[start] == 48u8 && (p.bytes[start + 1u64] == 98u8 || p.bytes[start + 1u64] == 66u8) {
+        base = 2
+        dstart = start + 2u64
+    } else {
+        let last = p.bytes[end - 1u64]
+        if last == 98u8 || last == 66u8 {
+            base = 2
+            dend = end - 1u64
+        } else if last == 104u8 || last == 72u8 {
+            base = 16
+            dend = end - 1u64
+        }
+    }
+    let digits = strip_underscores(p.bytes, dstart, dend)
+    if digits.len() == 0 {
+        return .Err(.BadSyntax)
+    }
+    match parse_radix_u64(digits, base) {
+        .Some(v) => .Ok((.Number(v.to_i32()), len))
+        .None => .Err(.BadExpression)
+    }
+}
+
+priv fn Parser.peek_operator(mut p: Parser) -> Result<Option<Op>, Error> {
+    let saved = p.at
+    let tok = p.token()
+    p.at = saved
+    match tok {
+        .Ok(.Some(.Operator(op))) => .Ok(.Some(op))
+        .Ok(_) => .Ok(.None)
+        .Err(e) => .Err(e)
+    }
+}
+
+@overflow(wrap)
+priv fn apply(op: Op, left: i32, right: i32) -> i32 {
+    match op {
+        .Not => ~left
+        .Mul => left * right
+        .Div => {
+            if right == 0 {
+                0
+            } else if left == -2147483648 && right == -1 {
+                0
+            } else {
+                left / right
+            }
+        }
+        .Mod => {
+            if right == 0 {
+                0
+            } else if left == -2147483648 && right == -1 {
+                0
+            } else {
+                left % right
+            }
+        }
+        .Add => left + right
+        .Minus => left - right
+        .Shl => left << (right & 0x1F)
+        .Shr => left >> (right & 0x1F)
+        .And => left & right
+        .Xor => left ^ right
+        .Or => left | right
+        .Equal => if left == right { 1 } else { 0 }
+        .NotEqual => if left != right { 1 } else { 0 }
+        .Less => if left < right { 1 } else { 0 }
+        .Greater => if left > right { 1 } else { 0 }
+        .LessEqual => if left <= right { 1 } else { 0 }
+        .GreaterEqual => if left >= right { 1 } else { 0 }
+        .AndAnd => if left != 0 && right != 0 { 1 } else { 0 }
+        .OrOr => if left != 0 || right != 0 { 1 } else { 0 }
+    }
+}
+
+priv fn parse_expression<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    parse_or(mut p, ctx)
+}
+
+priv fn parse_or<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_and(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(.OrOr) => {
+                p.token()?
+                let right = parse_and(mut p, ctx)?
+                left = apply(.OrOr, left, right)
+            }
+            _ => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_and<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_equality(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(.AndAnd) => {
+                p.token()?
+                let right = parse_equality(mut p, ctx)?
+                left = apply(.AndAnd, left, right)
+            }
+            _ => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_equality<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_comparison(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(op) => {
+                if op == .Equal || op == .NotEqual {
+                    p.token()?
+                    let right = parse_comparison(mut p, ctx)?
+                    left = apply(op, left, right)
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_comparison<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_bit_or(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(op) => {
+                if op == .Less || op == .Greater || op == .LessEqual || op == .GreaterEqual {
+                    p.token()?
+                    let right = parse_bit_or(mut p, ctx)?
+                    left = apply(op, left, right)
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_bit_or<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_bit_xor(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(.Or) => {
+                p.token()?
+                let right = parse_bit_xor(mut p, ctx)?
+                left = apply(.Or, left, right)
+            }
+            _ => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_bit_xor<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_bit_and(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(.Xor) => {
+                p.token()?
+                let right = parse_bit_and(mut p, ctx)?
+                left = apply(.Xor, left, right)
+            }
+            _ => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_bit_and<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_shift(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(.And) => {
+                p.token()?
+                let right = parse_shift(mut p, ctx)?
+                left = apply(.And, left, right)
+            }
+            _ => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_shift<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_additive(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(op) => {
+                if op == .Shl || op == .Shr {
+                    p.token()?
+                    let right = parse_additive(mut p, ctx)?
+                    left = apply(op, left, right)
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_additive<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_multiplicative(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(op) => {
+                if op == .Add || op == .Minus {
+                    p.token()?
+                    let right = parse_multiplicative(mut p, ctx)?
+                    left = apply(op, left, right)
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    .Ok(left)
+}
+
+priv fn parse_multiplicative<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    let left = parse_unary(mut p, ctx)?
+    while true {
+        match p.peek_operator()? {
+            .Some(op) => {
+                if op == .Mul || op == .Div || op == .Mod {
+                    p.token()?
+                    let right = parse_unary(mut p, ctx)?
+                    left = apply(op, left, right)
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    .Ok(left)
+}
+
+@overflow(wrap)
+priv fn neg_i32(v: i32) -> i32 {
+    0 - v
+}
+
+priv fn parse_unary<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    p.depth += 1u64
+    if p.depth > MAX_DEPTH {
+        p.depth -= 1u64
+        return .Err(.TooComplex)
+    }
+    let result = parse_unary_inner(mut p, ctx)
+    p.depth -= 1u64
+    result
+}
+
+priv fn parse_unary_inner<C: Context>(mut p: Parser, ctx: C) -> Result<i32, Error> {
+    match p.token()? {
+        .Some(.Operator(op)) => {
+            if op == .Not {
+                let value = parse_unary(mut p, ctx)?
+                .Ok(~value)
+            } else if op == .Minus {
+                let value = parse_unary(mut p, ctx)?
+                .Ok(neg_i32(value))
+            } else {
+                .Err(.MissingOperand)
+            }
+        }
+        .Some(.Open) => {
+            let value = match parse_expression(mut p, ctx) {
+                .Ok(v) => v
+                .Err(.BadExpression) => return .Err(.BadSyntax)
+                .Err(other) => return .Err(other)
+            }
+            match p.token()? {
+                .Some(.Close) => .Ok(value)
+                _ => .Err(.BadSyntax)
+            }
+        }
+        .Some(.Number(value)) => .Ok(value)
+        .Some(.Register(name)) => {
+            match ctx.register(name) {
+                .Some(v) => .Ok(v)
+                .None => .Err(.BadExpression)
+            }
+        }
+        .Some(.Memory { segment, offset }) => {
+            match ctx.word(segment, offset) {
+                .Some(v) => .Ok(v)
+                .None => .Err(.BadExpression)
+            }
+        }
+        .Some(.Close) => .Err(.MissingOperand)
+        .None => .Err(.BadExpression)
+    }
+}
+
+/// Check that an expression reads, without computing it.
+pub fn check(text: str) -> Result<(), Error> {
+    match evaluate(text, Nothing {}) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Evaluate an expression against a machine context.
+pub fn evaluate<C: Context>(text: str, ctx: C) -> Result<i32, Error> {
+    let p = Parser.new(text)
+    let value = parse_expression(mut p, ctx)?
+    p.spaces()
+    if p.at < p.bytes.len() {
+        return .Err(.BadSyntax)
+    }
+    .Ok(value)
+}

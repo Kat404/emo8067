@@ -1,0 +1,181 @@
+namespace emo8067.debug.expr
+
+priv struct TestMachine {
+    regs: Vec<(str, i32)>
+    words: Vec<(u16, u16, i32)>
+}
+
+priv fn TestMachine.new() -> TestMachine {
+    TestMachine { regs: [], words: [] }
+}
+
+priv fn TestMachine.with_reg(mut m: TestMachine, name: str, value: i32) {
+    m.regs.push((name.clone(), value))
+}
+
+priv fn TestMachine.with_word(mut m: TestMachine, seg: u16, off: u16, value: i32) {
+    m.words.push((seg, off, value))
+}
+
+impl Context for TestMachine {
+    fn register(m: TestMachine, name: str) -> Option<i32> {
+        let i: u64 = 0
+        while i < m.regs.len() {
+            if m.regs[i].0 == name {
+                return .Some(m.regs[i].1)
+            }
+            i += 1u64
+        }
+        .None
+    }
+
+    fn word(m: TestMachine, segment: u16, offset: u16) -> Option<i32> {
+        let i: u64 = 0
+        while i < m.words.len() {
+            if m.words[i].0 == segment && m.words[i].1 == offset {
+                return .Some(m.words[i].2)
+            }
+            i += 1u64
+        }
+        .None
+    }
+}
+
+priv fn eval_ok(text: str, m: TestMachine) -> i32 {
+    match evaluate(text, m) {
+        .Ok(v) => v
+        .Err(e) => {
+            assert false
+            0
+        }
+    }
+}
+
+priv fn eval_err(text: str, m: TestMachine) -> str {
+    match evaluate(text, m) {
+        .Ok(v) => {
+            assert false
+            ""
+        }
+        .Err(e) => Error.text(e)
+    }
+}
+
+test "expr literal is decimal binary or hexadecimal" {
+    let m = TestMachine.new()
+    assert eval_ok("5", m) == 5
+    assert eval_ok("101b", m) == 0b101
+    assert eval_ok("34h", m) == 0x34
+    assert eval_ok("34", m) == 34
+}
+
+test "expr reference examples compute" {
+    let m = TestMachine.new()
+    assert eval_ok("1234h + 1", m) == 0x1235
+    assert eval_ok("0FFh - 101b", m) == 0xFF - 0b101
+    assert eval_ok("5 << 2", m) == 20
+}
+
+test "expr operators are the reference ones" {
+    let m = TestMachine.new()
+    assert eval_ok("~0", m) == -1
+    assert eval_ok("-1", m) == -1
+    assert eval_ok("6 * 7", m) == 42
+    assert eval_ok("43 / 5", m) == 8
+    assert eval_ok("43 % 5", m) == 3
+    assert eval_ok("10 + 5", m) == 15
+    assert eval_ok("10 - 5", m) == 5
+    assert eval_ok("1 << 4", m) == 16
+    assert eval_ok("256 >> 4", m) == 16
+    assert eval_ok("0F0h & 0FFh", m) == 0xF0
+    assert eval_ok("0F0h ^ 0FFh", m) == 0x0F
+    assert eval_ok("0F0h | 0F0h", m) == 0xF0
+}
+
+test "expr arithmetic is signed" {
+    let m = TestMachine.new()
+    assert eval_ok("-7 / 2", m) == -3
+    assert eval_ok("-7 % 2", m) == -1
+    assert eval_ok("-1 >> 1", m) == -1
+}
+
+test "expr high byte registers are registers not hex literals" {
+    let m = TestMachine.new()
+    m.with_reg("AH", 0xAB)
+    m.with_reg("BH", 0xCD)
+    m.with_reg("CH", 0xEF)
+    m.with_reg("DH", 0x10)
+    assert eval_ok("AH", m) == 0xAB
+    assert eval_ok("BH", m) == 0xCD
+    assert eval_ok("CH", m) == 0xEF
+    assert eval_ok("DH", m) == 0x10
+}
+
+test "expr hex value may start with a letter" {
+    let m = TestMachine.new()
+    assert eval_ok("FFh", m) == 0xFF
+}
+
+test "expr shift count is masked to five bits" {
+    let m = TestMachine.new()
+    assert eval_ok("1 << 32", m) == 1
+    assert eval_ok("256 >> 32", m) == 256
+    assert eval_ok("1 << 31", m) == -2147483648
+}
+
+test "expr operators bind as in C" {
+    let m = TestMachine.new()
+    assert eval_ok("1 + 2 * 3", m) == 7
+    assert eval_ok("(1 + 2) * 3", m) == 9
+    assert eval_ok("1 << 2 + 1", m) == 8
+    assert eval_ok("1 | 2 & 3", m) == 3
+    assert eval_ok("1 ^ 2 | 3", m) == 3
+}
+
+test "expr register and memory word lookup" {
+    let m = TestMachine.new()
+    m.with_reg("AX", 0x1234)
+    m.with_reg("CS", 0x0200)
+    m.with_word(0x0100, 0x0004, 0xBEEF)
+    assert eval_ok("AX", m) == 0x1234
+    assert eval_ok("0100:0004", m) == 0xBEEF
+    assert eval_ok("AX + 0100:0004", m) == 0x1234 + 0xBEEF
+}
+
+test "expr comparisons and logical operators" {
+    let m = TestMachine.new()
+    m.with_reg("AX", 0x1234)
+    m.with_reg("CS", 0x0200)
+    assert eval_ok("AX == 0x1234", m) == 1
+    assert eval_ok("AX != 0x1234", m) == 0
+    assert eval_ok("AX < 0x1235", m) == 1
+    assert eval_ok("AX > 0x1235", m) == 0
+    assert eval_ok("AX <= 0x1234", m) == 1
+    assert eval_ok("AX >= 0x1235", m) == 0
+    assert eval_ok("AX==0x1234 && CS==0x0200", m) == 1
+    assert eval_ok("AX==0x1234 && CS==0x0201", m) == 0
+    assert eval_ok("AX==0 || CS==0x0200", m) == 1
+}
+
+test "expr refusals are the reference own words" {
+    let m = TestMachine.new()
+    assert eval_err("5 $$", m) == "bad syntax"
+    assert eval_err("* 5", m) == "missing an operand"
+    assert eval_err("", m) == "bad expression"
+    assert eval_err("1 = 2", m) == "bad operator in stack!"
+    assert eval_err("(", m) == "bad syntax"
+    assert eval_err("AX", m) == "bad expression"
+    let deep: str = ""
+    let i: u64 = 0
+    while i < 200 {
+        deep.push("~")
+        i += 1u64
+    }
+    deep.push("1")
+    assert eval_err(deep, m) == "expression too complex"
+}
+
+test "expr condition can be checked before machine arrives" {
+    assert check("AX==0x1234 && CS==0x0200").is_ok()
+    assert check("AX == ").is_err()
+}

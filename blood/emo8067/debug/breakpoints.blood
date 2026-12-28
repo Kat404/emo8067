@@ -1,0 +1,402 @@
+namespace emo8067.debug.breakpoints
+
+/// A breakpoint: an address, and a condition that may hold there.
+@derive(Eq, Show)
+pub struct Breakpoint {
+    pub segment: u16
+    pub offset: u16
+    pub condition: Option<str>
+}
+
+/// What a watchpoint watches.
+@derive(Copy, Eq, Show)
+pub enum Access {
+    Write
+    Read
+    Both
+}
+
+priv fn Access.writes(a: Access) -> bool {
+    match a {
+        .Write => true
+        .Both => true
+        .Read => false
+    }
+}
+
+priv fn Access.reads(a: Access) -> bool {
+    match a {
+        .Read => true
+        .Both => true
+        .Write => false
+    }
+}
+
+/// A watchpoint: an address, and what it watches there.
+@derive(Copy, Eq, Show)
+pub struct Watchpoint {
+    pub segment: u16
+    pub offset: u16
+    pub access: Access
+}
+
+/// Why a watchpoint did not fire.
+@derive(Copy, Eq, Show)
+pub enum Missed {
+    NotAWrite
+    NotARead
+    NotTheAddress
+}
+
+/// What an access did, and what the watchpoints said about it.
+@derive(Eq, Show)
+pub struct Report {
+    pub hit: Vec<u16>
+    pub missed: Vec<(u16, Missed)>
+}
+
+priv fn Report.empty() -> Report {
+    Report { hit: [], missed: [] }
+}
+
+/// What an entry of the listing is.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Breakpoint
+    Watchpoint(Access)
+}
+
+/// One row of the listing the pane draws.
+@derive(Eq, Show)
+pub struct Entry {
+    pub kind: Kind
+    pub segment: u16
+    pub offset: u16
+    pub condition: Option<str>
+    pub identity: Option<u64>
+}
+
+/// Why a condition could not be written.
+@derive(Copy, Eq, Show)
+pub enum ConditionError {
+    NoBreakpoint
+    Unreadable(emo8067.debug.expr.Error)
+}
+
+pub fn ConditionError.text(e: ConditionError) -> str {
+    match e {
+        .NoBreakpoint => "no breakpoint there"
+        .Unreadable(err) => emo8067.debug.expr.Error.text(err)
+    }
+}
+
+/// The breakpoints and the watchpoints.
+@derive(Eq, Show)
+pub struct Breakpoints {
+    breakpoints: Vec<Breakpoint>
+    watchpoints: Vec<Watchpoint>
+    ids: Vec<u64>
+    next_id: u64
+}
+
+pub fn Breakpoints.new() -> Breakpoints {
+    Breakpoints {
+        breakpoints: []
+        watchpoints: []
+        ids: []
+        next_id: 0
+    }
+}
+
+pub fn Breakpoints.breakpoints(b: Breakpoints) -> [Breakpoint] {
+    b.breakpoints.view_of()
+}
+
+pub fn Breakpoints.watchpoints(b: Breakpoints) -> [Watchpoint] {
+    b.watchpoints.view_of()
+}
+
+pub fn Breakpoints.add(
+    mut b: Breakpoints,
+    segment: u16,
+    offset: u16,
+    condition: Option<str>
+) -> Result<(), emo8067.debug.expr.Error> {
+    match condition {
+        .Some(text) => {
+            emo8067.debug.expr.check(text)?
+        }
+        .None => {}
+    }
+    let stored: Option<str> = match condition {
+        .Some(text) => .Some(text.clone())
+        .None => .None
+    }
+    b.breakpoints.push(Breakpoint {
+        segment: segment
+        offset: offset
+        condition: stored
+    })
+    b.ids.push(b.next_id)
+    b.next_id += 1u64
+    .Ok(())
+}
+
+pub fn Breakpoints.identity(b: Breakpoints, index: u64) -> Option<u64> {
+    if index < b.ids.len() {
+        .Some(b.ids[index])
+    } else {
+        .None
+    }
+}
+
+pub fn Breakpoints.listing(b: Breakpoints) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    let i: u64 = 0
+    while i < b.breakpoints.len() {
+        let bp = b.breakpoints[i]
+        let cond: Option<str> = match bp.condition {
+            .Some(t) => .Some(t.clone())
+            .None => .None
+        }
+        entries.push(Entry {
+            kind: .Breakpoint
+            segment: bp.segment
+            offset: bp.offset
+            condition: cond
+            identity: b.identity(i)
+        })
+        i += 1u64
+    }
+    let j: u64 = 0
+    while j < b.watchpoints.len() {
+        let wp = b.watchpoints[j]
+        entries.push(Entry {
+            kind: .Watchpoint(wp.access)
+            segment: wp.segment
+            offset: wp.offset
+            condition: .None
+            identity: .None
+        })
+        j += 1u64
+    }
+    entries
+}
+
+pub fn Breakpoints.set_condition(
+    mut b: Breakpoints,
+    segment: u16,
+    offset: u16,
+    condition: Option<str>
+) -> Result<(), ConditionError> {
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    while i < b.breakpoints.len() {
+        if b.breakpoints[i].segment == segment && b.breakpoints[i].offset == offset {
+            found = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+    let at = match found {
+        .Some(idx) => idx
+        .None => return .Err(.NoBreakpoint)
+    }
+    match condition {
+        .Some(text) => {
+            match emo8067.debug.expr.check(text) {
+                .Ok(_) => {}
+                .Err(e) => return .Err(.Unreadable(e))
+            }
+        }
+        .None => {}
+    }
+    let stored: Option<str> = match condition {
+        .Some(text) => .Some(text.clone())
+        .None => .None
+    }
+    b.breakpoints[at].condition = stored
+    .Ok(())
+}
+
+pub fn Breakpoints.set_condition_at(
+    mut b: Breakpoints,
+    index: u64,
+    identity: u64,
+    condition: Option<str>
+) -> Result<(), ConditionError> {
+    if b.identity(index) != .Some(identity) {
+        return .Err(.NoBreakpoint)
+    }
+    match condition {
+        .Some(text) => {
+            match emo8067.debug.expr.check(text) {
+                .Ok(_) => {}
+                .Err(e) => return .Err(.Unreadable(e))
+            }
+        }
+        .None => {}
+    }
+    let stored: Option<str> = match condition {
+        .Some(text) => .Some(text.clone())
+        .None => .None
+    }
+    b.breakpoints[index].condition = stored
+    .Ok(())
+}
+
+pub fn Breakpoints.remove(mut b: Breakpoints, segment: u16, offset: u16) -> Option<Breakpoint> {
+    let i: u64 = 0
+    while i < b.breakpoints.len() {
+        if b.breakpoints[i].segment == segment && b.breakpoints[i].offset == offset {
+            let _ = try { b.ids.remove(i)? } catch { std.NotFound { .. } => 0 }
+            let removed: Option<Breakpoint> = try {
+                .Some(b.breakpoints.remove(i)?)
+            } catch {
+                std.NotFound { .. } => .None
+            }
+            return removed
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Breakpoints.watch(mut b: Breakpoints, segment: u16, offset: u16, access: Access) {
+    b.watchpoints.push(Watchpoint {
+        segment: segment
+        offset: offset
+        access: access
+    })
+}
+
+pub fn Breakpoints.unwatch(mut b: Breakpoints, segment: u16, offset: u16) -> Option<Watchpoint> {
+    let i: u64 = 0
+    while i < b.watchpoints.len() {
+        if b.watchpoints[i].segment == segment && b.watchpoints[i].offset == offset {
+            let removed: Option<Watchpoint> = try {
+                .Some(b.watchpoints.remove(i)?)
+            } catch {
+                std.NotFound { .. } => .None
+            }
+            return removed
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Breakpoints.stops_at<C: emo8067.debug.expr.Context>(
+    b: Breakpoints,
+    ctx: C,
+    segment: u16,
+    offset: u16
+) -> bool {
+    let i: u64 = 0
+    while i < b.breakpoints.len() {
+        let bp = b.breakpoints[i]
+        if bp.segment == segment && bp.offset == offset {
+            match bp.condition {
+                .None => return true
+                .Some(text) => {
+                    match emo8067.debug.expr.evaluate(text, ctx) {
+                        .Ok(v) => {
+                            if v != 0 {
+                                return true
+                            }
+                        }
+                        .Err(_) => {}
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+@overflow(wrap)
+priv fn wrap_add_u16(a: u16, b: u16) -> u16 {
+    a + b
+}
+
+pub fn Breakpoints.written(b: Breakpoints, write: Option<(u16, u16, u8)>) -> Report {
+    let (segment, offset, width) = match write {
+        .Some(w) => w
+        .None => return Report.empty()
+    }
+    let report = Report.empty()
+    let i: u64 = 0
+    while i < b.watchpoints.len() {
+        let wp = b.watchpoints[i]
+        let covered = false
+        if wp.segment == segment {
+            let byte: u16 = 0
+            while byte < width.to_u16() {
+                if wp.offset == wrap_add_u16(offset, byte) {
+                    covered = true
+                    break
+                }
+                byte += 1u16
+            }
+        }
+        if !covered {
+            report.missed.push((wp.offset, .NotTheAddress))
+        } else if wp.access.writes() {
+            report.hit.push(wp.offset)
+        } else {
+            report.missed.push((wp.offset, .NotARead))
+        }
+        i += 1u64
+    }
+    report
+}
+
+pub fn Breakpoints.read(b: Breakpoints, segment: u16, offset: u16) -> Report {
+    let report = Report.empty()
+    let i: u64 = 0
+    while i < b.watchpoints.len() {
+        let wp = b.watchpoints[i]
+        let covered = wp.segment == segment && wp.offset == offset
+        if !covered {
+            report.missed.push((wp.offset, .NotTheAddress))
+        } else if wp.access.reads() {
+            report.hit.push(wp.offset)
+        } else {
+            report.missed.push((wp.offset, .NotAWrite))
+        }
+        i += 1u64
+    }
+    report
+}
+
+pub fn kind_of(kind: Kind) -> str {
+    match kind {
+        .Breakpoint => "breakpoint"
+        .Watchpoint(_) => "watchpoint"
+    }
+}
+
+pub fn detail_of(entry: Entry) -> str {
+    match entry.kind {
+        .Breakpoint => match entry.condition {
+            .Some(text) => {
+                if text.len() > 0 {
+                    text.clone()
+                } else {
+                    "no condition"
+                }
+            }
+            .None => "no condition"
+        }
+        .Watchpoint(access) => access_of(access)
+    }
+}
+
+pub fn access_of(access: Access) -> str {
+    match access {
+        .Write => "write"
+        .Read => "read"
+        .Both => "read and write"
+    }
+}

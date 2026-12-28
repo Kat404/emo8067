@@ -1,0 +1,568 @@
+namespace emo8067.debug.console
+
+/// The bytes a dump holds when the command names no count.
+pub const DUMP_BYTES: u64 = 128
+
+/// The bytes a compare holds when the command names no count.
+pub const COMPARE_BYTES: u64 = 8
+
+/// The lines the log keeps.
+pub const OUTPUT_LINES: u64 = 1000
+
+const CONSOLE_REGISTERS: [str; 13] = [
+    "AX", "BX", "CX", "DX", "SI", "DI", "BP", "SP", "CS", "DS", "ES", "SS", "IP"
+]
+
+/// The last dump: the segment it was in, the offset it began at, and how
+/// many bytes it held.
+@derive(Copy, Eq, Show)
+pub struct Dump {
+    pub segment: u16
+    pub offset: u16
+    pub count: u64
+}
+
+@overflow(wrap)
+pub fn Dump.next(d: Dump) -> u16 {
+    d.offset + d.count.to_u16()
+}
+
+/// The console: the command line, the log of what the commands said, and
+/// where the next dump begins.
+@derive(Eq, Show)
+pub struct Console {
+    pub text: str
+    pub output: Vec<str>
+    pub dump: Option<Dump>
+}
+
+pub fn Console.new() -> Console {
+    Console { text: "", output: [], dump: .None }
+}
+
+/// The segment an address names.
+@derive(Copy, Eq, Show)
+pub enum Segment {
+    Register(emo8067.core.Seg)
+    Number(u16)
+}
+
+/// Where an address points.
+@derive(Copy, Eq, Show)
+pub struct Address {
+    pub segment: Option<Segment>
+    pub offset: u16
+}
+
+/// A command of the console.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    Registers
+    ReadRegister(emo8067.debug.panels.Register)
+    WriteRegister { register: emo8067.debug.panels.Register, value: u16 }
+    Flags
+    ReadFlag(emo8067.debug.panels.Flag)
+    WriteFlag { flag: emo8067.debug.panels.Flag, value: bool }
+    Step
+    StepOver
+    Dump { address: Option<Address>, count: u64 }
+    ReadPort { port: u16, word: bool }
+    WritePort { port: u16, value: u16, word: bool }
+    Compare { first: Address, count: u64, second: Address }
+}
+
+/// What the console refuses.
+@derive(Eq, Show)
+pub enum Refusal {
+    UnknownCommand(str)
+    UnknownRegister(str)
+    UnknownFlag(str)
+    NotHexadecimal(str)
+    OutOfRange(i64)
+    MissingArgument(str)
+    TooManyArguments
+    NotImplemented { what: str, why: str }
+    Expression(emo8067.debug.expr.Error)
+}
+
+pub fn Refusal.text(r: Refusal) -> str {
+    match r {
+        .UnknownCommand(command) => "the console does not know the command: ${command}"
+        .UnknownRegister(register) => "the console does not know the register: ${register}"
+        .UnknownFlag(flag) => "the console does not know the flag: ${flag}"
+        .NotHexadecimal(text) => "not a hexadecimal number: ${text}"
+        .OutOfRange(value) => "value out of range: ${value}"
+        .MissingArgument(what) => "the command needs ${what}"
+        .TooManyArguments => "the command takes too many arguments"
+        .NotImplemented { what, why } => "not implemented: ${what} (${why})"
+        .Expression(error) => emo8067.debug.expr.Error.text(error)
+    }
+}
+
+priv fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < bytes.len() {
+        while i < bytes.len() && is_ws_byte(bytes[i]) {
+            i += 1u64
+        }
+        let start = i
+        while i < bytes.len() && !is_ws_byte(bytes[i]) {
+            i += 1u64
+        }
+        if i > start {
+            let chunk: Vec<u8> = []
+            let j = start
+            while j < i {
+                chunk.push(bytes[j])
+                j += 1u64
+            }
+            out.push(std.text.from_utf8_lossy(chunk.view_of()))
+        }
+    }
+    out
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+/// Read the command that was typed.
+pub fn parse(text: str, cpu: emo8067.core.Cpu) -> Result<Command, Refusal> {
+    let words = split_words(text.trim())
+    if words.len() == 0 {
+        return .Err(.MissingArgument("a command"))
+    }
+    let word = std.text.ascii_lower_str(words[0])
+    let args: Vec<str> = []
+    let i: u64 = 1
+    while i < words.len() {
+        args.push(words[i].clone())
+        i += 1u64
+    }
+    if word == "r" {
+        parse_registers(args, cpu)
+    } else if word == "rf" {
+        parse_flags(args, cpu)
+    } else if word == "t" {
+        if args.len() == 0 {
+            .Ok(.Step)
+        } else {
+            .Err(.TooManyArguments)
+        }
+    } else if word == "d" {
+        parse_dump(args)
+    } else if word == "i" {
+        parse_read_port(args, false)
+    } else if word == "iw" {
+        parse_read_port(args, true)
+    } else if word == "o" {
+        parse_write_port(args, false, cpu)
+    } else if word == "ow" {
+        parse_write_port(args, true, cpu)
+    } else if word == "c" {
+        parse_compare(args)
+    } else if word == "p" {
+        if args.len() == 0 {
+            .Ok(.StepOver)
+        } else {
+            .Err(.TooManyArguments)
+        }
+    } else {
+        .Err(.UnknownCommand(word))
+    }
+}
+
+priv fn parse_registers(args: Vec<str>, cpu: emo8067.core.Cpu) -> Result<Command, Refusal> {
+    if args.len() == 0 {
+        .Ok(.Registers)
+    } else if args.len() == 1 {
+        let reg = register_of(args[0])?
+        .Ok(.ReadRegister(reg))
+    } else if args.len() == 2 {
+        let reg = register_of(args[0])?
+        let val = value_of(args[1], cpu)?
+        if val < 0 || val > 0xFFFF {
+            return .Err(.OutOfRange(val))
+        }
+        .Ok(.WriteRegister { register: reg, value: val.to_u16() })
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn parse_flags(args: Vec<str>, cpu: emo8067.core.Cpu) -> Result<Command, Refusal> {
+    if args.len() == 0 {
+        .Ok(.Flags)
+    } else if args.len() == 1 {
+        let flag = flag_of(args[0])?
+        .Ok(.ReadFlag(flag))
+    } else if args.len() == 2 {
+        let flag = flag_of(args[0])?
+        let val = value_of(args[1], cpu)?
+        if val == 0 {
+            .Ok(.WriteFlag { flag: flag, value: false })
+        } else if val == 1 {
+            .Ok(.WriteFlag { flag: flag, value: true })
+        } else {
+            .Err(.OutOfRange(val))
+        }
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn parse_dump(args: Vec<str>) -> Result<Command, Refusal> {
+    if args.len() == 0 {
+        .Ok(.Dump { address: .None, count: DUMP_BYTES })
+    } else if args.len() == 1 {
+        if is_length(args[0]) {
+            return .Err(.MissingArgument("a count"))
+        }
+        let addr = address_of(args[0])?
+        .Ok(.Dump { address: .Some(addr), count: DUMP_BYTES })
+    } else if args.len() == 2 {
+        if is_length(args[0]) {
+            let count = count_of(args[1])?
+            return .Ok(.Dump { address: .None, count: count })
+        }
+        if is_length(args[1]) {
+            return .Err(.MissingArgument("a count"))
+        }
+        .Err(.MissingArgument("an L before the count"))
+    } else if args.len() == 3 {
+        if !is_length(args[1]) {
+            return .Err(.MissingArgument("an L before the count"))
+        }
+        let addr = address_of(args[0])?
+        let count = count_of(args[2])?
+        .Ok(.Dump { address: .Some(addr), count: count })
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn parse_read_port(args: Vec<str>, word: bool) -> Result<Command, Refusal> {
+    if args.len() == 1 {
+        let port = port_of(args[0])?
+        .Ok(.ReadPort { port: port, word: word })
+    } else if args.len() == 0 {
+        .Err(.MissingArgument("a port"))
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn parse_write_port(args: Vec<str>, word: bool, cpu: emo8067.core.Cpu) -> Result<Command, Refusal> {
+    if args.len() == 2 {
+        let port = port_of(args[0])?
+        let val = value_of(args[1], cpu)?
+        let limit: i64 = if word { 0xFFFF } else { 0xFF }
+        if val < 0 || val > limit {
+            return .Err(.OutOfRange(val))
+        }
+        .Ok(.WritePort { port: port, value: val.to_u16(), word: word })
+    } else if args.len() == 0 || args.len() == 1 {
+        .Err(.MissingArgument("a value"))
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn parse_compare(args: Vec<str>) -> Result<Command, Refusal> {
+    if args.len() == 2 {
+        let first = address_of(args[0])?
+        let second = address_of(args[1])?
+        .Ok(.Compare { first: first, count: COMPARE_BYTES, second: second })
+    } else if args.len() == 4 {
+        if !is_length(args[1]) {
+            return .Err(.MissingArgument("an L before the count"))
+        }
+        let first = address_of(args[0])?
+        let count = count_of(args[2])?
+        let second = address_of(args[3])?
+        .Ok(.Compare { first: first, count: count, second: second })
+    } else if args.len() == 3 {
+        if is_length(args[1]) {
+            return .Err(.MissingArgument("a second address"))
+        }
+        .Err(.TooManyArguments)
+    } else if args.len() == 0 || args.len() == 1 {
+        .Err(.MissingArgument("two addresses"))
+    } else {
+        .Err(.TooManyArguments)
+    }
+}
+
+priv fn is_length(text: str) -> bool {
+    std.text.ascii_lower_str(text.trim()) == "l"
+}
+
+priv fn register_of(text: str) -> Result<emo8067.debug.panels.Register, Refusal> {
+    let trimmed = text.trim()
+    let upper = std.text.ascii_upper_str(trimmed)
+    let i: u64 = 0
+    while i < 13 {
+        let reg = emo8067.debug.panels.ALL_REGISTERS[i]
+        if emo8067.debug.panels.Register.name(reg) == upper {
+            return .Ok(reg)
+        }
+        i += 1u64
+    }
+    .Err(.UnknownRegister(trimmed.clone()))
+}
+
+priv fn flag_of(text: str) -> Result<emo8067.debug.panels.Flag, Refusal> {
+    let trimmed = text.trim()
+    let upper = std.text.ascii_upper_str(trimmed)
+    let i: u64 = 0
+    while i < 9 {
+        let flag = emo8067.debug.panels.ALL_FLAGS[i]
+        if emo8067.debug.panels.Flag.name(flag) == upper {
+            return .Ok(flag)
+        }
+        i += 1u64
+    }
+    .Err(.UnknownFlag(trimmed.clone()))
+}
+
+priv fn value_of(text: str, cpu: emo8067.core.Cpu) -> Result<i64, Refusal> {
+    let trimmed = text.trim()
+    match hexadecimal(trimmed) {
+        .Some(v) => return .Ok(v)
+        .None => {}
+    }
+    match emo8067.debug.expr.evaluate(trimmed, cpu) {
+        .Ok(v) => .Ok(v.to_i64())
+        .Err(e) => .Err(.Expression(e))
+    }
+}
+
+priv fn hexadecimal(text: str) -> Option<i64> {
+    let bs = std.bytes.of_str(text)
+    if bs.len() == 0 {
+        return .None
+    }
+    let end = bs.len()
+    let last = bs[end - 1u64]
+    if last == 104u8 || last == 72u8 {
+        end -= 1u64
+    }
+    if end == 0 {
+        return .None
+    }
+    let acc: u64 = 0
+    let i: u64 = 0
+    while i < end {
+        let b = bs[i]
+        let digit: Option<u64> = if b >= 48u8 && b <= 57u8 {
+            .Some((b - 48u8).to_u64())
+        } else if b >= 97u8 && b <= 102u8 {
+            .Some((b - 97u8 + 10u8).to_u64())
+        } else if b >= 65u8 && b <= 70u8 {
+            .Some((b - 65u8 + 10u8).to_u64())
+        } else {
+            .None
+        }
+        match digit {
+            .Some(d) => {
+                if acc > 0x0FFF_FFFF {
+                    return .None
+                }
+                acc = acc * 16u64 + d
+            }
+            .None => return .None
+        }
+        i += 1u64
+    }
+    if acc > 0xFFFF_FFFF {
+        return .None
+    }
+    .Some(acc.to_i64())
+}
+
+priv fn port_of(text: str) -> Result<u16, Refusal> {
+    let trimmed = text.trim()
+    let val = match hexadecimal(trimmed) {
+        .Some(v) => v
+        .None => return .Err(.NotHexadecimal(trimmed.clone()))
+    }
+    if val < 0 || val > 0xFFFF {
+        return .Err(.OutOfRange(val))
+    }
+    .Ok(val.to_u16())
+}
+
+priv fn count_of(text: str) -> Result<u64, Refusal> {
+    let trimmed = text.trim()
+    let val = match hexadecimal(trimmed) {
+        .Some(v) => v
+        .None => return .Err(.NotHexadecimal(trimmed.clone()))
+    }
+    if val < 0 || val > 0xFFFF {
+        return .Err(.OutOfRange(val))
+    }
+    .Ok(val.to_u64())
+}
+
+priv fn split_colon(text: str) -> Option<(str, str)> {
+    let bs = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < bs.len() {
+        if bs[i] == 58u8 {
+            let left: Vec<u8> = []
+            let j: u64 = 0
+            while j < i {
+                left.push(bs[j])
+                j += 1u64
+            }
+            let right: Vec<u8> = []
+            let k = i + 1u64
+            while k < bs.len() {
+                right.push(bs[k])
+                k += 1u64
+            }
+            return .Some((
+                std.text.from_utf8_lossy(left.view_of()),
+                std.text.from_utf8_lossy(right.view_of())
+            ))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn address_of(text: str) -> Result<Address, Refusal> {
+    let trimmed = text.trim()
+    match split_colon(trimmed) {
+        .Some((left, right)) => {
+            let seg = segment_of(left)?
+            let off = offset_of(right)?
+            .Ok(Address { segment: .Some(seg), offset: off })
+        }
+        .None => {
+            let off = offset_of(trimmed)?
+            .Ok(Address { segment: .None, offset: off })
+        }
+    }
+}
+
+priv fn segment_of(text: str) -> Result<Segment, Refusal> {
+    let trimmed = text.trim()
+    let upper = std.text.ascii_upper_str(trimmed)
+    if upper == "CS" {
+        .Ok(.Register(.Cs))
+    } else if upper == "DS" {
+        .Ok(.Register(.Ds))
+    } else if upper == "ES" {
+        .Ok(.Register(.Es))
+    } else if upper == "SS" {
+        .Ok(.Register(.Ss))
+    } else {
+        let val = match hexadecimal(trimmed) {
+            .Some(v) => v
+            .None => return .Err(.NotHexadecimal(trimmed.clone()))
+        }
+        if val < 0 || val > 0xFFFF {
+            return .Err(.OutOfRange(val))
+        }
+        .Ok(.Number(val.to_u16()))
+    }
+}
+
+priv fn offset_of(text: str) -> Result<u16, Refusal> {
+    let trimmed = text.trim()
+    match hexadecimal(trimmed) {
+        .Some(v) => {
+            if v < 0 || v > 0xFFFF {
+                .Err(.OutOfRange(v))
+            } else {
+                .Ok(v.to_u16())
+            }
+        }
+        .None => .Err(address_refusal(trimmed))
+    }
+}
+
+priv fn address_refusal(text: str) -> Refusal {
+    let bs = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < bs.len() {
+        let b = bs[i]
+        if b == 91u8 || b == 93u8 || b == 43u8 || b == 45u8 {
+            return .NotImplemented {
+                what: "effective addresses"
+                why: "the console reads plain addresses"
+            }
+        }
+        i += 1u64
+    }
+    let upper = std.text.ascii_upper_str(text)
+    let j: u64 = 0
+    while j < 13 {
+        if CONSOLE_REGISTERS[j] == upper {
+            return .NotImplemented {
+                what: "effective addresses"
+                why: "the console reads plain addresses"
+            }
+        }
+        j += 1u64
+    }
+    if bs.len() > 0 {
+        let first = bs[0]
+        if (first >= 65u8 && first <= 90u8) || (first >= 97u8 && first <= 122u8) {
+            return .NotImplemented {
+                what: "symbols"
+                why: "this project has no symbol table"
+            }
+        }
+    }
+    .NotHexadecimal(text.clone())
+}
+
+/// A row of a dump: the address, the bytes as hex, and the printable side.
+pub fn dump_row(segment: u16, offset: u16, bytes: [u8]) -> str {
+    let hex: str = ""
+    let printable: str = ""
+    let i: u64 = 0
+    while i < bytes.len() {
+        if i > 0 {
+            hex.push(" ")
+        }
+        let b = bytes[i]
+        hex.push(std.text.fmt_hex_u64_upper(b.to_u64(), 2))
+        printable.push(printable_of(b))
+        i += 1u64
+    }
+    let seg_s = std.text.fmt_hex_u64_upper(segment.to_u64(), 4)
+    let off_s = std.text.fmt_hex_u64_upper(offset.to_u64(), 4)
+    "${seg_s}:${off_s} ${hex} ${printable}"
+}
+
+priv fn printable_of(b: u8) -> str {
+    if b >= 0x20u8 && b < 0x7Fu8 {
+        let one: [u8; 1] = [b]
+        std.text.from_utf8_lossy(one[0..1])
+    } else {
+        "."
+    }
+}
+
+/// A row of a compare: the two addresses and the two bytes that differ.
+pub fn compare_row(
+    first_segment: u16,
+    first_offset: u16,
+    first: u8,
+    second_segment: u16,
+    second_offset: u16,
+    second: u8
+) -> str {
+    let s1 = std.text.fmt_hex_u64_upper(first_segment.to_u64(), 4)
+    let o1 = std.text.fmt_hex_u64_upper(first_offset.to_u64(), 4)
+    let b1 = std.text.fmt_hex_u64_upper(first.to_u64(), 2)
+    let s2 = std.text.fmt_hex_u64_upper(second_segment.to_u64(), 4)
+    let o2 = std.text.fmt_hex_u64_upper(second_offset.to_u64(), 4)
+    let b2 = std.text.fmt_hex_u64_upper(second.to_u64(), 2)
+    "${s1}:${o1}  ${b1} != ${s2}:${o2}  ${b2}"
+}
