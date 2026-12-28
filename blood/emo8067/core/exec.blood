@@ -287,6 +287,22 @@ priv fn dispatch(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
     {
         return segment_push_pop(mut cpu, opcode)
     }
+    if opcode == 0x27 {
+        daa(mut cpu, true)
+        return .Ok(())
+    }
+    if opcode == 0x2F {
+        daa(mut cpu, false)
+        return .Ok(())
+    }
+    if opcode == 0x37 {
+        aaa(mut cpu, true)
+        return .Ok(())
+    }
+    if opcode == 0x3F {
+        aaa(mut cpu, false)
+        return .Ok(())
+    }
     if opcode <= 0x3F {
         return alu_group(mut cpu, opcode)
     }
@@ -419,9 +435,23 @@ priv fn dispatch(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
         iret(mut cpu)
         return .Ok(())
     }
+    if opcode >= 0xD0 && opcode <= 0xD3 {
+        return shift_group(mut cpu, opcode)
+    }
+    if opcode == 0xD4 {
+        aam(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xD5 {
+        aad(mut cpu)
+        return .Ok(())
+    }
     if opcode == 0xD6 {
         salc(mut cpu)
         return .Ok(())
+    }
+    if opcode >= 0xD8 && opcode <= 0xDF {
+        return escape(mut cpu)
     }
     if opcode == 0xD7 {
         xlat(mut cpu)
@@ -452,6 +482,9 @@ priv fn dispatch(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
         let old = cpu.regs.flags.get(CF)
         cpu.regs.flags.set(CF, !old)
         return .Ok(())
+    }
+    if opcode == 0xF6 || opcode == 0xF7 {
+        return mul_group(mut cpu, opcode)
     }
     if opcode == 0xF8 {
         cpu.regs.flags.set(CF, false)
@@ -1063,8 +1096,8 @@ priv fn ff_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
     } else if digit == 1 {
         return inc_dec(mut cpu, m.rm, 16, false)
     } else if digit == 2 {
-        let target = read_operand(cpu, m.rm, 16)
         let ret_ip = cpu.regs.ip
+        let target = read_operand(cpu, m.rm, 16)
         push(mut cpu, ret_ip)
         cpu.call_depth = cpu.call_depth.saturating_add(1)
         cpu.regs.ip = target
@@ -1073,8 +1106,37 @@ priv fn ff_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
         let target = read_operand(cpu, m.rm, 16)
         cpu.regs.ip = target
         return .Ok(())
+    } else if digit == 3 || digit == 5 {
+        match m.rm {
+            .Mem { seg, base, disp } => {
+                let at = offset_of(cpu.regs, base, disp)
+                let segment_base = cpu.regs.segment(seg)
+                let offset = cpu.mem.read_u16(segment_base, at)
+                let segment = cpu.mem.read_u16(segment_base, at.wrapping_add(2))
+                if digit == 3 {
+                    let cs = cpu.regs.segment(Seg.Cs)
+                    let ret_ip = cpu.regs.ip
+                    push(mut cpu, cs)
+                    push(mut cpu, ret_ip)
+                    cpu.call_depth = cpu.call_depth.saturating_add(1)
+                }
+                cpu.regs.ip = offset
+                cpu.regs.set_segment(Seg.Cs, segment)
+                return .Ok(())
+            }
+            _ => return .Err(ExecError.UnsupportedFFGroup(digit)),
+        }
     } else if digit == 6 || digit == 7 {
-        let value = read_operand(cpu, m.rm, 16)
+        let value = match m.rm {
+            .Reg(n) => {
+                if Reg16.from_bits(n) == Reg16.Sp {
+                    pushed_register(cpu.regs, Reg16.Sp)
+                } else {
+                    read_operand(cpu, m.rm, 16)
+                }
+            }
+            _ => read_operand(cpu, m.rm, 16),
+        }
         push(mut cpu, value)
         return .Ok(())
     }
@@ -1200,4 +1262,386 @@ priv fn xlat(mut cpu: Cpu) {
     let table = cpu.regs.segment(operand_seg(cpu))
     let value = cpu.mem.read_u8(table, at)
     cpu.regs.set_byte(Reg8.Al, value)
+}
+
+// ------------------------------------------------------- shifts and rotates
+
+priv fn msb(bits: u8) -> u16 {
+    if bits == 8 { 0x80 } else { 0x8000 }
+}
+priv fn lsb(_bits: u8) -> u16 {
+    0x0001
+}
+
+priv fn signed_overflow_shift(before: u16, after: u16, op: u8, bits: u8, _cf: bool) -> bool {
+    if op <= 4 {
+        ((after & msb(bits)) != 0) != ((before & msb(bits)) != 0)
+    } else if op == 5 {
+        (before & msb(bits)) != 0
+    } else {
+        false
+    }
+}
+
+priv fn shift_left(value: u16, count: u16, bits: u8) -> (u16, bool) {
+    let mask = width(bits)
+    let v = value & mask
+    let cf = false
+    let i = 0u16
+    while i < count {
+        cf = (v & msb(bits)) != 0
+        v = (v << 1u16) & mask
+        i += 1u16
+    }
+    (v, cf)
+}
+
+priv fn shift_right(value: u16, count: u16, bits: u8, arithmetic: bool) -> (u16, bool) {
+    let mask = width(bits)
+    let r = value & mask
+    let cf = false
+    let i = 0u16
+    while i < count {
+        cf = (r & lsb(bits)) != 0
+        if arithmetic {
+            let fill = if (r & msb(bits)) != 0 { msb(bits) } else { 0u16 }
+            r = (r >> 1u16) | fill
+        } else {
+            r = (r >> 1u16) & mask
+        }
+        i += 1u16
+    }
+    (r, cf)
+}
+
+priv fn rotate(value: u16, count: u16, bits: u8, carry_in: bool, op: u8) -> (u16, bool, bool) {
+    let mask = width(bits)
+    let top = msb(bits)
+    let v = value & mask
+    let carry = carry_in
+    let overflow = false
+    let i = 0u16
+    while i < count {
+        let before = v
+        if op == 0 {
+            carry = (before & top) != 0
+            let bit: u16 = if carry { 1 } else { 0 }
+            v = ((before << 1u16) & mask) | bit
+        } else if op == 1 {
+            carry = (before & 1u16) != 0
+            let bit: u16 = if carry { top } else { 0 }
+            v = (before >> 1u16) | bit
+        } else if op == 2 {
+            let next = (before & top) != 0
+            let bit: u16 = if carry { 1 } else { 0 }
+            v = ((before << 1u16) & mask) | bit
+            carry = next
+        } else {
+            let next = (before & 1u16) != 0
+            let bit: u16 = if carry { top } else { 0 }
+            v = (before >> 1u16) | bit
+            carry = next
+        }
+        overflow = sign_bit(before, bits) != sign_bit(v, bits)
+        i += 1u16
+    }
+    let cf = if op == 0 {
+        (v & 1u16) != 0
+    } else if op == 1 {
+        (v & top) != 0
+    } else {
+        carry
+    }
+    (v, cf, overflow)
+}
+
+priv fn shift_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if (opcode & 1) != 0 { 16 } else { 8 }
+    let from_cl = opcode >= 0xD2
+    let m = decode_from(mut cpu)?
+    let op = m.reg & 0b111
+    let count: u16 = if from_cl {
+        cpu.regs.byte(Reg8.Cl).to_u16()
+    } else {
+        1u16
+    }
+    let value = read_operand(cpu, m.rm, bits)
+    let carry_in = cpu.regs.flags.get(CF)
+    let out = if op <= 3 {
+        rotate(value, count, bits, carry_in, op)
+    } else if op == 4 {
+        let pair = shift_left(value, count, bits)
+        (pair.0, pair.1, false)
+    } else if op == 5 {
+        let pair = shift_right(value, count, bits, false)
+        (pair.0, pair.1, false)
+    } else if op == 6 {
+        (if count == 0 { value } else { width(bits) }, false, false)
+    } else {
+        let pair = shift_right(value, count, bits, true)
+        (pair.0, pair.1, false)
+    }
+    let result = out.0
+    let cf = out.1
+    let rotate_overflow = out.2
+    let rotates = op <= 3
+    if count != 0 {
+        cpu.regs.flags.set(CF, cf)
+        if rotates {
+            cpu.regs.flags.set(OF, rotate_overflow)
+        } else if count == 1 {
+            cpu.regs.flags.set(OF, signed_overflow_shift(value, result, op, bits, cf))
+        }
+        if !rotates {
+            set_result_flags(result, bits, mut cpu.regs.flags)
+        }
+    }
+    write_operand(mut cpu, m.rm, bits, result)
+    .Ok(())
+}
+
+// ------------------------------------------------------------- BCD and decimal
+
+priv fn daa(mut cpu: Cpu, add: bool) {
+    let old_cf = cpu.regs.flags.get(CF)
+    let old_af = cpu.regs.flags.get(AF)
+    let al = cpu.regs.byte(Reg8.Al)
+    let old_al = al
+    let low = (al & 0x0F) > 9 || old_af
+    if add {
+        if low {
+            al = al.wrapping_add(0x06u8)
+        }
+    } else if low {
+        al = al.wrapping_sub(0x06u8)
+    }
+    cpu.regs.flags.set(AF, low)
+    let cf = old_cf
+    let tens = old_cf || (old_al > 0x99 && (!old_af || old_al >= 0xA0))
+    if tens {
+        cf = true
+        al = if add {
+            al.wrapping_add(0x60u8)
+        } else {
+            al.wrapping_sub(0x60u8)
+        }
+    }
+    cpu.regs.flags.set(CF, cf)
+    cpu.regs.set_byte(Reg8.Al, al)
+    cpu.regs.flags.set(ZF, al == 0)
+    cpu.regs.flags.set(SF, (al & 0x80) != 0)
+    cpu.regs.flags.set(PF, parity_even(al))
+}
+
+priv fn aaa(mut cpu: Cpu, add: bool) {
+    let old_af = cpu.regs.flags.get(AF)
+    let al = cpu.regs.byte(Reg8.Al)
+    let adjust = add
+    let carry = (al & 0x0F) > 9 || old_af
+    if carry {
+        let delta: u8 = if adjust { 0x06u8 } else { 0xFAu8 }
+        al = al.wrapping_add(delta)
+        let ah = cpu.regs.byte(Reg8.Ah)
+        cpu.regs.set_byte(Reg8.Ah, ah.wrapping_add(if adjust { 1u8 } else { 0xFFu8 }))
+    }
+    al &= 0x0F
+    cpu.regs.set_byte(Reg8.Al, al)
+    cpu.regs.flags.set(AF, carry)
+    cpu.regs.flags.set(CF, carry)
+}
+
+priv fn aam(mut cpu: Cpu) {
+    let base = fetch_u8(mut cpu)
+    if base == 0 {
+        divide_error(mut cpu)
+        return
+    }
+    let al = cpu.regs.byte(Reg8.Al)
+    cpu.regs.set_byte(Reg8.Ah, al / base)
+    let rem = al % base
+    cpu.regs.set_byte(Reg8.Al, rem)
+    set_result_flags(rem.to_u16(), 8, mut cpu.regs.flags)
+}
+
+priv fn aad(mut cpu: Cpu) {
+    let base = fetch_u8(mut cpu)
+    let al = cpu.regs.byte(Reg8.Al)
+    if base == 0 {
+        cpu.regs.set_byte(Reg8.Ah, 0)
+        cpu.regs.flags.set(CF, false)
+        cpu.regs.flags.set(AF, false)
+        set_result_flags(al.to_u16(), 8, mut cpu.regs.flags)
+        return
+    }
+    let sum = (cpu.regs.byte(Reg8.Ah).to_u16() * base.to_u16() + al.to_u16()) & 0x00FF
+    cpu.regs.set_word(Reg16.Ax, sum)
+    set_result_flags(sum, 8, mut cpu.regs.flags)
+}
+
+// ---------------------------------------------------------------- multiply and divide
+
+priv fn mul_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if opcode == 0xF6 { 8 } else { 16 }
+    let m = decode_from(mut cpu)?
+    let op = m.reg & 0b111
+    let operand = read_operand(cpu, m.rm, bits)
+    let ax = cpu.regs.word(Reg16.Ax)
+    let dx = cpu.regs.word(Reg16.Dx)
+
+    if op == 0 || op == 1 {
+        let right = if bits == 16 {
+            fetch_u16(mut cpu)
+        } else {
+            fetch_u8(mut cpu).to_u16()
+        }
+        let result = read_operand(cpu, m.rm, bits) & right
+        cpu.regs.flags.set(CF, false)
+        cpu.regs.flags.set(OF, false)
+        set_result_flags(result, bits, mut cpu.regs.flags)
+        return .Ok(())
+    }
+    if op == 2 {
+        let value = read_operand(cpu, m.rm, bits)
+        let result = (~value) & width(bits)
+        write_operand(mut cpu, m.rm, bits, result)
+        return .Ok(())
+    }
+    if op == 3 {
+        let value = read_operand(cpu, m.rm, bits)
+        let result = 0u16.wrapping_sub(value) & width(bits)
+        write_operand(mut cpu, m.rm, bits, result)
+        cpu.regs.flags.set(CF, value != 0)
+        cpu.regs.flags.set(AF, (value & 0x0F) != 0)
+        cpu.regs.flags.set(OF, sign_bit(value, bits) && sign_bit(result, bits))
+        set_result_flags(result, bits, mut cpu.regs.flags)
+        return .Ok(())
+    }
+
+    let lo: u16 = 0u16
+    let hi: u16 = 0u16
+    if bits == 8 && op == 4 {
+        let a = cpu.regs.byte(Reg8.Al).to_u16()
+        let product = a * operand.to_u8().to_u16()
+        set_mul_flags(mut cpu, (product >> 8u16) == 0)
+        lo = product & 0x00FF
+        hi = product >> 8u16
+    } else if bits == 16 && op == 4 {
+        let product = ax.to_u32() * operand.to_u32()
+        set_mul_flags(mut cpu, (product >> 16u32) == 0)
+        lo = product.to_u16()
+        hi = (product >> 16u32).to_u16()
+    } else if bits == 8 && op == 5 {
+        let a = cpu.regs.byte(Reg8.Al).to_i8().to_i16()
+        let b = operand.to_u8().to_i8().to_i16()
+        let product = a * b
+        let as_word = product.to_u16()
+        let low = as_word & 0x00FF
+        let expected = low.to_u8().to_i8().to_i16().to_u16()
+        set_mul_flags(mut cpu, as_word == expected)
+        lo = low
+        hi = as_word >> 8u16
+    } else if bits == 16 && op == 5 {
+        let a = ax.to_i16().to_i32()
+        let b = operand.to_i16().to_i32()
+        let product = a * b
+        let as_word = product.to_u32()
+        let low = as_word.to_u16()
+        let expected = low.to_i16().to_i32().to_u32() >> 16u32
+        set_mul_flags(mut cpu, (as_word >> 16u32) == expected)
+        lo = low
+        hi = (as_word >> 16u32).to_u16()
+    } else if bits == 8 && op == 6 {
+        let divisor = operand.to_u8()
+        if divisor == 0 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = ax / divisor.to_u16()
+        if quotient > 0xFF {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = (ax % divisor.to_u16()).to_u8()
+        lo = quotient
+        hi = remainder.to_u16()
+    } else if bits == 16 && op == 6 {
+        let divisor = operand
+        if divisor == 0 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let wide = (dx.to_u32() << 16u32) | ax.to_u32()
+        let quotient = wide / divisor.to_u32()
+        if quotient > 0xFFFF {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = wide % divisor.to_u32()
+        lo = quotient.to_u16()
+        hi = remainder.to_u16()
+    } else if bits == 8 && op == 7 {
+        let divisor = operand.to_u8().to_i8()
+        let dividend = ax.to_i16()
+        if divisor == 0 || (dividend == std.i16.MIN && divisor == -1) {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = dividend / divisor.to_i16()
+        if quotient < -127 || quotient > 127 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = dividend % divisor.to_i16()
+        lo = quotient.to_u8().to_u16()
+        hi = remainder.to_u8().to_u16()
+    } else if bits == 16 && op == 7 {
+        let divisor = operand.to_i16()
+        let dividend = ((dx.to_u32() << 16u32) | ax.to_u32()).to_i32()
+        if divisor == 0 || (dividend == std.i32.MIN && divisor == -1) {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = dividend / divisor.to_i32()
+        if quotient < -32767 || quotient > 32767 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = dividend % divisor.to_i32()
+        lo = quotient.to_u16()
+        hi = remainder.to_u16()
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+
+    let rep = match cpu.rep { .Some(_) => true, .None => false }
+    let final_lo = if (op == 4 || op == 5) && rep {
+        0u16.wrapping_sub(lo)
+    } else if op == 7 && rep {
+        0u16.wrapping_sub(lo)
+    } else {
+        lo
+    }
+    let final_hi = if (op == 4 || op == 5) && rep {
+        let borrow: u16 = if lo != 0 { 1u16 } else { 0u16 }
+        (~hi).wrapping_add(1u16).wrapping_sub(borrow)
+    } else {
+        hi
+    }
+
+    if bits == 8 {
+        cpu.regs.set_word(Reg16.Ax, (final_lo & 0x00FF) | (final_hi << 8u16))
+    } else {
+        cpu.regs.set_word(Reg16.Ax, final_lo)
+        cpu.regs.set_word(Reg16.Dx, final_hi)
+    }
+    .Ok(())
+}
+
+priv fn set_mul_flags(mut cpu: Cpu, fits: bool) {
+    cpu.regs.flags.set(CF, !fits)
+    cpu.regs.flags.set(OF, !fits)
+}
+
+priv fn divide_error(mut cpu: Cpu) {
+    cpu.interrupt(0)
 }

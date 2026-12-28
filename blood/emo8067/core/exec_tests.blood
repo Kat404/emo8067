@@ -1,0 +1,1124 @@
+namespace emo8067.core
+
+priv fn exec_cpu_at(code: [u8]) -> Cpu {
+    let cpu = Cpu.new()
+    let _ = cpu.mem.load_at(0x10000, code)
+    cpu.regs.set_segment(Seg.Cs, 0x1000)
+    cpu.regs.ip = 0
+    cpu
+}
+
+priv fn exec_cpu_with(code: [u8]) -> Cpu {
+    let cpu = Cpu.new()
+    let _ = cpu.mem.load_at(0, code)
+    cpu.regs.set_segment(Seg.Cs, 0)
+    cpu.regs.ip = 0
+    cpu
+}
+
+priv fn exec_step(mut cpu: Cpu) -> StepInfo {
+    match cpu.step() {
+        .Ok(info) => info,
+        .Err(_) => {
+            assert false
+            StepInfo { at: 0, opcode: 0, next_ip: 0 }
+        }
+    }
+}
+
+priv fn exec_install_vector(mut cpu: Cpu, n: u8, handler_segment: u16, handler_offset: u16) {
+    let at = n.to_u16() * 4u16
+    cpu.mem.write_u16(0x0000, at, handler_offset)
+    cpu.mem.write_u16(0x0000, at + 2u16, handler_segment)
+}
+
+test "add sets carry and overflow independently" {
+    let cpu = exec_cpu_with([0x04, 0x01])
+    cpu.regs.set_byte(Reg8.Al, 0xFF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x00
+    assert cpu.regs.flags.get(CF)
+    assert !cpu.regs.flags.get(OF)
+    assert cpu.regs.flags.get(ZF)
+
+    let cpu = exec_cpu_with([0x04, 0x01])
+    cpu.regs.set_byte(Reg8.Al, 0x7F)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x80
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.flags.get(OF)
+    assert cpu.regs.flags.get(SF)
+}
+
+test "sub borrow and overflow are distinct" {
+    let cpu = exec_cpu_with([0x2C, 0x01])
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xFF
+    assert cpu.regs.flags.get(CF)
+    assert !cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0x2C, 0x01])
+    cpu.regs.set_byte(Reg8.Al, 0x80)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x7F
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.flags.get(OF)
+}
+
+test "auxiliary carry detects bcd carry" {
+    let cpu = exec_cpu_with([0x04, 0x01])
+    cpu.regs.set_byte(Reg8.Al, 0x09)
+    let _ = exec_step(mut cpu)
+    assert !cpu.regs.flags.get(AF)
+
+    let cpu = exec_cpu_with([0x04, 0x01])
+    cpu.regs.set_byte(Reg8.Al, 0x0F)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(AF)
+}
+
+test "adc and sbb consume the carry flag" {
+    let cpu = exec_cpu_with([0x14, 0x00])
+    cpu.regs.set_byte(Reg8.Al, 0x10)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x11
+
+    let cpu = exec_cpu_with([0x1C, 0x00])
+    cpu.regs.set_byte(Reg8.Al, 0x10)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x0F
+}
+
+test "parity is set on an even low byte" {
+    let cpu = exec_cpu_with([0x04, 0x00])
+    cpu.regs.set_byte(Reg8.Al, 0x03)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(PF)
+
+    let cpu = exec_cpu_with([0x04, 0x00])
+    cpu.regs.set_byte(Reg8.Al, 0x01)
+    let _ = exec_step(mut cpu)
+    assert !cpu.regs.flags.get(PF)
+}
+
+test "cmp writes flags but not the destination" {
+    let cpu = exec_cpu_with([0x3C, 0x05])
+    cpu.regs.set_byte(Reg8.Al, 0x05)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x05
+    assert cpu.regs.flags.get(ZF)
+}
+
+test "bitwise ops clear carry and overflow" {
+    let cpu = exec_cpu_with([0x24, 0x0F])
+    cpu.regs.set_byte(Reg8.Al, 0xF0)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(OF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x00
+    assert !cpu.regs.flags.get(CF)
+    assert !cpu.regs.flags.get(OF)
+}
+
+test "word forms use the full sixteen bits" {
+    let cpu = exec_cpu_with([0x05, 0x01, 0x00])
+    cpu.regs.set_word(Reg16.Ax, 0xFFFF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0000
+    assert cpu.regs.flags.get(CF)
+}
+
+test "modrm form addresses memory through bx si" {
+    let cpu = exec_cpu_with([0x00, 0x00])
+    cpu.regs.set_word(Reg16.Bx, 0x0100)
+    cpu.regs.set_word(Reg16.Si, 0x0010)
+    cpu.regs.set_byte(Reg8.Al, 0x05)
+    cpu.mem.write_u8(0x0000, 0x0110, 0x03)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x0000, 0x0110) == 0x08
+}
+
+test "push and pop round trip" {
+    let cpu = exec_cpu_with([0x50, 0x5B])
+    cpu.regs.set_segment(Seg.Ss, 0x1000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.set_word(Reg16.Ax, 0xBEEF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Sp) == 0x00FE
+    assert cpu.mem.read_u16(0x1000, 0x00FE) == 0xBEEF
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Bx) == 0xBEEF
+    assert cpu.regs.word(Reg16.Sp) == 0x0100
+}
+
+test "direction flag does not move the stack pointer" {
+    for df in [false, true] {
+        let cpu = exec_cpu_with([0x50])
+        cpu.regs.set_segment(Seg.Ss, 0x1000)
+        cpu.regs.set_word(Reg16.Sp, 0x0100)
+        cpu.regs.flags.set(DF, df)
+        cpu.regs.set_word(Reg16.Ax, 0x1234)
+        let _ = exec_step(mut cpu)
+        assert cpu.regs.word(Reg16.Sp) == 0x00FE
+        assert cpu.mem.read_u16(0x1000, 0x00FE) == 0x1234
+    }
+}
+
+test "stos writes ax to es di and advances by two" {
+    let cpu = exec_cpu_with([0xAB])
+    cpu.regs.set_segment(Seg.Es, 0x3000)
+    cpu.regs.set_word(Reg16.Di, 0x0010)
+    cpu.regs.set_word(Reg16.Ax, 0x1234)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x3000, 0x0010) == 0x1234
+    assert cpu.regs.word(Reg16.Di) == 0x0012
+}
+
+test "direction flag reverses string operations" {
+    let cpu = exec_cpu_with([0xAB])
+    cpu.regs.set_segment(Seg.Es, 0x3000)
+    cpu.regs.set_word(Reg16.Di, 0x0010)
+    cpu.regs.set_word(Reg16.Ax, 0x1234)
+    cpu.regs.flags.set(DF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x3000, 0x0010) == 0x1234
+    assert cpu.regs.word(Reg16.Di) == 0x000E
+}
+
+test "movsb moves one byte and advances both pointers" {
+    let cpu = exec_cpu_with([0xA4])
+    cpu.regs.set_segment(Seg.Ds, 0x4000)
+    cpu.regs.set_segment(Seg.Es, 0x5000)
+    cpu.regs.set_word(Reg16.Si, 0x0020)
+    cpu.regs.set_word(Reg16.Di, 0x0030)
+    cpu.mem.write_u8(0x4000, 0x0020, 0x99)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x5000, 0x0030) == 0x99
+    assert cpu.regs.word(Reg16.Si) == 0x0021
+    assert cpu.regs.word(Reg16.Di) == 0x0031
+}
+
+test "lods and scas read through ds and es" {
+    let cpu = exec_cpu_with([0xAC])
+    cpu.regs.set_segment(Seg.Ds, 0x4000)
+    cpu.regs.set_word(Reg16.Si, 0x0020)
+    cpu.mem.write_u8(0x4000, 0x0020, 0x7E)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x7E
+    assert cpu.regs.word(Reg16.Si) == 0x0021
+
+    let cpu = exec_cpu_with([0xAE])
+    cpu.regs.set_segment(Seg.Es, 0x5000)
+    cpu.regs.set_word(Reg16.Di, 0x0030)
+    cpu.regs.set_byte(Reg8.Al, 0x7E)
+    cpu.mem.write_u8(0x5000, 0x0030, 0x7E)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.regs.word(Reg16.Di) == 0x0031
+}
+
+test "rep stosb fills until count reaches zero" {
+    let cpu = exec_cpu_with([0xF3, 0xAA])
+    cpu.regs.set_segment(Seg.Es, 0x3000)
+    cpu.regs.set_word(Reg16.Di, 0x0000)
+    cpu.regs.set_word(Reg16.Cx, 0x0004)
+    cpu.regs.set_byte(Reg8.Al, 0x2A)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x3000, 0x0000) == 0x2A2A
+    assert cpu.mem.read_u16(0x3000, 0x0002) == 0x2A2A
+    assert cpu.regs.word(Reg16.Cx) == 0x0000
+}
+
+test "repe repeats while bytes are equal" {
+    let cpu = exec_cpu_with([0xF3, 0xA6])
+    cpu.regs.set_segment(Seg.Ds, 0x4000)
+    cpu.regs.set_segment(Seg.Es, 0x5000)
+    cpu.regs.set_word(Reg16.Si, 0x0000)
+    cpu.regs.set_word(Reg16.Di, 0x0000)
+    cpu.regs.set_word(Reg16.Cx, 0x0004)
+    for i in 0..3u16 {
+        cpu.mem.write_u8(0x4000, i, 0x11)
+        cpu.mem.write_u8(0x5000, i, 0x11)
+    }
+    cpu.mem.write_u8(0x4000, 3, 0x22)
+    cpu.mem.write_u8(0x5000, 3, 0x33)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Cx) == 0x0000
+    assert !cpu.regs.flags.get(ZF)
+}
+
+test "in and out reach an empty port" {
+    let cpu = exec_cpu_with([0xE4, 0x60, 0xE6, 0x61])
+    cpu.mem.write_u8(0x0000, 0x60, 0xC3)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xFF
+    cpu.regs.set_byte(Reg8.Al, 0x5A)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x0000, 0x61) == 0x00
+}
+
+test "push and pop segment registers" {
+    let cpu = exec_cpu_at([0x06, 0x07])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.set_segment(Seg.Es, 0x6000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Sp) == 0x00FE
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == 0x6000
+    cpu.regs.set_segment(Seg.Es, 0x0000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.segment(Seg.Es) == 0x6000
+    assert cpu.regs.word(Reg16.Sp) == 0x0100
+}
+
+test "pop to memory takes the word and leaves flags" {
+    let cpu = exec_cpu_at([0x8F, 0x06, 0x34, 0x12])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0xCAFE)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(ZF, true)
+    cpu.regs.flags.set(OF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x0000, 0x1234) == 0xCAFE
+    assert cpu.regs.word(Reg16.Sp) == 0x0102
+    assert cpu.regs.ip == 4
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(ZF) && cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0x8F, 0xC3])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0xCAFE)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Bx) == 0xCAFE
+    assert cpu.regs.word(Reg16.Sp) == 0x0102
+
+    let cpu = exec_cpu_with([0x8F, 0x0E, 0x34, 0x12])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0xCAFE)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Sp) == 0x0102
+}
+
+test "xchg byte and word swaps without touching flags" {
+    let cpu = exec_cpu_with([0x86, 0xD8])
+    cpu.regs.set_byte(Reg8.Al, 0x11)
+    cpu.regs.set_byte(Reg8.Bl, 0x22)
+    cpu.regs.flags.set(SF, true)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x22
+    assert cpu.regs.byte(Reg8.Bl) == 0x11
+    assert cpu.regs.flags.get(SF) && cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0x87, 0x06, 0x34, 0x12])
+    cpu.regs.set_word(Reg16.Ax, 0xCAFE)
+    cpu.mem.write_u16(0x0000, 0x1234, 0xBEEF)
+    cpu.regs.flags.set(ZF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x0000, 0x1234) == 0xCAFE
+    assert cpu.regs.word(Reg16.Ax) == 0xBEEF
+    assert cpu.regs.flags.get(ZF)
+}
+
+test "lahf copies status flags into ah and sahf restores five" {
+    let cpu = exec_cpu_with([0x9F])
+    cpu.regs.set_byte(Reg8.Al, 0x3C)
+    cpu.regs.set_byte(Reg8.Ah, 0xFF)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(AF, true)
+    cpu.regs.flags.set(ZF, true)
+    cpu.regs.flags.set(OF, true)
+    cpu.regs.flags.set(DF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Ah) == 0x53
+    assert cpu.regs.byte(Reg8.Al) == 0x3C
+    assert cpu.regs.flags.get(OF) && cpu.regs.flags.get(DF)
+
+    let cpu = exec_cpu_with([0x9E])
+    cpu.regs.set_byte(Reg8.Ah, 0x45)
+    cpu.regs.flags.set(CF, false)
+    cpu.regs.flags.set(AF, true)
+    cpu.regs.flags.set(OF, true)
+    cpu.regs.flags.set(DF, true)
+    cpu.regs.flags.set(IF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(PF) && cpu.regs.flags.get(ZF)
+    assert !cpu.regs.flags.get(AF) && !cpu.regs.flags.get(SF)
+    assert cpu.regs.flags.get(OF) && cpu.regs.flags.get(DF)
+    assert !cpu.regs.flags.get(IF)
+}
+
+test "les and lds load far pointers and leave flags" {
+    let cpu = exec_cpu_with([0xC4, 0x0E, 0x34, 0x12])
+    cpu.mem.write_u16(0x0000, 0x1234, 0xBEEF)
+    cpu.mem.write_u16(0x0000, 0x1236, 0x9000)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(SF, true)
+    cpu.regs.flags.set(OF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Cx) == 0xBEEF
+    assert cpu.regs.segment(Seg.Es) == 0x9000
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(SF) && cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xC5, 0x87, 0x34, 0x12])
+    cpu.regs.set_word(Reg16.Bx, 0x0100)
+    cpu.mem.write_u16(0x0000, 0x1334, 0x1234)
+    cpu.mem.write_u16(0x0000, 0x1336, 0x4000)
+    cpu.regs.set_segment(Seg.Es, 0x7000)
+    cpu.regs.flags.set(ZF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x1234
+    assert cpu.regs.segment(Seg.Ds) == 0x4000
+    assert cpu.regs.segment(Seg.Es) == 0x7000
+    assert cpu.regs.flags.get(ZF)
+}
+
+test "loop family counts cx and checks flags" {
+    let cpu = exec_cpu_with([0xE2, 0xFE])
+    cpu.regs.set_word(Reg16.Cx, 1)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0002
+    assert cpu.regs.word(Reg16.Cx) == 0x0000
+
+    let cpu = exec_cpu_with([0xE2, 0xFE])
+    cpu.regs.set_word(Reg16.Cx, 3)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0000
+
+    let cpu = exec_cpu_with([0xE3, 0x10])
+    cpu.regs.set_word(Reg16.Cx, 0)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0012
+    assert cpu.regs.word(Reg16.Cx) == 0
+
+    let cpu = exec_cpu_with([0xE3, 0x10])
+    cpu.regs.set_word(Reg16.Cx, 1)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0002
+}
+
+test "shift by one moves the top bit into carry" {
+    let cpu = exec_cpu_with([0xD0, 0xE0])
+    cpu.regs.set_byte(Reg8.Al, 0x81)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x02
+    assert cpu.regs.flags.get(CF)
+}
+
+test "sar keeps the sign and shifts fill with ones" {
+    let cpu = exec_cpu_with([0xD0, 0xF8])
+    cpu.regs.set_byte(Reg8.Al, 0x90)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xC8
+    assert !cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0xD0, 0xF8])
+    cpu.regs.set_byte(Reg8.Al, 0x80)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xC0
+    assert !cpu.regs.flags.get(CF)
+}
+
+test "ror and rol wrap around the ends" {
+    let cpu = exec_cpu_with([0xD0, 0xC8])
+    cpu.regs.set_byte(Reg8.Al, 0x01)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x80
+    assert cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0xD0, 0xC0])
+    cpu.regs.set_byte(Reg8.Al, 0x80)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x01
+    assert cpu.regs.flags.get(CF)
+}
+
+test "shift count is the whole of cl" {
+    let cpu = exec_cpu_with([0xD2, 0xE0])
+    cpu.regs.set_byte(Reg8.Al, 0x01)
+    cpu.regs.set_byte(Reg8.Cl, 32)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x00
+
+    let cpu = exec_cpu_with([0xD2, 0xE0])
+    cpu.regs.set_byte(Reg8.Al, 0x01)
+    cpu.regs.set_byte(Reg8.Cl, 4)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x10
+}
+
+test "aaa adjusts out of range nibble and masks al" {
+    let cpu = exec_cpu_with([0x37])
+    cpu.regs.set_byte(Reg8.Al, 0x0B)
+    cpu.regs.set_byte(Reg8.Ah, 0x00)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x01
+    assert cpu.regs.byte(Reg8.Ah) == 0x01
+    assert cpu.regs.flags.get(AF) && cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0x37])
+    cpu.regs.set_byte(Reg8.Al, 0x35)
+    cpu.regs.set_byte(Reg8.Ah, 0x00)
+    cpu.regs.flags.set(AF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x05
+    assert cpu.regs.byte(Reg8.Ah) == 0x00
+    assert !cpu.regs.flags.get(AF) && !cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0x3F])
+    cpu.regs.set_byte(Reg8.Al, 0x25)
+    cpu.regs.set_byte(Reg8.Ah, 0x00)
+    cpu.regs.flags.set(AF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x05
+    assert cpu.regs.byte(Reg8.Ah) == 0x00
+}
+
+test "daa repairs packed bcd and tests old al" {
+    let cpu = exec_cpu_with([0x27])
+    cpu.regs.set_byte(Reg8.Al, 0xFA)
+    cpu.regs.flags.set(CF, false)
+    cpu.regs.flags.set(AF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x60
+    assert cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0x27])
+    cpu.regs.set_byte(Reg8.Al, 0x5F)
+    cpu.regs.flags.set(AF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x65
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.flags.get(AF)
+
+    let cpu = exec_cpu_with([0x27])
+    cpu.regs.set_byte(Reg8.Al, 0x39)
+    cpu.regs.flags.set(AF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x39
+    assert !cpu.regs.flags.get(CF)
+    assert !cpu.regs.flags.get(AF)
+}
+
+test "jmp relative moves ip by the signed displacement" {
+    let cpu = exec_cpu_with([0xE9, 0x10, 0x00])
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0013
+
+    let cpu = exec_cpu_with([0xEB, 0x10])
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0012
+
+    let cpu = exec_cpu_with([0xEB, 0xFE])
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0000
+}
+
+test "jmp indirect takes its target from an operand" {
+    let cpu = exec_cpu_with([0xFF, 0xE7])
+    cpu.regs.set_word(Reg16.Di, 0x1234)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x1234
+}
+
+test "call pushes return address and ret comes back" {
+    let cpu = exec_cpu_at([0xE8, 0x05, 0x00])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0008
+    assert cpu.regs.word(Reg16.Sp) == 0x00FE
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == 0x0003
+
+    let cpu = exec_cpu_at([0xC3])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0x0405)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0405
+    assert cpu.regs.word(Reg16.Sp) == 0x0102
+
+    let cpu = exec_cpu_at([0xC2, 0x04, 0x00])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0x0405)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0405
+    assert cpu.regs.word(Reg16.Sp) == 0x0106
+}
+
+test "call indirect pushes and loads from operand" {
+    let cpu = exec_cpu_at([0xFF, 0xD7])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.set_word(Reg16.Di, 0x0300)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0300
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == 0x0002
+}
+
+test "call and ret round trip returns to the right place" {
+    let cpu = exec_cpu_at([0xE8, 0x03, 0x00, 0xEB, 0xFD, 0x90, 0xC3])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0006
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0003
+    assert cpu.regs.word(Reg16.Sp) == 0x0100
+}
+
+test "int vectors through the interrupt table" {
+    let cpu = exec_cpu_at([0xCD, 0x21])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    exec_install_vector(mut cpu, 0x21, 0x5000, 0x0600)
+    let cs = cpu.regs.segment(Seg.Cs)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.segment(Seg.Cs) == 0x5000
+    assert cpu.regs.ip == 0x0600
+    assert cpu.regs.word(Reg16.Sp) == 0x00FA
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == (0xF000 | IF | ONE)
+    assert cpu.mem.read_u16(0x2000, 0x00FC) == cs
+    assert cpu.mem.read_u16(0x2000, 0x00FA) == 0x0002
+}
+
+test "int three is the one byte breakpoint" {
+    let cpu = exec_cpu_at([0xCC])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    exec_install_vector(mut cpu, 3, 0x0000, 0x0700)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0700
+    assert cpu.mem.read_u16(0x2000, 0x00FA) == 0x0001
+}
+
+test "iret restores ip cs and flags and ignores fixed bits" {
+    let cpu = exec_cpu_at([0xCF])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x00FC)
+    cpu.mem.write_u16(0x2000, 0x00FC, 0x0999)
+    cpu.mem.write_u16(0x2000, 0x00FE, 0x6000)
+    cpu.mem.write_u16(0x2000, 0x0100, 0x0042)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0999
+    assert cpu.regs.segment(Seg.Cs) == 0x6000
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.regs.word(Reg16.Sp) == 0x0102
+
+    let cpu = exec_cpu_at([0xCF])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x00FC)
+    cpu.mem.write_u16(0x2000, 0x00FC, 0x0000)
+    cpu.mem.write_u16(0x2000, 0x00FE, 0x0000)
+    cpu.mem.write_u16(0x2000, 0x0100, 0x0008 | 0x1000)
+    let _ = exec_step(mut cpu)
+    assert (cpu.regs.flags.bits & 0x0008) == 0
+    assert (cpu.regs.flags.bits & 0x1000) == 0
+}
+
+test "far call and retf round trip" {
+    let cpu = exec_cpu_at([0x9A, 0x34, 0x12, 0x78, 0x56])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x1234
+    assert cpu.regs.segment(Seg.Cs) == 0x5678
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == 0x1000
+    assert cpu.mem.read_u16(0x2000, 0x00FC) == 0x0005
+    assert cpu.regs.word(Reg16.Sp) == 0x00FC
+
+    let cpu = exec_cpu_at([0xCA, 0x04, 0x00])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.mem.write_u16(0x2000, 0x0100, 0x0777)
+    cpu.mem.write_u16(0x2000, 0x0102, 0x6000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0777
+    assert cpu.regs.segment(Seg.Cs) == 0x6000
+    assert cpu.regs.word(Reg16.Sp) == 0x0108
+}
+
+test "into vectors only when overflow is set" {
+    let cpu = exec_cpu_at([0xCE])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    exec_install_vector(mut cpu, 4, 0x7000, 0x0500)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 1
+    assert cpu.regs.word(Reg16.Sp) == 0x0100
+
+    let cpu = exec_cpu_at([0xCE])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.flags.set(OF, true)
+    cpu.regs.flags.set(IF, true)
+    exec_install_vector(mut cpu, 4, 0x7000, 0x0500)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x0500
+    assert cpu.regs.segment(Seg.Cs) == 0x7000
+    assert cpu.mem.read_u16(0x2000, 0x00FA) == 1
+    assert !cpu.regs.flags.get(IF)
+}
+
+test "aam splits al and aad folds ah into al" {
+    let cpu = exec_cpu_with([0xD4, 0x0A])
+    cpu.regs.set_byte(Reg8.Al, 0x51)
+    cpu.regs.flags.set(AF, true)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(OF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Ah) == 0x08
+    assert cpu.regs.byte(Reg8.Al) == 0x01
+    assert cpu.regs.ip == 2
+    assert cpu.regs.flags.get(AF) && cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xD5, 0x0A])
+    cpu.regs.set_word(Reg16.Ax, 0x093C)
+    cpu.regs.flags.set(AF, true)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(OF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0096
+    assert cpu.regs.ip == 2
+    assert cpu.regs.flags.get(AF) && cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xD5, 0x00])
+    cpu.regs.set_word(Reg16.Ax, 0x909E)
+    cpu.regs.flags.set(AF, true)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x009E
+    assert cpu.regs.ip == 2
+    assert !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(AF)
+}
+
+test "xlat reads ds bx plus unsigned al" {
+    let cpu = exec_cpu_with([0xD7])
+    cpu.regs.set_word(Reg16.Bx, 0x0020)
+    cpu.regs.set_byte(Reg8.Al, 0x05)
+    cpu.mem.write_u8(0x0000, 0x0025, 0x5A)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x5A
+    assert cpu.regs.ip == 1
+    assert cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0xD7])
+    cpu.regs.set_word(Reg16.Bx, 0x0020)
+    cpu.regs.set_byte(Reg8.Al, 0xFF)
+    cpu.mem.write_u8(0x0000, 0x011F, 0x77)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x77
+}
+
+test "jmp far loads pointer and pushes nothing" {
+    let cpu = exec_cpu_at([0xEA, 0x34, 0x12, 0x78, 0x56])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.ip == 0x1234
+    assert cpu.regs.segment(Seg.Cs) == 0x5678
+    assert cpu.regs.word(Reg16.Sp) == 0x0100
+}
+
+test "lock runs its prefixed instruction unchanged" {
+    let cpu = exec_cpu_with([0xF0, 0x04, 0x05])
+    cpu.regs.set_byte(Reg8.Al, 0x03)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x08
+    assert cpu.regs.ip == 3
+}
+
+test "unknown opcode and rejected ff register forms report errors" {
+    let cpu = exec_cpu_with([0xFE, 0x16])
+    assert match cpu.step() {
+        .Err(ExecError.UnknownOpcode(0xFE)) => true,
+        _ => false,
+    }
+    let cpu = exec_cpu_with([0xFF, 0xD8])
+    assert match cpu.step() {
+        .Err(ExecError.UnsupportedFFGroup(3)) => true,
+        _ => false,
+    }
+    let cpu = exec_cpu_with([0xFF, 0xE8])
+    assert match cpu.step() {
+        .Err(ExecError.UnsupportedFFGroup(5)) => true,
+        _ => false,
+    }
+}
+
+test "pushf popf round trip and immediate forms" {
+    let cpu = exec_cpu_with([0x9C, 0x9D])
+    cpu.regs.set_segment(Seg.Ss, 0x1000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.flags.set(ZF, true)
+    let _ = exec_step(mut cpu)
+    cpu.regs.flags.set(ZF, false)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(ZF)
+
+    let cpu = exec_cpu_with([0x80, 0x3F, 0x11])
+    cpu.regs.set_word(Reg16.Bx, 0x0200)
+    cpu.mem.write_u8(0x0000, 0x0200, 0x11)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.mem.read_u8(0x0000, 0x0200) == 0x11
+
+    let cpu = exec_cpu_with([0x83, 0x00, 0xFE])
+    cpu.regs.set_word(Reg16.Bx, 0x0300)
+    cpu.mem.write_u16(0x0000, 0x0300, 0x0010)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x0000, 0x0300) == 0x000E
+
+    let cpu = exec_cpu_with([0x81, 0x07, 0x34, 0x12])
+    cpu.regs.set_word(Reg16.Bx, 0x0400)
+    cpu.mem.write_u16(0x0000, 0x0400, 0x1000)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u16(0x0000, 0x0400) == 0x2234
+}
+
+test "mul8 writes full ax and flags overflow" {
+    let cpu = exec_cpu_with([0xF6, 0xE3])
+    cpu.regs.set_byte(Reg8.Al, 0x0F)
+    cpu.regs.set_byte(Reg8.Bl, 0x0F)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x00E1
+    assert !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xF6, 0xE3])
+    cpu.regs.set_byte(Reg8.Al, 0x10)
+    cpu.regs.set_byte(Reg8.Bl, 0x10)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0100
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+}
+
+test "mul8 leaves undefined flags alone and mul16 fills dx ax" {
+    let cpu = exec_cpu_with([0xF6, 0xE3])
+    cpu.regs.set_byte(Reg8.Al, 0xFF)
+    cpu.regs.set_byte(Reg8.Bl, 0xFF)
+    cpu.regs.flags.set(ZF, true)
+    cpu.regs.flags.set(SF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0xFE01
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+    assert cpu.regs.flags.get(ZF) && cpu.regs.flags.get(SF)
+
+    let cpu = exec_cpu_with([0xF7, 0xE3])
+    cpu.regs.set_word(Reg16.Ax, 0x00FF)
+    cpu.regs.set_word(Reg16.Bx, 0x00FF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0xFE01
+    assert cpu.regs.word(Reg16.Dx) == 0x0000
+    assert !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xF7, 0xE3])
+    cpu.regs.set_word(Reg16.Ax, 0xFFFF)
+    cpu.regs.set_word(Reg16.Bx, 0xFFFF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Dx) == 0xFFFE
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+}
+
+test "imul treats operands as signed and checks sign extension" {
+    let cpu = exec_cpu_with([0xF6, 0xEB])
+    cpu.regs.set_byte(Reg8.Al, 0xFF)
+    cpu.regs.set_byte(Reg8.Bl, 0xFF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0001
+    assert !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(OF)
+
+    let cpu = exec_cpu_with([0xF6, 0xEB])
+    cpu.regs.set_byte(Reg8.Al, 0x80)
+    cpu.regs.set_byte(Reg8.Bl, 0xFF)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0080
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(OF)
+}
+
+test "div8 splits ax and faults on zero or overflow" {
+    let cpu = exec_cpu_with([0xF6, 0xF3])
+    cpu.regs.set_word(Reg16.Ax, 100)
+    cpu.regs.set_byte(Reg8.Bl, 7)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 14
+    assert cpu.regs.byte(Reg8.Ah) == 2
+
+    let cpu = exec_cpu_at([0xF6, 0xF3])
+    cpu.regs.set_word(Reg16.Ax, 100)
+    cpu.regs.set_byte(Reg8.Bl, 0)
+    exec_install_vector(mut cpu, 0, 0x0000, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert cpu.stop_reason == StopReason.Interrupt(0)
+    assert cpu.regs.ip == 0x0100
+
+    let cpu = exec_cpu_at([0xF6, 0xF3])
+    cpu.regs.set_word(Reg16.Ax, 0x01FF)
+    cpu.regs.set_byte(Reg8.Bl, 1)
+    exec_install_vector(mut cpu, 0, 0x0000, 0x0200)
+    let _ = exec_step(mut cpu)
+    assert cpu.stop_reason == StopReason.Interrupt(0)
+    assert cpu.regs.ip == 0x0200
+}
+
+test "idiv8 and idiv16 divide signed and fault on overflow" {
+    let cpu = exec_cpu_with([0xF6, 0xFB])
+    cpu.regs.set_word(Reg16.Ax, 0xFFF6)
+    cpu.regs.set_byte(Reg8.Bl, 0x03)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xFD
+    assert cpu.regs.byte(Reg8.Ah) == 0xFF
+
+    let cpu = exec_cpu_with([0xF7, 0xF3])
+    cpu.regs.set_word(Reg16.Dx, 0)
+    cpu.regs.set_word(Reg16.Ax, 100)
+    cpu.regs.set_word(Reg16.Bx, 7)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 14
+    assert cpu.regs.word(Reg16.Dx) == 2
+
+    let cpu = exec_cpu_with([0xF7, 0xFB])
+    cpu.regs.set_word(Reg16.Dx, 0xFFFF)
+    cpu.regs.set_word(Reg16.Ax, 0xFC18)
+    cpu.regs.set_word(Reg16.Bx, 7)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == (-142i16).to_u16()
+    assert cpu.regs.word(Reg16.Dx) == (-6i16).to_u16()
+
+    let cpu = exec_cpu_at([0xF7, 0xFB])
+    cpu.regs.set_word(Reg16.Dx, 0x7FFF)
+    cpu.regs.set_word(Reg16.Ax, 0x7FFF)
+    cpu.regs.set_word(Reg16.Bx, 1)
+    exec_install_vector(mut cpu, 0, 0x0000, 0x0300)
+    let _ = exec_step(mut cpu)
+    assert cpu.stop_reason == StopReason.Interrupt(0)
+}
+
+test "cbw and cwd sign extend without touching flags" {
+    let cpu = exec_cpu_with([0x98, 0x99])
+    cpu.regs.set_byte(Reg8.Al, 0x80)
+    cpu.regs.flags.set(ZF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0xFF80
+    assert cpu.regs.flags.get(ZF)
+    cpu.regs.set_word(Reg16.Ax, 0x8000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Dx) == 0xFFFF
+    assert cpu.regs.flags.get(ZF)
+}
+
+test "a divide error clears if and pushes return state" {
+    let cpu = exec_cpu_at([0xF6, 0xF3])
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.set_word(Reg16.Ax, 100)
+    cpu.regs.set_byte(Reg8.Bl, 0)
+    cpu.regs.flags.set(IF, true)
+    exec_install_vector(mut cpu, 0, 0x0000, 0x0400)
+    let cs = cpu.regs.segment(Seg.Cs)
+    let pushed_ip = cpu.regs.ip + 2
+    let pushed = cpu.regs.flags.pushed()
+    let _ = exec_step(mut cpu)
+    assert !cpu.regs.flags.get(IF)
+    assert cpu.regs.word(Reg16.Sp) == 0x0100 - 6
+    assert cpu.mem.read_u16(0x2000, 0x00FE) == pushed
+    assert cpu.mem.read_u16(0x2000, 0x00FC) == cs
+    assert cpu.mem.read_u16(0x2000, 0x00FA) == pushed_ip
+}
+
+test "test against a register ands and discards result" {
+    let cpu = exec_cpu_with([0x84, 0xD8])
+    cpu.regs.set_byte(Reg8.Al, 0xF0)
+    cpu.regs.set_byte(Reg8.Bl, 0x3C)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(OF, true)
+    cpu.regs.flags.set(AF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xF0
+    assert cpu.regs.byte(Reg8.Bl) == 0x3C
+    assert cpu.regs.ip == 2
+    assert !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(OF)
+    assert cpu.regs.flags.get(AF)
+    assert !cpu.regs.flags.get(ZF) && !cpu.regs.flags.get(SF)
+    assert cpu.regs.flags.get(PF)
+
+    let cpu = exec_cpu_with([0x85, 0xD8])
+    cpu.regs.set_word(Reg16.Ax, 0x0100)
+    cpu.regs.set_word(Reg16.Bx, 0x0100)
+    let _ = exec_step(mut cpu)
+    assert !cpu.regs.flags.get(ZF)
+    assert !cpu.regs.flags.get(SF)
+    assert cpu.regs.flags.get(PF)
+    assert cpu.regs.ip == 2
+}
+
+test "wait is one byte and moves nothing" {
+    let cpu = exec_cpu_with([0x9B, 0x90])
+    cpu.regs.set_word(Reg16.Ax, 0x1234)
+    cpu.regs.flags.set(CF, true)
+    cpu.regs.flags.set(SF, true)
+    cpu.regs.flags.set(AF, true)
+    let info = exec_step(mut cpu)
+    assert info.next_ip == 1
+    assert cpu.regs.word(Reg16.Ax) == 0x1234
+    assert cpu.regs.flags.get(CF) && cpu.regs.flags.get(SF) && cpu.regs.flags.get(AF)
+}
+
+test "mov forms copy bytes words segments and touch no flags" {
+    let cpu = exec_cpu_with([0xB8, 0x34, 0x12])
+    cpu.regs.flags.set(ZF, true)
+    cpu.regs.flags.set(CF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x1234
+    assert cpu.regs.flags.get(ZF) && cpu.regs.flags.get(CF)
+
+    let cpu = exec_cpu_with([0xB0, 0x42, 0xC6, 0x07, 0x42])
+    cpu.regs.set_word(Reg16.Bx, 0x0500)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x42
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x0000, 0x0500) == 0x42
+
+    let cpu = exec_cpu_with([0x89, 0xC3])
+    cpu.regs.set_word(Reg16.Ax, 0x1111)
+    cpu.regs.set_word(Reg16.Bx, 0x1234)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Bx) == 0x1111
+    assert cpu.regs.word(Reg16.Ax) == 0x1111
+
+    let cpu = exec_cpu_with([0x88, 0x07, 0x8A, 0x07])
+    cpu.regs.set_word(Reg16.Bx, 0x0600)
+    cpu.regs.set_byte(Reg8.Al, 0x7E)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x0000, 0x0600) == 0x7E
+    cpu.regs.set_byte(Reg8.Al, 0x00)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x7E
+
+    let cpu = exec_cpu_with([0xA2, 0x00, 0x08, 0xA0, 0x00, 0x08])
+    cpu.regs.set_byte(Reg8.Al, 0x5A)
+    let _ = exec_step(mut cpu)
+    assert cpu.mem.read_u8(0x0000, 0x0800) == 0x5A
+    cpu.regs.set_byte(Reg8.Al, 0x00)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x5A
+
+    let cpu = exec_cpu_with([0x8E, 0xD8, 0x8C, 0x1E, 0x00, 0x20])
+    cpu.regs.set_word(Reg16.Ax, 0x2000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.segment(Seg.Ds) == 0x2000
+    let info = exec_step(mut cpu)
+    assert info.opcode == 0x8C
+    assert info.next_ip == 6
+}
+
+test "mov to cs changes the next fetch segment" {
+    let cpu = exec_cpu_at([0x8E, 0xC8, 0x90])
+    let _ = cpu.mem.load_at(0x30000, [0x8E, 0xC8, 0x90])
+    let _ = cpu.mem.load_at(0x40000, [0x90, 0x90, 0xF4])
+    cpu.regs.set_segment(Seg.Cs, 0x3000)
+    cpu.regs.set_word(Reg16.Ax, 0x4000)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.segment(Seg.Cs) == 0x4000
+    let _ = exec_step(mut cpu)
+    assert cpu.halted
+}
+
+test "xchg register and lea address stay within widths" {
+    let cpu = exec_cpu_with([0x93])
+    cpu.regs.set_word(Reg16.Ax, 0x1111)
+    cpu.regs.set_word(Reg16.Bx, 0x2222)
+    cpu.regs.flags.set(SF, true)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x2222
+    assert cpu.regs.word(Reg16.Bx) == 0x1111
+    assert cpu.regs.flags.get(SF)
+
+    let cpu = exec_cpu_with([0x8D, 0x00])
+    cpu.regs.set_word(Reg16.Bx, 0x0800)
+    cpu.regs.set_word(Reg16.Si, 0x0020)
+    cpu.mem.write_u16(0x0000, 0x0820, 0xDEAD)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0820
+    assert cpu.mem.read_u16(0x0000, 0x0820) == 0xDEAD
+
+    let cpu = exec_cpu_with([0x8D, 0xC0])
+    assert match cpu.step() {
+        .Err(ExecError.BadLea(0x8D)) => true,
+        _ => false,
+    }
+}
+
+test "modrm widths and hlt stop reason" {
+    let cpu = exec_cpu_with([0x01, 0xC3])
+    cpu.regs.set_word(Reg16.Bx, 0x1234)
+    cpu.regs.set_word(Reg16.Ax, 0x1111)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.word(Reg16.Bx) == 0x2345
+
+    let cpu = exec_cpu_with([0x00, 0xD8])
+    cpu.regs.set_word(Reg16.Ax, 0xAA01)
+    cpu.regs.set_word(Reg16.Bx, 0xBB01)
+    let _ = exec_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0x02
+    assert cpu.regs.byte(Reg8.Ah) == 0xAA
+    assert cpu.regs.byte(Reg8.Bh) == 0xBB
+
+    let cpu = exec_cpu_with([0xF4])
+    let _ = exec_step(mut cpu)
+    assert cpu.halted
+    assert cpu.stop_reason == StopReason.Halted
+    assert cpu.regs.ip == 1
+}
+
+test "conditional jumps agree with their conditions" {
+    let cases: [(u8, bool, bool, bool, bool, bool, bool); 16] = [
+        (0x70, false, false, false, true, false, false),
+        (0x71, false, false, false, false, false, false),
+        (0x72, true, false, false, false, false, false),
+        (0x73, false, false, false, false, false, false),
+        (0x74, false, true, false, false, false, false),
+        (0x75, false, false, false, false, false, false),
+        (0x76, true, false, false, false, false, true),
+        (0x77, false, false, false, false, false, false),
+        (0x78, false, false, true, false, false, false),
+        (0x79, false, false, false, false, false, false),
+        (0x7A, false, false, false, false, true, false),
+        (0x7B, false, false, false, false, false, false),
+        (0x7C, false, false, true, false, false, true),
+        (0x7D, false, false, false, false, false, true),
+        (0x7E, false, true, true, false, false, true),
+        (0x7F, false, false, false, false, false, false),
+    ]
+    for row in cases {
+        let opcode = row.0
+        let cf = row.1
+        let zf = row.2
+        let sf = row.3
+        let of = row.4
+        let pf = row.5
+        let inverted_jump = row.6
+        for invert in [false, true] {
+            let cpu = exec_cpu_with([opcode, 0x10])
+            cpu.regs.flags.set(CF, cf != invert)
+            cpu.regs.flags.set(ZF, zf != invert)
+            cpu.regs.flags.set(SF, sf != invert)
+            cpu.regs.flags.set(OF, of != invert)
+            cpu.regs.flags.set(PF, pf != invert)
+            let _ = exec_step(mut cpu)
+            let expected = if (if invert { inverted_jump } else { true }) { 0x0012 } else { 0x0002 }
+            assert cpu.regs.ip == expected
+        }
+    }
+}
+
+test "ip field holds its value" {
+    let regs = Registers.new()
+    regs.ip = 0x1234
+    assert regs.ip == 0x1234
+}

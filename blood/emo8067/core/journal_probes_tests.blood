@@ -1,0 +1,225 @@
+namespace emo8067.core
+
+priv fn probe_machine(code: [u8]) -> Cpu {
+    let cpu = Cpu.new()
+    let _ = cpu.mem.load_at(0x10100, code)
+    cpu.regs.set_segment(Seg.Cs, 0x1000)
+    cpu.regs.set_segment(Seg.Ds, 0x1000)
+    cpu.regs.set_segment(Seg.Es, 0x1000)
+    cpu.regs.set_segment(Seg.Ss, 0x1000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.ip = 0x0100
+    cpu.enable_history()
+    cpu
+}
+
+priv fn probe_step(mut cpu: Cpu) -> StepInfo {
+    match cpu.step() {
+        .Ok(info) => info,
+        .Err(_) => {
+            assert false
+            StepInfo { at: 0, opcode: 0, next_ip: 0 }
+        }
+    }
+}
+
+test "journal probe: bytes an instruction wrote go back" {
+    let cpu = probe_machine([0xB0, 0x42, 0xA3, 0x00, 0x03, 0xF4])
+    cpu.mem.write_u8(0x1000, 0x0301, 0xAB)
+    let _ = probe_step(mut cpu)
+    let _ = probe_step(mut cpu)
+    assert cpu.mem.read_u8(0x1000, 0x0300) == 0x42
+    assert cpu.mem.read_u8(0x1000, 0x0301) == 0x00
+    assert cpu.step_back()
+    assert cpu.mem.read_u8(0x1000, 0x0300) == 0x00
+    assert cpu.mem.read_u8(0x1000, 0x0301) == 0xAB
+    assert cpu.regs.ip == 0x0102
+    assert cpu.regs.word(Reg16.Ax) == 0x0042
+    assert !cpu.halted
+}
+
+test "journal probe: word at the segment wrap edge goes back" {
+    let cpu = probe_machine([0xB8, 0x34, 0x12, 0xA3, 0xFF, 0xFF, 0xF4])
+    cpu.mem.write_u8(0x1000, 0xFFFF, 0x77)
+    cpu.mem.write_u8(0x1000, 0x0000, 0x88)
+    let _ = probe_step(mut cpu)
+    let _ = probe_step(mut cpu)
+    assert cpu.mem.read_u8(0x1000, 0xFFFF) == 0x34
+    assert cpu.mem.read_u8(0x1000, 0x0000) == 0x12
+    assert cpu.step_back()
+    assert cpu.mem.read_u8(0x1000, 0xFFFF) == 0x77
+    assert cpu.mem.read_u8(0x1000, 0x0000) == 0x88
+}
+
+test "journal probe: flags an instruction changed go back" {
+    let cpu = probe_machine([0x3B, 0xC3, 0xF4])
+    assert !cpu.regs.flags.get(ZF)
+    let _ = probe_step(mut cpu)
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.step_back()
+    assert !cpu.regs.flags.get(ZF)
+    assert cpu.regs.ip == 0x0100
+}
+
+test "journal probe: empty journal rewinds nothing" {
+    let cpu = probe_machine([0x90, 0xF4])
+    let before = cpu.regs
+    assert !cpu.step_back()
+    assert cpu.regs.ip == before.ip
+    assert cpu.call_depth == 0
+    assert !cpu.halted
+}
+
+test "journal probe: call depth goes back" {
+    let cpu = probe_machine([0xE8, 0x02, 0x00, 0x90, 0x90, 0xC3])
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 1
+    assert cpu.regs.ip == 0x0105
+    assert cpu.step_back()
+    assert cpu.call_depth == 0
+    assert cpu.regs.ip == 0x0100
+}
+
+test "journal probe: halt state goes back" {
+    let cpu = probe_machine([0xF4])
+    let _ = probe_step(mut cpu)
+    assert cpu.halted
+    assert cpu.step_back()
+    assert !cpu.halted
+}
+
+test "journal probe: interrupt is a call" {
+    let cpu = probe_machine([0xCD, 0x10, 0xF4])
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 1
+    assert cpu.step_back()
+    assert cpu.call_depth == 0
+}
+
+test "journal probe: far call goes in and comes out" {
+    let cpu = probe_machine([0x9A, 0x07, 0x01, 0x00, 0x10, 0x90, 0x90, 0xCB])
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 1
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 0
+}
+
+test "journal probe: indirect call goes in and comes out" {
+    let cpu = probe_machine([0xBB, 0x07, 0x01, 0xFF, 0xD3, 0x90, 0x90, 0xC3])
+    let _ = probe_step(mut cpu)
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 1
+    let _ = probe_step(mut cpu)
+    assert cpu.call_depth == 0
+}
+
+test "journal probe: write log stops at the bound" {
+    let cpu = probe_machine([0x90])
+    for i in 0..100_000u32 {
+        cpu.mem.write_u8(0x1000, (i & 0xFFFF).to_u16(), 0x55)
+    }
+    assert cpu.mem.take_writes().len() == MAXIMUM_WRITES
+    assert cpu.mem.is_truncated()
+}
+
+test "journal probe: total stays inside the bound" {
+    let cpu = probe_machine([0xB9, 0x00, 0x10, 0xF3, 0xAB, 0xEB, 0xF9])
+    cpu.regs.set_word(Reg16.Di, 0x0300)
+    for _ in 0..40 {
+        let _ = probe_step(mut cpu)
+    }
+    assert cpu.history.writes() <= MAXIMUM_WRITES
+    assert cpu.history.len() < 40
+}
+
+test "journal probe: biggest bulk write is still undoable" {
+    let cpu = probe_machine([0xF3, 0xA5])
+    cpu.regs.set_word(Reg16.Cx, 0x8000)
+    cpu.regs.set_word(Reg16.Si, 0x0300)
+    cpu.regs.set_word(Reg16.Di, 0x0400)
+    cpu.mem.write_u8(0x1000, 0x0400, 0x5A)
+    cpu.mem.write_u8(0x1000, 0x0401, 0xA5)
+    let _ = probe_step(mut cpu)
+    assert !cpu.history.is_broken()
+    assert cpu.history.writes() == 65536
+    assert cpu.step_back()
+    assert cpu.mem.read_u8(0x1000, 0x0400) == 0x5A
+    assert cpu.mem.read_u8(0x1000, 0x0401) == 0xA5
+}
+
+test "journal probe: step over the bound breaks the journal" {
+    let cpu = probe_machine([0xF3, 0xA5])
+    cpu.regs.set_word(Reg16.Cx, 0x8001)
+    cpu.regs.set_word(Reg16.Si, 0x0300)
+    cpu.regs.set_word(Reg16.Di, 0x0400)
+    let _ = probe_step(mut cpu)
+    assert cpu.history.is_broken()
+    assert cpu.history.len() == 0
+    let ip = cpu.regs.ip
+    assert !cpu.step_back()
+    assert cpu.regs.ip == ip
+}
+
+test "journal probe: restore undoes the last write first" {
+    let cpu = probe_machine([0x90])
+    cpu.mem.write_u8(0x1000, 0x0300, 0x11)
+    cpu.mem.write_u8(0x1000, 0x0301, 0x22)
+    cpu.mem.write_u8(0x1000, 0x0300, 0x33)
+    cpu.mem.write_u8(0x1000, 0x0300, 0x44)
+    let writes = cpu.mem.take_writes()
+    assert writes.len() == 4
+    cpu.mem.restore(writes)
+    assert cpu.mem.read_u8(0x1000, 0x0300) == 0x00
+    assert cpu.mem.read_u8(0x1000, 0x0301) == 0x00
+}
+
+test "journal probe: keeps 256 steps and refuses the 257th" {
+    let cpu = probe_machine([0xEB, 0xFE])
+    for _ in 0..=MAXIMUM_STEPS_BACK {
+        let _ = probe_step(mut cpu)
+    }
+    assert cpu.history.len() == MAXIMUM_STEPS_BACK
+    for _ in 0..MAXIMUM_STEPS_BACK {
+        assert cpu.step_back()
+    }
+    assert !cpu.step_back()
+}
+
+test "journal probe: instruction writing nothing leaves no last write" {
+    let cpu = probe_machine([0xA3, 0x00, 0x03, 0x90])
+    let _ = probe_step(mut cpu)
+    assert cpu.mem.last_write == .Some((0x1000, 0x0300, 2))
+    let _ = probe_step(mut cpu)
+    assert cpu.mem.last_write is .None
+    assert cpu.step_back()
+    assert cpu.mem.last_write is .None
+}
+
+test "journal probe: journal off keeps no log but names the write" {
+    let cpu = probe_machine([0xA3, 0x00, 0x03])
+    cpu.disable_history()
+    let _ = probe_step(mut cpu)
+    assert cpu.mem.take_writes().len() == 0
+    assert cpu.mem.last_write == .Some((0x1000, 0x0300, 2))
+}
+
+test "journal probe: bulk write says it threw the history away" {
+    let cpu = probe_machine([0xA3, 0x00, 0x01, 0xF3, 0xA5])
+    cpu.regs.set_word(Reg16.Cx, 0x8000)
+    cpu.regs.set_word(Reg16.Si, 0x0300)
+    cpu.regs.set_word(Reg16.Di, 0x0400)
+    let _ = probe_step(mut cpu)
+    let _ = probe_step(mut cpu)
+    assert cpu.history.is_discarded()
+    assert cpu.history.writes() <= MAXIMUM_WRITES
+}
+
+test "journal probe: step writing too much leaves no log" {
+    let cpu = probe_machine([0xF3, 0xA5])
+    cpu.regs.set_word(Reg16.Cx, 0x8001)
+    cpu.regs.set_word(Reg16.Si, 0x0300)
+    cpu.regs.set_word(Reg16.Di, 0x0400)
+    let _ = probe_step(mut cpu)
+    assert cpu.history.is_broken()
+    assert cpu.mem.take_writes().len() == 0
+}
