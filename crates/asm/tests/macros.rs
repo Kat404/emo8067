@@ -1,6 +1,6 @@
 //! The macros.
 
-use emo8067_asm::program::assemble_program;
+use emo8067_asm::program::{Output, Register, assemble_program};
 
 #[test]
 fn a_macro_stands_for_its_body() {
@@ -36,6 +36,27 @@ fn a_macro_ends_with_its_own_name_and_endm() {
     let program =
         assemble_program("PUTC MACRO char\n  mov al, char\nPUTC ENDM\nPUTC 'A'\n").unwrap();
     assert_eq!(program.bytes, vec![0xB0, b'A']);
+}
+
+#[test]
+fn an_uncalled_macro_does_not_apply_directives() {
+    let program =
+        assemble_program("unused MACRO\n#make_com#\n#mem=1000,00#\n#ax=1234#\nENDM\nnop\n")
+            .unwrap();
+    assert_eq!(program.output, None);
+    assert!(program.memory.is_empty());
+    assert!(program.initial.is_empty());
+    assert_eq!(program.bytes, vec![0x90]);
+}
+
+#[test]
+fn a_called_macro_applies_its_directives() {
+    let program = assemble_program("emit MACRO\n#make_bin#\n#ax=1234#\nENDM\nemit\nnop\n").unwrap();
+    assert_eq!(program.output, Some(Output::Bin));
+    assert_eq!(
+        program.initial,
+        vec![(Register::Al, 0x34), (Register::Ah, 0x12)]
+    );
 }
 
 #[test]

@@ -37,8 +37,15 @@ pub fn read(source: &str) -> Vec<Macro> {
     for raw in source.lines() {
         let line = raw.trim_end_matches('\r').trim();
         // A comment is not code: the reference's own examples talk about
-        // macros in their comments.
-        if line.starts_with(';') || line.starts_with('#') {
+        // macros in their comments. A hash directive belongs to a macro's
+        // body until expansion, so that an uncalled definition has no effect.
+        if line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('#') {
+            if name.is_some() {
+                body.push(raw.to_string());
+            }
             continue;
         }
         if let Some(current) = &name {
@@ -187,16 +194,18 @@ pub fn strip(source: &str) -> Vec<(usize, String)> {
     let mut inside = false;
     for (number, raw) in source.lines().enumerate() {
         let line = raw.trim_end_matches('\r').trim();
-        // A comment is not code: the reference's own examples talk about
-        // macros in their comments.
-        if line.starts_with(';') || line.starts_with('#') {
-            out.push((number + 1, raw.to_string()));
-            continue;
-        }
+        // A definition is not active source: its lines, hash directives
+        // included, are kept in the macro and appear only on expansion.
         if inside {
             if is_endm(line) {
                 inside = false;
             }
+            continue;
+        }
+        // A comment is not code: the reference's own examples talk about
+        // macros in their comments.
+        if line.starts_with(';') || line.starts_with('#') {
+            out.push((number + 1, raw.to_string()));
             continue;
         }
         if line
