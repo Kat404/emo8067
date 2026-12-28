@@ -17,8 +17,9 @@ and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.25 pinned;
 are green on the six skeleton packages). The Rust crates remain the working
 product and oracle; no Rust source has been removed or ported yet. T2 ported
 the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
-30 Blood tests green. The maintainer accepted the Blood 0.0.25 platform
-risk; the plan's T3 (core execution) is next. `main` also carries the
+30 Blood tests green; `6d31ec8` ported the step journal (36 Blood tests).
+The maintainer accepted the Blood 0.0.25 platform risk; the plan's T3
+(core execution: `Cpu`, `exec`, full journal integration) is next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
