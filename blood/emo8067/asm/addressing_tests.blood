@@ -1,0 +1,103 @@
+namespace emo8067.asm.addressing
+
+priv fn address(base: Option<Reg>, index: Option<Reg>, displacement: Option<i64>) -> Address {
+    Address { label: .None, base: base, index: index, displacement: displacement }
+}
+
+priv fn encoded(a: Address) -> (emo8067.asm.modrm.Mod, u8, Vec<u8>) {
+    match encode(a) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert false
+            (.Memory, 0, [])
+        }
+    }
+}
+
+test "addressing eight forms name the manual rm field" {
+    let cases = [
+        (address(.Some(.Bx), .Some(.Si), .None), 0b000u8),
+        (address(.Some(.Bx), .Some(.Di), .None), 0b001),
+        (address(.Some(.Bp), .Some(.Si), .None), 0b010),
+        (address(.Some(.Bp), .Some(.Di), .None), 0b011),
+        (address(.Some(.Si), .None, .None), 0b100),
+        (address(.Some(.Di), .None, .None), 0b101),
+        (address(.Some(.Bp), .None, .None), 0b110),
+        (address(.Some(.Bx), .None, .None), 0b111),
+    ]
+    for case in cases {
+        let out = encoded(case.0)
+        assert out.0 == .Memory
+        assert out.1 == case.1
+        assert out.2.len() == 0
+    }
+}
+
+test "addressing displacement width and direct form" {
+    let out = encoded(address(.Some(.Bx), .None, .Some(0x40)))
+    assert out.0 == .Byte
+    assert out.1 == 0b111
+    assert out.2.len() == 1 && out.2[0] == 0x40
+
+    let out = encoded(address(.Some(.Bx), .None, .Some(0x1234)))
+    assert out.0 == .Word
+    assert out.2.len() == 2 && out.2[0] == 0x34 && out.2[1] == 0x12
+
+    let out = encoded(address(.None, .None, .Some(0x1234)))
+    assert out.0 == .Memory
+    assert out.1 == 0b110
+    assert out.2.len() == 2 && out.2[0] == 0x34 && out.2[1] == 0x12
+}
+
+test "addressing default segments and illegal pairs" {
+    assert default_segment(address(.Some(.Bp), .None, .None)) == "SS"
+    assert default_segment(address(.Some(.Sp), .None, .None)) == "SS"
+    assert default_segment(address(.Some(.Bx), .None, .None)) == "DS"
+    assert default_segment(address(.Some(.Si), .None, .None)) == "DS"
+    assert match encode(address(.Some(.Bx), .Some(.Bp), .None)) {
+        .Err(.WrongAddressing { .. }) => true,
+        _ => false,
+    }
+    assert match encode(address(.Some(.Si), .Some(.Di), .None)) {
+        .Err(.WrongAddressing { .. }) => true,
+        _ => false,
+    }
+}
+
+test "addressing parses sources" {
+    let reference = match parse("[BX+SI+4]") {
+        .Ok(r) => r,
+        .Err(_) => { assert false; Reference { address: Address.empty(), width: .None, segment: .None } }
+    }
+    assert reference.address.base == .Some(.Bx)
+    assert reference.address.index == .Some(.Si)
+    assert reference.address.displacement == .Some(4)
+    assert reference.width is .None
+
+    let reference = match parse("WORD PTR [1234h]") {
+        .Ok(r) => r,
+        .Err(_) => { assert false; Reference { address: Address.empty(), width: .None, segment: .None } }
+    }
+    assert reference.width is .Some(.Word)
+    assert reference.address.displacement == .Some(0x1234)
+
+    let reference = match parse("BYTE PTR DS:[BX]") {
+        .Ok(r) => r,
+        .Err(_) => { assert false; Reference { address: Address.empty(), width: .None, segment: .None } }
+    }
+    assert reference.width is .Some(.Byte)
+    assert reference.address.base == .Some(.Bx)
+
+    let reference = match parse("[BX-4]") {
+        .Ok(r) => r,
+        .Err(_) => { assert false; Reference { address: Address.empty(), width: .None, segment: .None } }
+    }
+    assert reference.address.displacement == .Some(-4)
+
+    let reference = match parse("num1[bx]") {
+        .Ok(r) => r,
+        .Err(_) => { assert false; Reference { address: Address.empty(), width: .None, segment: .None } }
+    }
+    assert reference.address.label is .Some("num1")
+    assert reference.address.base == .Some(.Bx)
+}
