@@ -9,6 +9,17 @@ window, and the 2026-11-24 unit that gave it the guest's screen, and the
 Everything below is a claim with a source; anything marked **UNRESOLVED** is
 a real open item, not a reminder.
 
+## Where the 2026-12-28 Blood rewrite is
+
+`feat/blood-rewrite` holds the plan-only document `odd/tasks/blood-rewrite.md`
+and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.25 pinned;
+`blood check`, `blood test --all-reaching`, `blood lint` and `blood build`
+are green on the six skeleton packages). The Rust crates remain the working
+product and oracle; no Rust source has been removed or ported yet. The
+maintainer accepted the Blood 0.0.25 platform risk; the plan's T2 (core
+foundation) is next. `main` also carries the published `Cargo.toml` manifest
+normalization (`173df79`).
+
 ## Where the 2026-12-01 work is
 
 **The history carries no trailers, and the hashes moved.** The maintainer
