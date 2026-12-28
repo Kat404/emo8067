@@ -1,0 +1,10 @@
+Package {
+    name: "emo8067.gui"
+    version: "0.1.0"
+    entry: "emo8067.gui.main"
+    deps: [
+        Dep { name: "emo8067.core", source: .Path { path: "../core" } }
+        Dep { name: "emo8067.asm", source: .Path { path: "../asm" } }
+        Dep { name: "emo8067.debug", source: .Path { path: "../debug" } }
+    ]
+}
