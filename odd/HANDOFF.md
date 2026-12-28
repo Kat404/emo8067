@@ -20,8 +20,10 @@ the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
 30 Blood tests green; `6d31ec8` ported the step journal (36 Blood tests). `60967b2` ported
 `Cpu::step`/`step_back`/`rewind`/`interrupt` and the core instruction slice;
 `bb2afa3` completed the execution families, the 64-test exec suite and the
-19 journal probes (130 Blood tests green). The maintainer accepted the
-Blood 0.0.25 platform risk; T4 (BIOS services, devices, transport) is next. `main` also carries the
+19 journal probes; `0dc0b9c` replaced the bus stub with the real devices and
+the wire protocol (140 Blood tests green). The maintainer accepted the
+Blood 0.0.25 platform risk; T4's remaining BIOS port and socket server are
+next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
