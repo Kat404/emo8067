@@ -1,0 +1,192 @@
+namespace emo8067.asm.program
+
+priv fn binf_values(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("MEM=") {
+            let value = if trimmed.contains(";") {
+                let pair = trimmed.split_once(";") ?? std.text.Pair { before: trimmed.clone(), after: "" }
+                pair.before.trim()
+            } else {
+                trimmed
+            }
+            out.push(value.clone())
+        }
+    }
+    out
+}
+
+priv fn directive_lines(input: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let lines = input.lines()
+    let i = 0u64
+    while i < lines.len() {
+        out.push((i + 1u64, lines[i].clone()))
+        i += 1u64
+    }
+    out
+}
+
+priv fn parsed_directives(input: str) -> Directives {
+    match directives_of(directive_lines(input)) {
+        .Ok(d) => d,
+        .Err(_) => {
+            assert false
+            Directives { initial: [], output: .None, memory: [] }
+        }
+    }
+}
+
+test "program binf writes registers and defaults" {
+    let d = parsed_directives("#make_bin#\n#load_segment=1234#\n#load_offset=0100#\n#al=12#\n#ah=34#\n#bl=56#\n#bh=78#\n#cl=9a#\n#ch=bc#\n#dl=de#\n#dh=f0#\n#ds=ddee#\n#es=abcd#\n#si=aaaa#\n#di=cccc#\n#bp=dddd#\n#cs=1234#\n#ip=0100#\n#ss=3000#\n#sp=ffff#\n")
+    assert d.output == .Some(.Bin)
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let binf = p.binf() ?? ""
+    let values = binf_values(binf)
+    assert values.len() == 19
+    assert values[0] == "1234"
+    assert values[1] == "0100"
+    assert values[2] == "12"
+    assert values[3] == "34"
+    assert values[15] == "1234"
+    assert values[16] == "0100"
+    assert values[18] == "FFFF"
+}
+
+test "program binf default and boot values" {
+    let d = parsed_directives("#make_bin#\n")
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let values = binf_values(p.binf() ?? "")
+    assert values.len() == 19
+    assert values[0] == "0100"
+    assert values[1] == "0000"
+    assert values[18] == "FFFE"
+
+    let d = parsed_directives("#make_boot#\n")
+    let p = Program { origin: 0x7C00, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let values = binf_values(p.binf() ?? "")
+    assert values[0] == "0000"
+    assert values[1] == "7C00"
+    assert values[15] == "0000"
+    assert values[16] == "7C00"
+}
+
+test "program com and exe have no binf and first output wins" {
+    let d = parsed_directives("#make_com#\n")
+    let p = Program { origin: 0x100, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    assert p.binf() is .None
+    let d = parsed_directives("#make_exe#\n#ss=1000#\n")
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    assert p.binf() is .None
+    let d = parsed_directives("#make_bin#\n#make_com#\n")
+    assert d.output == .Some(.Bin)
+}
+
+test "program mem parses entries and renders binf" {
+    let d = parsed_directives("#MEM=1000,01ABCDEF0122-0200,1233#\n")
+    assert d.memory.len() == 2
+    assert d.memory[0].target == MemoryTarget.Physical(0x1000)
+    assert d.memory[0].bytes.len() == 6
+    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [] }
+    let binf = p.binf() ?? ""
+    assert binf.contains("MEM=1000,01ABCDEF0122-0200,1233")
+
+    let d = parsed_directives("#mem=0100:FFFE, 00 FF-0100:FF00,F4#\n")
+    assert d.memory[0].target == MemoryTarget.Logical { segment: 0x0100, offset: 0xFFFE }
+    assert d.memory[0].target.physical() == 0x10FFE
+    assert d.memory[0].bytes.len() == 2
+    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [] }
+    let binf = p.binf() ?? ""
+    assert binf.contains("MEM=0100:FFFE,00FF-0100:FF00,F4")
+}
+
+test "program malformed mem directives are refused" {
+    for bad in [
+        "#mem=1000,0#",
+        "#mem=zzzz,00#",
+        "#mem=100000,00#",
+        "#mem=1000#",
+        "#mem=1000,#",
+        "#mem=1000,+1#",
+        "#mem=1000,+A#",
+        "#mem=1000,0g#",
+    ] {
+        match directives_of([(1, bad.clone())]) {
+            .Err(.AtLine { line, error }) => {
+                assert line == 1
+                assert match error {
+                    .Directive { .. } => true,
+                    _ => false,
+                }
+            }
+            _ => assert false,
+        }
+    }
+}
+
+test "program unknown directives and initialisers are refused" {
+    for bad in ["#bogus=1#", "#bogus#", "#make_bin=1#", "#cs#"] {
+        match directives_of([(1, bad.clone())]) {
+            .Err(.AtLine { line, error }) => {
+                assert line == 1
+                match error {
+                    .Directive { message } => assert message.starts_with("wrong assembler directive:"),
+                    _ => assert false,
+                }
+            }
+            _ => assert false,
+        }
+    }
+    match directives_of([(3, "#ax=zzzz#")]) {
+        .Err(.AtLine { line, error }) => {
+            assert line == 3
+            match error {
+                .BadInitialiser { name, message } => {
+                    assert name == "ax"
+                    assert message == "cannot convert to 16 bit value: zzzz"
+                }
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+}
+
+test "program accepted no-op directives and word initialisers" {
+    let d = parsed_directives("#fasm#\n#masm#\n#start=robot.exe#\n#AX=1234h#\n#bX=5678#\n")
+    assert d.output is .None
+    assert d.initial.len() == 4
+    assert d.initial[0] == (Register.Al, 0x34)
+    assert d.initial[1] == (Register.Ah, 0x12)
+    assert d.initial[2] == (Register.Bl, 0x78)
+    assert d.initial[3] == (Register.Bh, 0x56)
+
+    let d = parsed_directives("#make_bin#\n#make_com#\n")
+    assert d.output == .Some(.Bin)
+}
+
+test "program validate_build guards output types" {
+    let com_bad = Program.empty()
+    let com = Program { output: .Some(.Com), ..com_bad }
+    match validate_build(com, []) {
+        .Err(.Build { message }) => assert message == "COM file not built, aborted - ORG 100h not found!",
+        _ => assert false,
+    }
+    let com = Program { origin: 0x100, output: .Some(.Com), ..Program.empty() }
+    match validate_build(com, ["stack"]) {
+        .Err(.Build { message }) => assert message == "Cannot generate a COM file. Remove the stack segment.",
+        _ => assert false,
+    }
+    let boot = Program { output: .Some(.Boot), ..Program.empty() }
+    match validate_build(boot, []) {
+        .Err(.Build { message }) => assert message == "boot record file not built, aborted - \"org 7c00h\" not found!",
+        _ => assert false,
+    }
+    let exe = Program { origin: 0x100, output: .Some(.Exe), ..Program.empty() }
+    match validate_build(exe, []) {
+        .Err(.Build { message }) => assert message == "EXE file not built, aborted - ORG 100h found!",
+        _ => assert false,
+    }
+    assert validate_build(Program { origin: 0x100, output: .Some(.Com), ..Program.empty() }, []) is .Ok(_)
+}
