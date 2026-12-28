@@ -1,0 +1,93 @@
+namespace emo8067.core
+
+priv fn rm(byte: u8) -> Operand {
+    let code: [u8; 3] = [byte, 0x00, 0x00]
+    let ip = 0
+    match decode_modrm(code, mut ip, Seg.Ds) {
+        .Ok(decoded) => decoded.rm,
+        .Err(_) => Operand.Reg(255),
+    }
+}
+
+test "mod00 covers all eight addressing modes" {
+    let expected = [
+        Base.BxSi,
+        Base.BxDi,
+        Base.BpSi,
+        Base.BpDi,
+        Base.Si,
+        Base.Di,
+        Base.Direct,
+        Base.Bx,
+    ]
+    for i in 0..8u8 {
+        assert match rm(i) {
+            .Mem { base, disp, seg: _ } => base == expected[i.to_u64()] && disp == 0,
+            _ => false,
+        }
+    }
+}
+
+test "direct form consumes a displacement" {
+    let code: [u8; 3] = [0x06, 0x34, 0x12]
+    let ip = 0
+    match decode_modrm(code, mut ip, Seg.Ds) {
+        .Ok(decoded) => {
+            assert decoded.reg == 0
+            assert decoded.mod_bits == 0
+            assert match decoded.rm {
+                .Mem { seg, base, disp } => seg == Seg.Ds && base == Base.Direct && disp == 0x1234,
+                _ => false,
+            }
+        }
+        .Err(_) => assert false,
+    }
+    assert ip == 3
+}
+
+test "disp8 is sign extended" {
+    let code: [u8; 2] = [0b01_000_101, 0xFE]
+    let ip = 0
+    match decode_modrm(code, mut ip, Seg.Ds) {
+        .Ok(decoded) => {
+            assert decoded.reg == 0
+            assert decoded.mod_bits == 1
+            assert match decoded.rm {
+                .Mem { seg, base, disp } => seg == Seg.Ds && base == Base.Di && disp == 0xFFFE,
+                _ => false,
+            }
+        }
+        .Err(_) => assert false,
+    }
+    assert ip == 2
+}
+
+test "register mode keeps the raw field" {
+    assert rm(0b11_000_011) == Operand.Reg(0b011)
+    assert rm(0b11_000_100) == Operand.Reg(0b100)
+    assert rm(0b11_000_110) == Operand.Reg(0b110)
+}
+
+test "truncated input is an error not a panic" {
+    let empty: [u8; 0] = b""
+    let ip = 0
+    assert match decode_modrm(empty, mut ip, Seg.Ds) {
+        .Err(DecodeError.Truncated) => true,
+        _ => false,
+    }
+    let short: [u8; 2] = [0b00_000_110, 0x01]
+    let ip2 = 0
+    assert match decode_modrm(short, mut ip2, Seg.Ds) {
+        .Err(DecodeError.Truncated) => true,
+        _ => false,
+    }
+}
+
+test "base default segments follow the manual" {
+    assert Base.Bp.default_segment() == Seg.Ss
+    assert Base.BpSi.default_segment() == Seg.Ss
+    assert Base.BpDi.default_segment() == Seg.Ss
+    assert Base.BxSi.default_segment() == Seg.Ds
+    assert Base.Si.default_segment() == Seg.Ds
+    assert Base.Direct.default_segment() == Seg.Ds
+}

@@ -1,3 +1,0 @@
-namespace emo8067.core
-
-test "core package loads" { assert true }

@@ -1,0 +1,141 @@
+namespace emo8067.core
+
+/// Physical address space of the 8086: 2^20 bytes.
+pub const ADDR_SPACE: u64 = 1 << 20
+
+/// Mask for the 20-bit physical address bus.
+priv const BUS_MASK: u32 = 0x000F_FFFF
+
+/// A flat view of the 8086's physical memory.
+pub struct Memory {
+    /// The address space, on the heap.
+    priv bytes: Vec<u8>
+    /// Where the last write landed: segment, offset, byte count.
+    pub last_write: Option<(u16, u16, u8)>
+    /// The bytes the instructions wrote, and the value they held.
+    priv writes: Vec<(u32, u8)>
+    /// Whether the log had to leave a write out.
+    priv truncated: bool
+    /// Whether the write log is kept at all.
+    priv logging: bool
+}
+
+/// A zero-filled address space.
+pub fn Memory.new() -> Memory {
+    Memory {
+        bytes: Vec.filled<u8>(ADDR_SPACE, 0)
+        last_write: .None
+        writes: []
+        truncated: false
+        logging: false
+    }
+}
+
+/// Translate a logical `segment:offset` pair onto the physical bus.
+pub fn Memory.physical(segment: u16, offset: u16) -> u32 {
+    ((segment.to_u32() << 4u32) + offset.to_u32()) & BUS_MASK
+}
+
+/// Read one byte through a `segment:offset` pair.
+pub fn Memory.read_u8(m: Memory, segment: u16, offset: u16) -> u8 {
+    m.bytes[Memory.physical(segment, offset).to_u64()]
+}
+
+/// Write one byte through a `segment:offset` pair.
+pub fn Memory.write_u8(mut m: Memory, segment: u16, offset: u16, value: u8) {
+    let at = Memory.physical(segment, offset)
+    if m.logging {
+        m.log(at)
+    }
+    m.bytes[at.to_u64()] = value
+    m.last_write = .Some((segment, offset, 1u8))
+}
+
+/// Keep the byte a write is about to change, and the value it had.
+priv fn Memory.log(mut m: Memory, at: u32) {
+    if m.writes.len() >= MAXIMUM_WRITES {
+        m.truncated = true
+        return
+    }
+    let old = m.bytes[at.to_u64()]
+    m.writes.push((at, old))
+}
+
+/// Read a little-endian word through a `segment:offset` pair. The offset
+/// wraps modulo 2^16 inside the segment.
+pub fn Memory.read_u16(m: Memory, segment: u16, offset: u16) -> u16 {
+    let low = Memory.physical(segment, offset)
+    let high = Memory.physical(segment, offset.wrapping_add(1))
+    m.bytes[low.to_u64()].to_u16() | (m.bytes[high.to_u64()].to_u16() << 8u16)
+}
+
+/// Write a little-endian word through a `segment:offset` pair.
+pub fn Memory.write_u16(mut m: Memory, segment: u16, offset: u16, value: u16) {
+    let low = Memory.physical(segment, offset)
+    let high = Memory.physical(segment, offset.wrapping_add(1))
+    let lo = (value & 0x00FF).to_u8()
+    let hi = (value >> 8u16).to_u8()
+    if m.logging {
+        m.log(low)
+        m.log(high)
+    }
+    m.bytes[low.to_u64()] = lo
+    m.bytes[high.to_u64()] = hi
+    m.last_write = .Some((segment, offset, 2u8))
+}
+
+/// Bulk load, honouring the same wrap as `Memory.physical`. Returns the
+/// first physical offset that would spill past the address space.
+pub fn Memory.load_at(mut m: Memory, physical: u32, data: [u8]) -> Result<(), u32> {
+    let start = physical & BUS_MASK
+    if start.to_u64() + data.len() > ADDR_SPACE {
+        return .Err(start)
+    }
+    let i = 0u64
+    while i < data.len() {
+        m.bytes[start.to_u64() + i] = data[i]
+        i += 1u64
+    }
+    .Ok(())
+}
+
+/// Read `len` contiguous physical bytes.
+pub fn Memory.slice(m: Memory, physical: u32, len: u64) -> [u8] {
+    let start = (physical & BUS_MASK).to_u64()
+    m.bytes.view_of()[start..start + len]
+}
+
+/// Forget the writes the log holds.
+pub fn Memory.clear_writes(mut m: Memory) {
+    m.writes.clear()
+    m.truncated = false
+}
+
+/// Keep the write log, or keep nothing.
+pub fn Memory.set_logging(mut m: Memory, on: bool) {
+    m.logging = on
+}
+
+/// Whether the log had to leave a write out.
+pub fn Memory.is_truncated(m: Memory) -> bool {
+    m.truncated
+}
+
+/// Take the writes the log holds out of it.
+pub fn Memory.take_writes(mut m: Memory) -> Vec<(u32, u8)> {
+    std.mem.take(mut m.writes)
+}
+
+/// Put the bytes back, the way they were, in reverse write order.
+pub fn Memory.restore(mut m: Memory, writes: [(u32, u8)]) {
+    let i = writes.len()
+    while i > 0 {
+        i -= 1u64
+        let at = writes[i].0
+        let value = writes[i].1
+        if at.to_u64() < ADDR_SPACE {
+            m.bytes[at.to_u64()] = value
+        }
+    }
+    m.last_write = .None
+}

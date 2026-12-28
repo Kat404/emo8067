@@ -1,0 +1,93 @@
+namespace emo8067.core
+
+/// Carry — unsigned overflow out of the top bit.
+pub const CF: u16 = 1 << 0
+/// Fixed 1. Not writable.
+pub const ONE: u16 = 1 << 1
+/// Parity — 1 when the low byte has an even number of set bits.
+pub const PF: u16 = 1 << 2
+/// Auxiliary carry — carry from bit 3 to bit 4 (BCD).
+pub const AF: u16 = 1 << 4
+/// Zero — result is zero.
+pub const ZF: u16 = 1 << 6
+/// Sign — copy of the top bit of the result.
+pub const SF: u16 = 1 << 7
+/// Trap — single-step.
+pub const TF: u16 = 1 << 8
+/// Interrupt enable.
+pub const IF: u16 = 1 << 9
+/// Direction — 1 decrements `SI`/`DI`, 0 increments.
+pub const DF: u16 = 1 << 10
+/// Overflow — signed overflow.
+pub const OF: u16 = 1 << 11
+
+/// Bits 12..=15, which are undefined on an 8086.
+pub const UNDEFINED: u16 = 0xF000
+
+/// Every bit an arithmetic or logical instruction is allowed to write.
+pub const STATUS_MASK: u16 = CF | PF | AF | ZF | SF | OF
+/// Status bits plus the two the string and scalar instructions touch.
+pub const WRITABLE_MASK: u16 = STATUS_MASK | DF
+
+/// Even-parity bit for a low byte: set when the byte has an even popcount.
+pub fn parity_even(byte: u8) -> bool {
+    (std.u8.popcount(byte) & 1) == 0
+}
+
+/// The FLAGS register.
+@derive(Copy, Eq, Show, Default)
+pub struct Flags {
+    pub bits: u16
+}
+
+/// The power-on state: interrupts enabled, everything else clear. Bit 1 is
+/// included because it is not a storage bit on x86.
+pub fn Flags.new() -> Flags {
+    Flags { bits: IF | ONE }
+}
+
+pub fn Flags.get(f: Flags, mask: u16) -> bool {
+    f.bits & mask != 0
+}
+
+/// Set or clear `mask` according to `value`.
+pub fn Flags.set(mut f: Flags, mask: u16, value: bool) {
+    if value {
+        f.bits |= mask
+    } else {
+        f.bits &= ~mask
+    }
+}
+
+/// Apply a full status result in one go.
+pub fn Flags.apply_status(
+    mut f: Flags,
+    cf: bool,
+    pf: bool,
+    af: bool,
+    zf: bool,
+    sf: bool,
+    of: bool,
+) {
+    f.set(CF, cf)
+    f.set(PF, pf)
+    f.set(AF, af)
+    f.set(ZF, zf)
+    f.set(SF, sf)
+    f.set(OF, of)
+}
+
+/// Clear the six arithmetic status bits, as `CLC`-style pre-clears do.
+pub fn Flags.clear_status(mut f: Flags) {
+    f.bits &= ~WRITABLE_MASK
+}
+
+/// The value as `PUSHF` pushes it: undefined bits read as 1.
+pub fn Flags.pushed(f: Flags) -> u16 {
+    f.bits | UNDEFINED
+}
+
+/// Consume a value popped by `POPF`, honouring the non-writable bits.
+pub fn Flags.popped(word: u16) -> Flags {
+    Flags { bits: (word & 0x0FD5) | ONE }
+}

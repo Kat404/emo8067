@@ -1,0 +1,135 @@
+namespace emo8067.core
+
+/// The addressing mode selected by the low three bits of a ModR/M byte.
+@derive(Copy, Eq, Show)
+pub enum Base {
+    BxSi
+    BxDi
+    BpSi
+    BpDi
+    Si
+    Di
+    Bp
+    Bx
+    /// `mod=00, rm=110`: a plain `disp16` with no index register.
+    Direct
+}
+
+/// One side of an instruction: either a register or a memory reference.
+@derive(Copy, Eq, Show)
+pub enum Operand {
+    /// A register, held as the raw 3-bit ModR/M `rm` field.
+    Reg(u8)
+    Seg(Seg)
+    /// A memory operand, already resolved to a segment and a 16-bit offset.
+    Mem { seg: Seg, base: Base, disp: u16 }
+}
+
+/// Decoded ModR/M byte: its `reg` field and its `rm` operand.
+@derive(Copy, Eq, Show)
+pub struct ModRm {
+    pub reg: u8
+    pub rm: Operand
+    /// The raw two-bit `mod` field.
+    pub mod_bits: u8
+}
+
+/// Something the decoder could not make sense of.
+@derive(Copy, Eq, Show)
+pub enum DecodeError {
+    /// Ran off the end of the available opcode bytes.
+    Truncated
+    /// An addressing form this 8086 decoder does not support.
+    Unsupported
+}
+
+/// Decode one ModR/M byte from `code`, advancing `ip` past any displacement.
+pub fn decode_modrm(code: [u8], mut ip: u16, default_seg: Seg) -> Result<ModRm, DecodeError> {
+    let at = ip.to_u64()
+    if at >= code.len() {
+        return .Err(DecodeError.Truncated)
+    }
+    let byte = code[at]
+    ip = ip.wrapping_add(1)
+
+    let mode = byte >> 6u8
+    let reg = (byte >> 3u8) & 0b111
+    let rm = byte & 0b111
+
+    if mode == 0b11 {
+        return .Ok(ModRm {
+            reg: reg
+            mod_bits: mode
+            rm: Operand.Reg(rm)
+        })
+    }
+
+    let base = if mode == 0b00 && rm == 6 {
+        Base.Direct
+    } else {
+        base_of(rm)
+    }
+    let disp = if mode == 0b00 {
+        if rm == 6 {
+            take_u16(code, mut ip)?
+        } else {
+            0u16
+        }
+    } else if mode == 0b01 {
+        take_disp8(code, mut ip)?
+    } else {
+        take_u16(code, mut ip)?
+    }
+
+    .Ok(ModRm {
+        reg: reg
+        mod_bits: mode
+        rm: Operand.Mem {
+            seg: default_seg
+            base: base
+            disp: disp
+        }
+    })
+}
+
+/// The segment a memory operand defaults to when no override is present.
+pub fn Base.default_segment(b: Base) -> Seg {
+    match b {
+        .Bp | .BpSi | .BpDi => Seg.Ss
+        .BxSi | .BxDi | .Si | .Di | .Bx | .Direct => Seg.Ds
+    }
+}
+
+priv fn base_of(rm: u8) -> Base {
+    match rm {
+        0 => Base.BxSi
+        1 => Base.BxDi
+        2 => Base.BpSi
+        3 => Base.BpDi
+        4 => Base.Si
+        5 => Base.Di
+        6 => Base.Bp
+        _ => Base.Bx
+    }
+}
+
+priv fn take_u16(code: [u8], mut ip: u16) -> Result<u16, DecodeError> {
+    let at = ip.to_u64()
+    if at + 2u64 > code.len() {
+        return .Err(DecodeError.Truncated)
+    }
+    let lo = code[at]
+    let hi = code[at + 1u64]
+    ip = ip.wrapping_add(2)
+    .Ok(lo.to_u16() | (hi.to_u16() << 8u16))
+}
+
+priv fn take_disp8(code: [u8], mut ip: u16) -> Result<u16, DecodeError> {
+    let at = ip.to_u64()
+    if at >= code.len() {
+        return .Err(DecodeError.Truncated)
+    }
+    let raw = code[at]
+    ip = ip.wrapping_add(1)
+    .Ok(raw.to_i8().to_i16().to_u16())
+}

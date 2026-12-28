@@ -1,0 +1,78 @@
+namespace emo8067.core
+
+test "memory translates segment offset pairs" {
+    assert Memory.physical(0x0000, 0x1234) == 0x01234
+    assert Memory.physical(0x0100, 0x0000) == 0x01000
+    assert Memory.physical(0x0800, 0x0000) == 0x08000
+}
+
+test "memory wraps around the top of the bus" {
+    assert Memory.physical(0xFFFF, 0x0010) == 0x00000
+    assert Memory.physical(0xFFFF, 0xFFFF) == 0x0FFEF
+    assert Memory.physical(0xFFFF, 0x2000) == 0x01FF0
+    assert Memory.physical(0x0100, 0xFFFF) == 0x10FFF
+}
+
+test "memory reads and writes through logical addresses" {
+    let m = Memory.new()
+    m.write_u8(0x0100, 0x0000, 0xAB)
+    assert m.read_u8(0x0100, 0x0000) == 0xAB
+    assert m.read_u8(0x0200, 0x0000) == 0x00
+}
+
+test "a memory word wraps the offset inside the segment" {
+    let m = Memory.new()
+    m.write_u16(0xFFFF, 0x000F, 0xBEEF)
+    assert m.read_u8(0xFFFF, 0x000F) == 0xEF
+    assert m.read_u8(0x0000, 0x0000) == 0xBE
+    assert m.read_u16(0xFFFF, 0x000F) == 0xBEEF
+}
+
+test "the high byte reads the segment base not the next byte" {
+    let m = Memory.new()
+    m.write_u8(0x2000, 0xFFFF, 0xEF)
+    m.write_u8(0x2000, 0x0000, 0xBE)
+    m.write_u8(0x3000, 0x0000, 0x11)
+    assert m.read_u16(0x2000, 0xFFFF) == 0xBEEF
+    assert m.read_u8(0x3000, 0x0000) == 0x11
+}
+
+test "memory load refuses to spill past the bus" {
+    let m = Memory.new()
+    let small: [u8; 3] = b"\x01\x02\x03"
+    assert match m.load_at(0, small) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    let s = m.slice(0, 3)
+    assert s[0] == 1 && s[1] == 2 && s[2] == 3
+    let large: [u8; 32] = b"01234567890123456789012345678901"
+    assert match m.load_at(0xFFFF0, large) {
+        .Ok(_) => false,
+        .Err(code) => code == 0xFFFF0,
+    }
+}
+
+test "memory logs writes and restores them in reverse" {
+    let m = Memory.new()
+    m.set_logging(true)
+    m.write_u16(0x0100, 0x0000, 0x1234)
+    m.write_u8(0x0100, 0x0000, 0xAA)
+    assert m.last_write is .Some((_, _, _))
+    assert !m.is_truncated()
+    let writes = m.take_writes()
+    assert writes.len() == 3
+    m.restore(writes)
+    assert m.read_u8(0x0100, 0x0000) == 0x00
+    assert m.read_u8(0x0100, 0x0001) == 0x00
+    assert m.last_write is .None
+}
+
+test "memory clear writes empties the log" {
+    let m = Memory.new()
+    m.set_logging(true)
+    m.write_u8(0x0000, 0x0000, 0x55)
+    m.clear_writes()
+    assert m.take_writes().len() == 0
+    assert m.read_u8(0x0000, 0x0000) == 0x55
+}

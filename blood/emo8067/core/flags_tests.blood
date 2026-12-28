@@ -1,0 +1,45 @@
+namespace emo8067.core
+
+test "flags start with interrupts enabled and nothing else" {
+    let f = Flags.new()
+    assert f.get(IF)
+    for bit in [CF, PF, AF, ZF, SF, OF, TF, DF] {
+        assert !f.get(bit)
+    }
+}
+
+test "parity is even not odd" {
+    assert parity_even(0xA0)
+    assert parity_even(0xFF)
+    assert !parity_even(0x01)
+    assert parity_even(0x00)
+}
+
+test "fixed flag bits survive a pop" {
+    let f = Flags.popped(0x0000)
+    assert f.get(ONE)
+    assert f.bits & 0x0008 == 0
+    let g = Flags.popped(0xFFFF)
+    assert g.get(ONE)
+    assert g.bits & 0x0008 == 0
+    assert g.get(CF) && g.get(PF) && g.get(OF) && g.get(DF)
+}
+
+test "push reads the undefined bits as one" {
+    let f = Flags { bits: 0 }
+    assert f.pushed() == 0xF000
+    let g = Flags { bits: CF }
+    assert g.pushed() == 0xF001
+}
+
+test "flag set apply and clear status" {
+    let f = Flags { bits: 0 }
+    f.set(CF, true)
+    assert f.get(CF)
+    f.set(CF, false)
+    assert !f.get(CF)
+    f.apply_status(true, true, false, true, false, true)
+    assert f.get(CF) && f.get(PF) && !f.get(AF) && f.get(ZF) && !f.get(SF) && f.get(OF)
+    f.clear_status()
+    assert !f.get(CF) && !f.get(PF) && !f.get(ZF) && !f.get(OF)
+}

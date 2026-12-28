@@ -1,0 +1,7 @@
+namespace emo8067.core
+
+/// How many undos the journal keeps.
+pub const MAXIMUM_STEPS_BACK: u64 = 256
+
+/// How many writes one step's log may hold before it is marked truncated.
+pub const MAXIMUM_WRITES: u64 = 65_536

@@ -1,0 +1,66 @@
+namespace emo8067.core
+
+test "byte halves map onto the right words" {
+    let r = Registers.new()
+    r.set_byte(Reg8.Al, 0x11)
+    r.set_byte(Reg8.Ah, 0x22)
+    assert r.word(Reg16.Ax) == 0x2211
+    assert r.byte(Reg8.Al) == 0x11
+    assert r.byte(Reg8.Ah) == 0x22
+    r.set_byte(Reg8.Al, 0x33)
+    assert r.byte(Reg8.Ah) == 0x22
+    r.set_byte(Reg8.Ah, 0x44)
+    assert r.byte(Reg8.Al) == 0x33
+}
+
+test "encoding numbers round trip" {
+    for bits in 0..8u8 {
+        assert Reg8.from_bits(bits).code() == bits
+    }
+    for bits in 0..4u8 {
+        assert Seg.from_bits(bits).code() == bits
+    }
+}
+
+test "word register field follows Intel Table 4-9" {
+    let expected = [
+        Reg16.Ax,
+        Reg16.Cx,
+        Reg16.Dx,
+        Reg16.Bx,
+        Reg16.Sp,
+        Reg16.Bp,
+        Reg16.Si,
+        Reg16.Di,
+    ]
+    for bits in 0..8u8 {
+        assert Reg16.from_bits(bits) == expected[bits.to_u64()]
+    }
+}
+
+test "high byte registers are not encodable" {
+    for reg in [Reg8.Al, Reg8.Cl, Reg8.Dl, Reg8.Bl] {
+        assert reg.encodable()
+    }
+    for reg in [Reg8.Ah, Reg8.Ch, Reg8.Dh, Reg8.Bh] {
+        assert !reg.encodable()
+    }
+}
+
+test "register and segment names are lowercase" {
+    assert Reg8.Al.name() == "al"
+    assert Reg8.Bh.name() == "bh"
+    assert Reg16.Sp.name() == "sp"
+    assert Seg.Ds.name() == "ds"
+}
+
+test "registers keep words segments ip and flags" {
+    let r = Registers.new()
+    r.set_word(Reg16.Bx, 0x1234)
+    r.set_segment(Seg.Es, 0x5678)
+    r.ip = 0x9ABC
+    assert r.word(Reg16.Bx) == 0x1234
+    assert r.segment(Seg.Es) == 0x5678
+    assert r.ip == 0x9ABC
+    assert r.flags.get(IF)
+}
