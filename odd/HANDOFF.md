@@ -30,8 +30,9 @@ build directives/`.binf` (`986d632`, `3e1a8e6`, `997c924`, `2652f1a`,
 0.0.25 platform risk; T6 has `modrm.blood`, `groups.blood` (generated 96-row table), `x87.blood`
 and `addressing.blood` (`c24cd5b`, `dd4e892`; 214 Blood tests green);
 T6 now also has `operands.blood`, `checks.blood` and `assemble.blood`
-(`4f457bb`, `c7b8c20`; 237 Blood tests green); `Program` assembly and the
-disassembler remain. `main` also carries the
+(`4f457bb`, `c7b8c20`); `disasm.blood` is ported (`c18bbda`; 246 Blood tests
+green). `Program` assembly is being ported by a worker; T7 round-trip and
+85-example gates remain. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
