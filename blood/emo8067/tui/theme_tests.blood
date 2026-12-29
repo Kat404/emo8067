@@ -1,0 +1,9 @@
+namespace emo8067.tui.theme
+
+test "tui theme roles match the design tokens" {
+    assert canvas_color() == ui.tokens.PackedColor.hex(0x11141A)
+    assert text_primary() == ui.tokens.PackedColor.hex(0xC3CCDC)
+    assert accent_color() == ui.tokens.PackedColor.hex(0x56B6C2)
+    assert title() == tui.TextOptions { foreground: accent_color(), bold: true }
+    assert value() == tui.TextOptions { foreground: text_primary() }
+}

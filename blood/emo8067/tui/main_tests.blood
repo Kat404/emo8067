@@ -1,0 +1,41 @@
+namespace emo8067.tui
+
+priv fn test_app() -> emo8067.tui.app.App {
+    emo8067.tui.app.App {
+        debugger: emo8067.debug.debugger.Debugger.new()
+        focus: .Disassembly
+        stack_open: false
+        conditions_open: false
+        console_open: false
+        screen_open: false
+        help: false
+        quit: false
+    }
+}
+
+test "tui main draws the header with the debugger name" {
+    let app = test_app()
+    let harness = tui.TestApp.new<emo8067.tui.app.Msg>(80u16, 24u16)
+    harness.draw { mut v => draw(app, mut v) }
+    assert harness.contains("emo8067")
+    assert harness.contains("no program")
+}
+
+test "tui main routes a key event to the app and quits on q" {
+    let app = test_app()
+    let ev = terminal.Event.Key {
+        code: 'q'
+        mods: 0u8
+        kind: terminal.KEY_PRESS
+    }
+    let action = on_event(mut app, ev, [])
+    assert app.quit
+    assert action == .Quit
+}
+
+test "tui main ignores non-key events" {
+    let app = test_app()
+    let action = on_event(mut app, terminal.Event.Focus { gained: true }, [])
+    assert !app.quit
+    assert action == .None
+}

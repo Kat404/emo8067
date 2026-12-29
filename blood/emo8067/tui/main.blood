@@ -1,3 +1,77 @@
 namespace emo8067.tui
 
-pub fn main() -> u8 { 0 }
+/// The terminal debugger, run.
+pub fn draw(app: emo8067.tui.app.App, mut v: tui.View<emo8067.tui.app.Msg>) {
+    v.col(tui.Box { width: .Fill, height: .Fill, background: emo8067.tui.theme.canvas_color() }) {
+        mut v =>
+        v.text("emo8067", emo8067.tui.theme.title())
+        v.text_untrusted("  ${app.debugger.name}", emo8067.tui.theme.value())
+    }
+}
+
+pub fn on(mut app: emo8067.tui.app.App, move msg: emo8067.tui.app.Msg) -> tui.Action {
+    match move msg {
+        .Noop => .None
+    }
+}
+
+pub fn on_event(
+    mut app: emo8067.tui.app.App,
+    ev: terminal.Event,
+    _bytes: [u8],
+) -> tui.Action {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_PRESS {
+                app.key(tui.KeyEvent { code: code, mods: mods, kind: kind })
+            }
+            if app.quit { .Quit } else { .Redraw }
+        }
+        _ => .None
+    }
+}
+
+/// The TUI: a program path is optional; without one the machine is empty.
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys
+    } {
+        let raw_args = std.os.args()
+        let path: Option<str> = if raw_args.len() > 0 { .Some(raw_args[0].clone()) } else { .None }
+        let app = match emo8067.tui.app.App.new(path) {
+            .Ok(a) => a
+            .Err(message) => {
+                std.sys.Stdio.eprintln("emo8067-tui: ${message}")
+                return 2u8
+            }
+        }
+        let config = tui.RunConfig { title: "emo8067" }
+        let rt = tui.Runtime.new<emo8067.tui.app.Msg>(
+            80u16,
+            24u16,
+            ui.tokens.Theme.Dark,
+            terminal.caps_from_env(),
+            config,
+        )
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<emo8067.tui.app.Msg>(16u64)
+        defer std.sync.Channel.release(inbox)
+
+        let status = tui.run(
+            mut rt,
+            mut app,
+            config,
+            wake,
+            inbox,
+            { mut app, mut v => draw(app, mut v) },
+            { mut app, move msg => on(mut app, msg) },
+            { mut app, ev, bytes => on_event(mut app, ev, bytes) },
+        )
+        if status == 0 { 0u8 } else { 2u8 }
+    }
+}
