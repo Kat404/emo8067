@@ -1,0 +1,96 @@
+namespace emo8067.tui.screenshot
+
+const SCREENSHOT_USAGE: str = "screenshot — the emo8067 TUI as text
+
+USAGE:
+    screenshot <cols> <rows> <out.svg> [program.asm]
+
+OPTIONS:
+    --text           print the grid as text
+    -h, --help       print this text
+"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let raw_args = std.os.args()
+        let args: Vec<str> = []
+        let i: u64 = 0
+        while i < raw_args.len() {
+            args.push(raw_args[i].clone())
+            i += 1u64
+        }
+        match screenshot_run(args.view_of()) {
+            .Ok(code) => code
+            .Err(message) => {
+                std.sys.Stdio.eprintln("screenshot: ${message}")
+                2u8
+            }
+        }
+    }
+}
+
+priv fn write_out_text(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("screenshot: failed to write stdout")
+        }
+    }
+}
+
+priv fn screenshot_run(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "-h" || args[i] == "--help" {
+            write_out_text(SCREENSHOT_USAGE)
+            return .Ok(0u8)
+        }
+        i += 1u64
+    }
+    let text_mode = false
+    let words: Vec<str> = []
+    i = 0u64
+    while i < args.len() {
+        if args[i] == "--text" {
+            text_mode = true
+        } else {
+            words.push(args[i].clone())
+        }
+        i += 1u64
+    }
+    if words.len() < 3 || words.len() > 4 {
+        return .Err(SCREENSHOT_USAGE)
+    }
+    let cols = screenshot_count(words[0], "columns")?
+    let rows = screenshot_count(words[1], "rows")?
+    if cols == 0u16 || rows == 0u16 {
+        return .Err("the screen has no cells")
+    }
+    let program: Option<str> = if words.len() == 4 { .Some(words[3].clone()) } else { .None }
+    let app = match emo8067.tui.app.App.new(program) {
+        .Ok(a) => a
+        .Err(message) => return .Err(message),
+    }
+    let harness = tui.TestApp.new<emo8067.tui.app.Msg>(cols, rows)
+    harness.draw { mut v => emo8067.tui.draw(app, mut v) }
+    if text_mode {
+        write_out_text("${harness.text()}\n")
+        .Ok(0u8)
+    } else {
+        return .Err("--text is required for the headless screenshot")
+    }
+}
+
+priv fn screenshot_count(word: str, what: str) -> Result<u16, str> {
+    let parsed: Result<u64, str> = try {
+        .Ok(std.num.parse_u64(word)?)
+    } catch {
+        std.Malformed { .. } => .Err("`${word}` is not a number of ${what}")
+        std.Overflow { .. } => .Err("`${word}` is not a number of ${what}")
+    }
+    let value = parsed?
+    if value > 65535u64 {
+        return .Err("`${word}` is not a number of ${what}")
+    }
+    .Ok(value.to_u16())
+}

@@ -1,0 +1,95 @@
+namespace emo8067.gui.oracle
+
+const USAGE: str = "screen_oracle <file> [steps]"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let raw_args = std.os.args()
+        let args: Vec<str> = []
+        let i: u64 = 0
+        while i < raw_args.len() {
+            args.push(raw_args[i].clone())
+            i += 1u64
+        }
+        match gui_command(args.view_of()) {
+            .Ok(code) => code
+            .Err(message) => {
+                std.sys.Stdio.eprintln("oracle: ${message}")
+                2u8
+            }
+        }
+    }
+}
+
+priv fn out(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("oracle: failed to write stdout")
+        }
+    }
+}
+
+priv fn hex_color(color: ui.Color) -> str {
+    let r = ui.linear_to_srgb_u8(color.r)
+    let g = ui.linear_to_srgb_u8(color.g)
+    let b = ui.linear_to_srgb_u8(color.b)
+    "${std.text.fmt_hex_u64_upper(r.to_u64(), 2)}${std.text.fmt_hex_u64_upper(g.to_u64(), 2)}${std.text.fmt_hex_u64_upper(b.to_u64(), 2)}"
+}
+
+priv fn parse_u64_or(word: str) -> Result<u64, str> {
+    let parsed: Result<u64, str> = try {
+        .Ok(std.num.parse_u64(word)?)
+    } catch {
+        std.Malformed { .. } => .Err(USAGE)
+        std.Overflow { .. } => .Err(USAGE)
+    }
+    parsed
+}
+
+priv fn gui_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 1 || args.len() > 2 {
+        return .Err(USAGE)
+    }
+    let path = args[0].clone()
+    let steps: u64 = if args.len() == 2 {
+        parse_u64_or(args[1])?
+    } else {
+        0u64
+    }
+    let app = match emo8067.gui.app.App.new(.Some(path)) {
+        .Ok(a) => a
+        .Err(message) => return .Err(message),
+    }
+    let step: u64 = 0
+    while step < steps {
+        let stopped = app.step()
+        step += 1u64
+        if stopped {
+            break
+        }
+    }
+    let view = app.panels.screen
+    match emo8067.gui.ui.screen(view) {
+        .Text { columns, rows, cells } => {
+            out("screen text ${columns} ${rows} ${cells.len()}\n")
+            let i: u64 = 0
+            while i < cells.len() {
+                let cell = cells[i]
+                let cursor = if cell.cursor { "1" } else { "0" }
+                out("cell ${std.text.fmt_hex_u64_upper(cell.character.to_u64(), 2)} ${hex_color(cell.foreground)} ${hex_color(cell.background)} ${cursor}\n")
+                i += 1u64
+            }
+        }
+        .Graphics { width, height, .. } => {
+            out("screen graphics ${width} ${height}\n")
+            let rgba = emo8067.gui.ui.screen_rgba(view)
+            let _ = try { std.sys.Stdio.write_out(rgba.view_of())? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("oracle: failed to write stdout")
+                }
+            }
+        }
+    }
+    .Ok(0u8)
+}

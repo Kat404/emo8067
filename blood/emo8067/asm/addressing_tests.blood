@@ -101,3 +101,18 @@ test "addressing parses sources" {
     assert reference.address.label is .Some("num1")
     assert reference.address.base == .Some(.Bx)
 }
+
+test "addressing reversed pair falls through like the oracle" {
+    // `matrix[si][bx]` parses as base SI and index BX; the Rust oracle's
+    // table falls through to 110, and the 85-example `matrix.asm` pins it.
+    let out = encoded(address(.Some(.Si), .Some(.Bx), .None))
+    assert out.0 == .Memory
+    assert out.1 == 0b110
+    let out2 = encoded(address(.Some(.Di), .Some(.Bx), .None))
+    assert out2.1 == 0b110
+    let out3 = encoded(address(.Some(.Bx), .Some(.Sp), .None))
+    assert out3.1 == 0b110
+    // The write order that is in the manual's table keeps its own rm.
+    let out4 = encoded(address(.Some(.Bx), .Some(.Si), .None))
+    assert out4.1 == 0b000
+}

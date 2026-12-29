@@ -1,0 +1,232 @@
+# The Blood gate: the Rust rewrite's own checks beside the Rust CI.
+#
+# The Rust workspace stays the shipping product and the differential oracle
+# until the cutover task. These jobs pin Blood 0.0.26 and Clang 16+, run the
+# same check/lint/test/build gates on the Blood tree, prove release arithmetic
+# still traps, compare Blood against the Rust binaries byte for byte, and
+# build/run the release portability matrix.
+#
+# The plan of record is odd/tasks/blood-rewrite.md (T15).
+
+name: Blood
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  gate:
+    name: Blood gate (linux, 0.0.26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Clang 16+ is Blood's linker. The Wayland/xkbcommon packages are the
+      # same ones the Rust GUI job installs, so the pkg/ui C sources compile.
+      - name: Clang and the GUI's system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            pkg-config \
+            libwayland-dev \
+            libwayland-bin \
+            libxkbcommon-dev
+
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          version: "0.0.26"
+          working-directory: blood
+
+      - name: Toolchain version
+        run: blood --version
+
+      - name: Fetch locked packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Generated opcode tables
+        run: python3 blood/tools/gen_opcode_table.py --check
+
+      - name: Transcribed tables
+        run: |
+          python3 odd/research/verify_opcodes.py
+          python3 odd/research/test_extraction_contract.py
+
+      - name: Check
+        working-directory: blood
+        run: blood check --frozen
+
+      - name: Lint
+        working-directory: blood
+        run: blood lint
+
+      - name: Suite (release, overflow checks on)
+        working-directory: blood
+        run: blood test --all-reaching --release
+
+      # Blood checks arithmetic in every build; prove the release profile
+      # still traps instead of wrapping.
+      - name: Release arithmetic traps
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/overflow.blood" <<'BLOOD'
+          pub fn main() -> u8 {
+              let a: u8 = 250u8
+              let b: u8 = 10u8
+              let c = a + b
+              if c > 0u8 { 0u8 } else { 1u8 }
+          }
+          BLOOD
+          if blood run "$RUNNER_TEMP/overflow.blood" --release >"$RUNNER_TEMP/overflow.log" 2>&1; then
+            echo "release arithmetic wrapped instead of trapping" >&2
+            exit 1
+          fi
+          grep -q integer_overflow "$RUNNER_TEMP/overflow.log"
+
+      - name: Build product binaries and probes
+        working-directory: blood
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood-bin"
+          blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
+          blood build emo8067.tui.main -o "$RUNNER_TEMP/blood-bin/emo8067-tui" --release
+          blood build emo8067.gui.main -o "$RUNNER_TEMP/blood-bin/emo8067-gui" --release
+          blood build emo8067.tui.screenshot.main -o "$RUNNER_TEMP/blood-bin/screenshot" --release
+          blood build emo8067.cli.oracle.main -o "$RUNNER_TEMP/blood-bin/asm-oracle" --release
+          blood build emo8067.gui.oracle.main -o "$RUNNER_TEMP/blood-bin/screen-oracle" --release
+
+      - name: Binaries run
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/blood-bin/emo8067" --help >/dev/null
+          "$RUNNER_TEMP/blood-bin/emo8067" run blood/tests/differential/arith.asm --golden --max 5000 >/dev/null
+          set +e
+          "$RUNNER_TEMP/blood-bin/emo8067-tui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/tui.err"
+          tui_code=$?
+          "$RUNNER_TEMP/blood-bin/emo8067-gui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/gui.err"
+          gui_code=$?
+          set -e
+          test "$tui_code" -eq 2
+          test "$gui_code" -eq 2
+          grep -q "emo8067-tui: /nonexistent.asm: file not found: /nonexistent.asm" "$RUNNER_TEMP/tui.err"
+          grep -q "emo8067-gui: /nonexistent.asm: file not found: /nonexistent.asm" "$RUNNER_TEMP/gui.err"
+          "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067
+
+      - name: Benchmarks
+        working-directory: blood
+        run: blood bench -k emo8067 --samples 5
+
+  differential:
+    name: Differential (Rust vs Blood)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Clang, Rust and the GUI's system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            pkg-config \
+            libwayland-dev \
+            libwayland-bin \
+            libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.100.1"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          version: "0.0.26"
+          working-directory: blood
+
+      - name: Fetch locked packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Differential gate
+        run: python3 blood/tools/differential.py
+
+  portability:
+    name: Blood portability (${{ matrix.os }}, ${{ matrix.cpu }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The default x86-64-v3 target and the portable generic target.
+          - os: ubuntu-latest
+            cpu: x86-64-v3
+          - os: ubuntu-latest
+            cpu: generic
+          # Blood publishes macOS arm64; Windows x86-64 is experimental and
+          # stays a documented maintainer gate (odd/tasks/blood-rewrite.md S7).
+          - os: macos-latest
+            cpu: apple-m1
+    env:
+      BLOOD_CPU: ${{ matrix.cpu }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Clang and the GUI's system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            pkg-config \
+            libwayland-dev \
+            libwayland-bin \
+            libxkbcommon-dev
+
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          version: "0.0.26"
+          working-directory: blood
+
+      - name: Fetch locked packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Check
+        working-directory: blood
+        run: blood check --frozen
+
+      - name: Suite (release)
+        working-directory: blood
+        run: blood test --all-reaching --release
+
+      - name: Release binaries
+        working-directory: blood
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood-bin"
+          blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
+          blood build emo8067.tui.main -o "$RUNNER_TEMP/blood-bin/emo8067-tui" --release
+          blood build emo8067.gui.main -o "$RUNNER_TEMP/blood-bin/emo8067-gui" --release
+          blood build emo8067.tui.screenshot.main -o "$RUNNER_TEMP/blood-bin/screenshot" --release
+
+      - name: Release binaries run
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/blood-bin/emo8067" --help >/dev/null
+          "$RUNNER_TEMP/blood-bin/emo8067" run blood/tests/differential/arith.asm --golden --max 5000 >/dev/null
+          "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067

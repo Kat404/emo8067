@@ -421,6 +421,26 @@ test "tui ui source strip numbers marks and moves" {
     }
 }
 
+test "tui ui source strip clips a row hard at the screen edge" {
+    provide { std.sys.MemFs } {
+        let source = "org 100h\nmov ax, 1234h ; a long comment that runs far past the column\nmov bx, 5678h ; another long comment that runs past the column\nadd ax, bx\nsub cx, 1\nxor dx, dx\nhlt\n"
+        let app = ui_app_of(source, "source-clip")?
+        let buffer = ui_render(app, 80u16, 24u16)
+        let found = false
+        let row = 0u64
+        while row < 24u64 {
+            let line = ui_row(buffer.rt.grid, row)
+            assert std.text.char_count(line) <= 80u64
+            if std.text.contains(line, "mov ax, 1234h") && std.text.char_count(line) == 80u64 {
+                found = true
+                assert !std.text.ends_with(line, "…")
+            }
+            row += 1u64
+        }
+        assert found
+    }
+}
+
 test "tui ui listing has no strip without a program and keeps band" {
     provide { std.sys.MemFs } {
         let app = match emo8067.tui.app.App.new(.None) {

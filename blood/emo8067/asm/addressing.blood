@@ -318,32 +318,22 @@ pub fn encode(address: Address) -> Result<(emo8067.asm.modrm.Mod, u8, Vec<u8>), 
             return .Err(Error.WrongAddressing { base: bn, index: inn })
         }
     }
+    // The same table the Rust oracle uses: a pair in the wrong order falls
+    // through to 0b110, and `matrix[si][bx]` pins that shape.
     let rm: u8 = 0b110
-    match address.base {
-        .Some(.Bx) => {
-            match address.index {
-                .Some(.Si) => rm = 0b000
-                .Some(.Di) => rm = 0b001
-                _ => rm = 0b111
-            }
-        }
-        .Some(.Bp) => {
-            match address.index {
-                .Some(.Si) => rm = 0b010
-                .Some(.Di) => rm = 0b011
-                _ => rm = 0b110
-            }
-        }
-        .Some(.Si) => rm = 0b100
-        .Some(.Di) => rm = 0b101
-        .Some(.Sp) => rm = 0b110
-        .None => {
-            match address.index {
-                .Some(.Si) => rm = 0b100
-                .Some(.Di) => rm = 0b101
-                _ => rm = 0b110
-            }
-        }
+    match (address.base, address.index) {
+        (.Some(.Bx), .Some(.Si)) => rm = 0b000
+        (.Some(.Bx), .Some(.Di)) => rm = 0b001
+        (.Some(.Bp), .Some(.Si)) => rm = 0b010
+        (.Some(.Bp), .Some(.Di)) => rm = 0b011
+        (.Some(.Si), .None) => rm = 0b100
+        (.Some(.Di), .None) => rm = 0b101
+        (.Some(.Bp), .None) => rm = 0b110
+        (.Some(.Bx), .None) => rm = 0b111
+        (.None, .Some(.Si)) => rm = 0b100
+        (.None, .Some(.Di)) => rm = 0b101
+        (.None, .None) => rm = 0b110
+        _ => rm = 0b110
     }
     if address.base is .Some(_) && address.index is .Some(_) {
         // Pairs were handled above: BX/BP and SI/DI are refused, and the
