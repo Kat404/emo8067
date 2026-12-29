@@ -91,11 +91,14 @@ oracle runs with the test suite; the full 646,000-case oracle
 ## Platforms
 
 Blood 0.0.26 ships prebuilt toolchains for Linux x86-64 and macOS 15+ arm64
-(Linux arm64 toolchains are also published). CI runs Linux x86-64 both for
-the default `x86-64-v3` target and the portable `BLOOD_CPU=generic` target,
-and macOS arm64. Windows x86-64 is experimental in Blood and is not a gate or
-a supported target for this project (maintainer decision, 2026-12-28).
-Release builds keep Blood's checked arithmetic (overflow checks on).
+(Linux arm64 toolchains are also published). CI runs Linux x86-64 on every
+push and pull request for both the default `x86-64-v3` target and the portable
+`BLOOD_CPU=generic` target; macOS arm64 runs on main pushes, schedules and
+manual dispatch (hosted arm64 runners can sit queued past GitHub's
+acquisition timeout, so they are not a pull-request gate). Windows x86-64 is
+experimental in Blood and is not a gate or a supported target for this
+project (maintainer decision, 2026-12-28). Release builds keep Blood's
+checked arithmetic (overflow checks on).
 
 ## Status
 
