@@ -7,5 +7,5 @@ Workspace {
         "emo8067/tui",
         "emo8067/gui",
     ]
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
 }

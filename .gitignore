@@ -27,3 +27,6 @@ odd/research/capture_oracle_full.txt
 
 # Python bytecode cache
 __pycache__/
+
+# Blood build output
+/blood/cli

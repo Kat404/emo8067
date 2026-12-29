@@ -12,7 +12,7 @@ a real open item, not a reminder.
 ## Where the 2026-12-28 Blood rewrite is
 
 `feat/blood-rewrite` holds the plan-only document `odd/tasks/blood-rewrite.md`
-and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.25 pinned;
+and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.26 pinned since L23;
 `blood check`, `blood test --all-reaching`, `blood lint` and `blood build`
 are green on the six skeleton packages). The Rust crates remain the working
 product and oracle; no Rust source has been removed or ported yet. T2 ported
@@ -27,7 +27,7 @@ the wire protocol; `a5333fa` ported the complete BIOS (28 tests) and
 `line.blood`, `macros.blood`, `directives.blood` and `program.blood`'s
 build directives/`.binf` (`986d632`, `3e1a8e6`, `997c924`, `2652f1a`,
 `df34376`; 203 Blood tests green). The maintainer accepted the Blood
-0.0.25 platform risk; T6 has `modrm.blood`, `groups.blood` (generated 96-row table), `x87.blood`
+0.0.25 platform risk (toolchain later raised to 0.0.26); T6 has `modrm.blood`, `groups.blood` (generated 96-row table), `x87.blood`
 and `addressing.blood` (`c24cd5b`, `dd4e892`; 214 Blood tests green);
 T6 now also has `operands.blood`, `checks.blood` and `assemble.blood`
 (`4f457bb`, `c7b8c20`); `disasm.blood` is ported (`c18bbda`); `program.blood` now has the full
@@ -41,7 +41,7 @@ tests green in `--release`, zero lint findings in `emo8067.debug`).
 T10 (`emo8067.cli`) is now done in `b337e65` (323 Blood tests green in
 `--release`, `blood/cli` built, zero lint findings in `emo8067.cli`,
 byte-for-byte differential match vs Rust on `run --golden` and
-`disasm`). T11 (`emo8067.tui` state/runtime) is next. `main` also carries the
+`disasm`). T11 (`emo8067.tui` state/runtime) is next under Blood 0.0.26 (`blood/workspace.blood` pin raised; `blood rewrite --to 0.0.26` reports 0 files changed). `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
