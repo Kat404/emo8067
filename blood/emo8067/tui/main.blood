@@ -2,11 +2,7 @@ namespace emo8067.tui
 
 /// The terminal debugger, run.
 pub fn draw(app: emo8067.tui.app.App, mut v: tui.View<emo8067.tui.app.Msg>) {
-    v.col(tui.Box { width: .Fill, height: .Fill, background: emo8067.tui.theme.canvas_color() }) {
-        mut v =>
-        v.text("emo8067", emo8067.tui.theme.title())
-        v.text_untrusted("  ${app.debugger.name}", emo8067.tui.theme.value())
-    }
+    emo8067.tui.ui.draw(app, mut v)
 }
 
 pub fn on(mut app: emo8067.tui.app.App, move msg: emo8067.tui.app.Msg) -> tui.Action {
