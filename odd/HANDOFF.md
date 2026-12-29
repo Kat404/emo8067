@@ -14,8 +14,11 @@ a real open item, not a reminder.
 `feat/blood-rewrite` holds the plan-only document `odd/tasks/blood-rewrite.md`
 and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.26 pinned since L23;
 `blood check`, `blood test --all-reaching`, `blood lint` and `blood build`
-are green on the six skeleton packages). The Rust crates remain the working
-product and oracle; no Rust source has been removed or ported yet. T2 ported
+are green on the six packages). The tree is now 100% Blood: the Rust crates,
+Cargo manifests and Rust-only CI were removed in the T16 cutover `8383657`
+and `README.md` was updated to the Blood layout/platforms (Linux x86-64
+`x86-64-v3`/`generic` and macOS arm64; Windows x86-64 experimental and not
+gated, maintainer decision 2026-12-28). T2 ported
 the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
 30 Blood tests green; `6d31ec8` ported the step journal (36 Blood tests). `60967b2` ported
 `Cpu::step`/`step_back`/`rewind`/`interrupt` and the core instruction slice;
@@ -41,7 +44,7 @@ tests green in `--release`, zero lint findings in `emo8067.debug`).
 T10 (`emo8067.cli`) is now done in `b337e65` (323 Blood tests green in
 `--release`, `blood/cli` built, zero lint findings in `emo8067.cli`,
 byte-for-byte differential match vs Rust on `run --golden` and
-`disasm`). T11 (`emo8067.tui` state/runtime: `app.blood`, `theme.blood`, `main.blood`, 63 tests) is done in `4cfc886` under Blood 0.0.26 (386 Blood tests green, TUI binary builds); T12 (TUI views: `ui.blood` 1085 lines, 33 UI probes, theme/VGA tests re-enabled) is done in `7d1fdcc` (421 Blood tests green, TUI binary builds, lint clean); T13 (`emo8067.gui` shell: `app.blood`, `theme.blood`, `ui.blood` row model + `ui.View` window, `main.blood` via `ui.app`, 18 app + 14 UI tests, `ui`/`ui.app` manifest) is done in `c99203f` (453 Blood tests green, GUI binary builds, lint clean); T14 (`emo8067.gui` guest screen/framebuffer: `Screen`/`TextCell`/`text_cells`/`screen`/`screen_rgba`, guest panel, Runner image upload loop, 10 screen tests) is done in `fa00a50` (463 Blood tests green, GUI binary builds, lint clean); T15 (CI `.github/workflows/blood.yml` with pinned Blood 0.0.26/Clang/overflow/portability jobs, `blood/tools/differential.py` comparing CLI/asm `.binf`/GUI screen/TUI text grids against the Rust oracle, benchmarks and profile baseline, plus the `matrix[si][bx]` RMW/R-M fallback and TUI source-strip hard-clip fixes) is done in `178a1fb` (465 Blood tests green, 709 differential comparisons 0 mismatches locally, all six binaries build, lint clean); T16 documentation/cutover decision is next. `main` also carries the
+`disasm`). T11 (`emo8067.tui` state/runtime: `app.blood`, `theme.blood`, `main.blood`, 63 tests) is done in `4cfc886` under Blood 0.0.26 (386 Blood tests green, TUI binary builds); T12 (TUI views: `ui.blood` 1085 lines, 33 UI probes, theme/VGA tests re-enabled) is done in `7d1fdcc` (421 Blood tests green, TUI binary builds, lint clean); T13 (`emo8067.gui` shell: `app.blood`, `theme.blood`, `ui.blood` row model + `ui.View` window, `main.blood` via `ui.app`, 18 app + 14 UI tests, `ui`/`ui.app` manifest) is done in `c99203f` (453 Blood tests green, GUI binary builds, lint clean); T14 (`emo8067.gui` guest screen/framebuffer: `Screen`/`TextCell`/`text_cells`/`screen`/`screen_rgba`, guest panel, Runner image upload loop, 10 screen tests) is done in `fa00a50` (463 Blood tests green, GUI binary builds, lint clean); T15 (CI `.github/workflows/blood.yml` with pinned Blood 0.0.26/Clang/overflow/portability jobs, `blood/tools/differential.py` comparing CLI/asm `.binf`/GUI screen/TUI text grids against the Rust oracle, benchmarks and profile baseline, plus the `matrix[si][bx]` RMW/R-M fallback and TUI source-strip hard-clip fixes) is done in `178a1fb` (465 Blood tests green, 709 differential comparisons 0 mismatches locally, all six binaries build, lint clean); T16 (the cutover: Rust/Cargo/crates and Rust-only CI removed, `hardware_tests.blood` with the sample 2,689-case and full 646,000-case capture gates, `expected.json` recorded reference snapshots and Blood-only `differential.py`, README/HANDOFF updated) is done in `8383657` (468 Blood tests, 199 differential comparisons 0 mismatches, full capture gate green locally, lint clean). The rewrite is complete; next is the maintainer merge/push decision. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
