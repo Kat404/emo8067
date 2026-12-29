@@ -1,0 +1,322 @@
+namespace emo8067.gui.ui
+
+priv fn gui_machine() -> emo8067.core.Cpu {
+    let cpu = emo8067.core.Cpu.new()
+    assert cpu.mem.load_at(0x02000u32, [
+        0xB8u8, 0x34u8, 0x12u8, 0xCDu8, 0x21u8, 0x90u8
+    ]).is_ok()
+    cpu.regs.set_segment(.Cs, 0x0200)
+    cpu.regs.set_segment(.Ds, 0x0200)
+    cpu.regs.set_segment(.Ss, 0x0200)
+    cpu.regs.set_word(.Ax, 0x1234)
+    cpu.regs.set_word(.Sp, 0x0100)
+    cpu
+}
+
+test "gui ui listing is the model disassembly" {
+    let cpu = gui_machine()
+    cpu.regs.ip = 0x0003
+    let ui = emo8067.debug.panels.Ui.default()
+    let panels = emo8067.debug.panels.Panels.of(cpu, ui)
+    let rows = listing(panels, Here { segment: 0x0200, offset: 0x0003 })
+    assert rows.len() == panels.disassembly.len()
+    assert rows[0].address == "0200:0003"
+    assert rows[0].bytes == "CD 21"
+    assert rows[0].text == "INT 021h"
+    assert rows[0].here
+    assert rows[1].address == "0200:0005"
+    assert rows[1].text == "XCHG AX, AX" || rows[1].text == "NOP"
+    assert !rows[1].here
+    let empty = emo8067.debug.panels.Panels.of(gui_machine(), emo8067.debug.panels.Ui.default())
+    let none = listing(empty, Here { segment: 0x0200, offset: 0x0099 })
+    assert none.len() > 0
+    let i: u64 = 0
+    while i < none.len() {
+        assert !none[i].here
+        i += 1u64
+    }
+}
+
+test "gui ui register rows show machine values cursor and edit" {
+    let panels = emo8067.debug.panels.Panels.of(gui_machine(), emo8067.debug.panels.Ui.default())
+    let rows = registers_rows(panels, emo8067.debug.panels.Ui.default())
+    assert rows.len() == 13
+    assert rows[0].name == "AX"
+    assert rows[0].value == "1234"
+    assert rows[12].name == "IP"
+    let ui = emo8067.debug.panels.Ui { register_cursor: 2, ..emo8067.debug.panels.Ui.default() }
+    let cursor_rows = registers_rows(panels, ui)
+    assert cursor_rows[2].cursor
+    assert !cursor_rows[0].cursor
+    let editing = emo8067.debug.panels.Ui {
+        edit: .Some(.Register { register: .Word(.Ax), text: "BEEF" })
+        ..emo8067.debug.panels.Ui.default()
+    }
+    let edited = registers_rows(panels, editing)
+    assert edited[0].value == "BEEF"
+    assert edited[1].value == "0000"
+}
+
+test "gui ui flag rows show flags cursor and edit" {
+    let cpu = gui_machine()
+    cpu.regs.flags.set(emo8067.core.CF, true)
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let rows = flags_rows(panels, emo8067.debug.panels.Ui.default())
+    assert rows.len() == 9
+    assert rows[0].name == "CF"
+    assert rows[0].value == "1"
+    assert rows[1].value == "0"
+    let ui = emo8067.debug.panels.Ui {
+        flag_cursor: 4
+        edit: .Some(.Flag { flag: .Cf, text: "0" })
+        ..emo8067.debug.panels.Ui.default()
+    }
+    let edited = flags_rows(panels, ui)
+    assert edited[4].cursor
+    assert edited[0].value == "0"
+}
+
+test "gui ui memory rows show bytes printable and cursor" {
+    let ui = emo8067.debug.panels.Ui { memory_at: 0x0010, ..emo8067.debug.panels.Ui.default() }
+    let panels = emo8067.debug.panels.Panels.of(gui_machine(), ui)
+    let rows = memory_rows(panels, ui, 8)
+    assert rows.len() == 32
+    assert std.text.join(rows[0].bytes, " ") == "B8 34 12 CD 21 90 00 00"
+    assert rows[0].printable == ".4..!..."
+    assert rows[0].cursor is .None
+    let at_zero = emo8067.debug.panels.Ui { memory_at: 0x0000, ..emo8067.debug.panels.Ui.default() }
+    let zero_panels = emo8067.debug.panels.Panels.of(gui_machine(), at_zero)
+    let zero_rows = memory_rows(zero_panels, at_zero, 8)
+    assert zero_rows[0].cursor == .Some(0u64)
+}
+
+test "gui ui stack rows show words and pointer" {
+    let cpu = gui_machine()
+    cpu.mem.write_u16(0x0200, 0x0100, 0xAAAA)
+    cpu.mem.write_u16(0x0200, 0x0102, 0xBBBB)
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let rows = stack_rows(panels, 0x0100)
+    assert rows.len() == 8
+    assert rows[0].address == "0100"
+    assert rows[0].value == "AAAA"
+    assert rows[0].pointer
+    assert !rows[1].pointer
+}
+
+test "gui ui condition rows show breakpoints watchpoints and cursor" {
+    let entries: Vec<emo8067.debug.breakpoints.Entry> = []
+    let bps = emo8067.debug.breakpoints.Breakpoints.new()
+    assert bps.add(0x0200, 0x0100, .None).is_ok()
+    bps.watch(0x0200, 0x0200, .Write)
+    let listing_entries = bps.listing()
+    let ui = emo8067.debug.panels.Ui { condition_cursor: 1, ..emo8067.debug.panels.Ui.default() }
+    let rows = condition_rows(listing_entries, ui)
+    assert rows.len() == 2
+    assert rows[0].kind == "breakpoint"
+    assert rows[0].address == "0200:0100"
+    assert rows[0].detail == "no condition"
+    assert rows[1].kind == "watchpoint"
+    assert rows[1].detail == "write"
+    assert rows[1].cursor
+    let _ = entries
+}
+
+test "gui ui console view shows log and command line" {
+    let console = emo8067.debug.console.Console.new()
+    console.output.push("> r AX")
+    console.output.push("AX 0000")
+    console.text = "r BX"
+    let view = console_view(console)
+    assert view.log.len() == 2
+    assert view.log[0] == "> r AX"
+    assert view.line == "r BX"
+}
+
+test "gui ui source rows show program lines and current" {
+    let program = match emo8067.asm.program.assemble_program("org 100h\nmov ax, 1234h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => { assert false; emo8067.asm.program.Program.empty() }
+    }
+    let cpu = gui_machine()
+    cpu.regs.ip = 0x0100
+    let view = emo8067.debug.source.SourceView.of(program, cpu, 3u64)
+    let rows = source_rows(view)
+    assert rows.len() == 2
+    assert std.text.contains(rows[0].text, "mov ax")
+    let i: u64 = 0
+    let current_count = 0u64
+    while i < rows.len() {
+        if rows[i].current { current_count += 1u64 }
+        i += 1u64
+    }
+    assert current_count == 1u64
+}
+
+@derive(Eq, Show)
+priv enum UiAppLoad {
+    Bad { message: str }
+}
+
+priv fn gui_ui_empty() -> Result<emo8067.gui.app.App, UiAppLoad> needs { std.sys.Fs } {
+    match emo8067.gui.app.App.new(.None) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn gui_ui_app_with_code() -> Result<emo8067.gui.app.App, UiAppLoad> needs { std.sys.Fs } {
+    let app = gui_ui_empty()?
+    assert app.debugger.cpu.mem.load_at(0x0100u32, [0xB8u8, 0x34u8, 0x12u8, 0x90u8]).is_ok()
+    app.debugger.cpu.regs.ip = 0x0100
+    .Ok(app)
+}
+
+priv fn gui_scene() -> ui.Scene<emo8067.gui.app.Msg> {
+    let w = ui.Scene.open<emo8067.gui.app.Msg>(256u64, 960.0, 640.0)
+    w.prefer(.Instant)
+    w
+}
+
+priv fn painted(w: ui.Scene<emo8067.gui.app.Msg>) -> str {
+    std.text.from_utf8_lossy(w.slab.v.decl.bytes.view_of())
+}
+
+test "gui ui headless paints every panel and action" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_empty()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let text = painted(w)
+        assert std.text.contains(text, "disassembly")
+        assert std.text.contains(text, "registers")
+        assert std.text.contains(text, "flags")
+        assert std.text.contains(text, "memory")
+        assert std.text.contains(text, "stack")
+        assert std.text.contains(text, "conditions")
+        assert std.text.contains(text, "console")
+        assert std.text.contains(text, "source")
+        assert std.text.contains(text, "step (F8)")
+        assert std.text.contains(text, "step back (F6)")
+        assert std.text.contains(text, "step over (F7)")
+        assert std.text.contains(text, "run (F5)")
+        assert std.text.contains(text, "breakpoint (F9)")
+        assert std.text.contains(text, "watchpoint (W)")
+        assert std.text.contains(text, "screen")
+        assert std.text.contains(text, "edit (E)")
+        assert std.text.contains(text, "goto (G)")
+    }
+}
+
+test "gui ui headless step and cursor buttons reach the controller" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_app_with_code()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let step_id = ui.key("root").child("header").child("header-top").child("step")
+        w.input_with(mut app, .Activate { id: step_id }, draw, update)
+        assert app.debugger.steps == 1
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        let back_id = ui.key("root").child("header").child("header-top").child("step-back")
+        w.input_with(mut app, .Activate { id: back_id }, draw, update)
+        assert app.debugger.steps == 0
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        let break_id = ui.key("root").child("header").child("header-top").child("breakpoint")
+        w.input_with(mut app, .Activate { id: break_id }, draw, update)
+        assert app.debugger.breakpoints.breakpoints().len() == 1
+        let watch_id = ui.key("root").child("header").child("header-top").child("watchpoint")
+        w.input_with(mut app, .Activate { id: watch_id }, draw, update)
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        let screen_id = ui.key("root").child("header").child("header-top").child("screen")
+        w.input_with(mut app, .Activate { id: screen_id }, draw, update)
+        assert !app.screen_open
+        let target_id = ui.key("root").child("header").child("header-actions").child("target-condition")
+        w.input_with(mut app, .Activate { id: target_id }, draw, update)
+        assert app.edit_target == .Condition
+    }
+}
+
+test "gui ui headless edit prompt takes keyboard and commits" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_app_with_code()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let edit_id = ui.key("root").child("header").child("header-actions").child("edit")
+        w.input_with(mut app, .Activate { id: edit_id }, draw, update)
+        assert app.debugger.ui.edit is .Some(_)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert w.focused() == edit_field_id()
+        w.input_with(mut app, ui.Input.Commit { text: "beefh", composed: false }, draw, update)
+        match app.debugger.ui.edit {
+            .Some(edit) => assert emo8067.debug.panels.Edit.text(edit) == "beefh"
+            .None => assert false
+        }
+        assert app.debugger.cpu.keys_waiting() == 0
+        let commit_id = ui.key("root").child("header").child("edit-row").child("commit")
+        w.input_with(mut app, .Activate { id: commit_id }, draw, update)
+        assert app.debugger.ui.edit is .None
+        assert app.debugger.cpu.regs.word(.Ax) == 0xBEEF
+    }
+}
+
+test "gui ui headless goto prompt commits" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_empty()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let goto_id = ui.key("root").child("header").child("header-actions").child("goto")
+        w.input_with(mut app, .Activate { id: goto_id }, draw, update)
+        assert app.debugger.ui.goto is .Some(_)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert w.focused() == goto_field_id()
+        w.input_with(mut app, ui.Input.Commit { text: "0100", composed: false }, draw, update)
+        let go_id = ui.key("root").child("header").child("goto-row").child("go")
+        w.input_with(mut app, .Activate { id: go_id }, draw, update)
+        assert app.debugger.ui.goto is .None
+        assert app.debugger.ui.memory_at == 0x0100
+    }
+}
+
+test "gui ui headless console field and run button work" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_empty()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let field_id = ui.key("root").child("console-box").child("console").child("console-row").child("console-field")
+        w.input_with(mut app, .Focus { id: field_id }, draw, update)
+        w.input_with(mut app, .Key { key: .Char { ch: 'w' }, mods: ui.Mods {} }, draw, update)
+        assert std.text.contains(app.debugger.console.text, "w")
+        assert app.debugger.breakpoints.watchpoints().len() == 0
+        w.input_with(mut app, .Key { key: .Backspace, mods: ui.Mods {} }, draw, update)
+        w.input_with(mut app, ui.Input.Commit { text: "r AX", composed: false }, draw, update)
+        assert app.debugger.console.text == "r AX"
+        let run_id = ui.key("root").child("console-box").child("console").child("console-row").child("run")
+        w.input_with(mut app, .Activate { id: run_id }, draw, update)
+        assert app.debugger.console.output.len() >= 2
+        let n = app.debugger.console.output.len()
+        assert app.debugger.console.output[n - 1u64] == "AX 0000"
+    }
+}
+
+test "gui ui headless key bindings route debugger and guest keys" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_app_with_code()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut app, .Key { key: .F { n: 8u8 }, mods: ui.Mods {} }, draw, update)
+        assert app.debugger.steps == 1
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        w.input_with(mut app, .Key { key: .Char { ch: 'w' }, mods: ui.Mods {} }, draw, update)
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        w.input_with(mut app, .Key { key: .Char { ch: 'W' }, mods: ui.Mods { shift: true } }, draw, update)
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        assert app.debugger.cpu.keys_waiting() == 1
+        w.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, draw, update)
+        assert app.debugger.cpu.keys_waiting() == 1
+    }
+}

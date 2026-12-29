@@ -1,3 +1,24 @@
 namespace emo8067.gui
 
-pub fn main() -> u8 { 0 }
+/// The windowed debugger, run.
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let raw_args = std.os.args()
+        let path: Option<str> = if raw_args.len() > 0 { .Some(raw_args[0].clone()) } else { .None }
+        let app = match emo8067.gui.app.App.new(path) {
+            .Ok(a) => a
+            .Err(message) => {
+                std.sys.Stdio.eprintln("emo8067-gui: ${message}")
+                return 2u8
+            }
+        }
+        ui.app.run(
+            "emo8067",
+            960.0,
+            640.0,
+            move app,
+            emo8067.gui.ui.draw,
+            emo8067.gui.ui.app_update,
+        )
+    }
+}

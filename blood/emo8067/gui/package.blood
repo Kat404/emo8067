@@ -2,9 +2,12 @@ Package {
     name: "emo8067.gui"
     version: "0.1.0"
     entry: "emo8067.gui.main"
+    ffi: Ffi {}
     deps: [
         Dep { name: "emo8067.core", source: .Path { path: "../core" } }
         Dep { name: "emo8067.asm", source: .Path { path: "../asm" } }
         Dep { name: "emo8067.debug", source: .Path { path: "../debug" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
 }

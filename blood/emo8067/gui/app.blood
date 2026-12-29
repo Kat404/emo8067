@@ -1,0 +1,424 @@
+namespace emo8067.gui.app
+
+/// What an edit is about.
+@derive(Copy, Eq, Show)
+pub enum EditTarget {
+    Register
+    Flag
+    Byte
+    Condition
+}
+
+pub const ALL_TARGETS: [(EditTarget, str); 4] = [
+    (EditTarget.Register, "register")
+    (EditTarget.Flag, "flag")
+    (EditTarget.Byte, "byte")
+    (EditTarget.Condition, "condition")
+]
+
+pub fn EditTarget.name(target: EditTarget) -> str {
+    match target {
+        .Register => "register"
+        .Flag => "flag"
+        .Byte => "byte"
+        .Condition => "condition"
+    }
+}
+
+/// The debugger's own letters, and what each of them does.
+@derive(Copy, Eq, Show)
+pub enum Letter {
+    Watchpoint
+    Edit
+    Goto
+    Screen
+}
+
+pub fn Letter.of(character: u32) -> Option<Letter> {
+    if character == 'w' {
+        .Some(.Watchpoint)
+    } else if character == 'e' {
+        .Some(.Edit)
+    } else if character == 'g' {
+        .Some(.Goto)
+    } else if character == 'x' {
+        .Some(.Screen)
+    } else {
+        .None
+    }
+}
+
+/// The GUI's messages: the buttons, the prompts, the console and the keys.
+@derive(Eq, Show)
+pub enum Msg {
+    Step
+    StepBack
+    StepOver
+    Run
+    ToggleBreakpoint
+    ToggleWatchpoint
+    ToggleScreen
+    SetTarget { target: EditTarget }
+    OpenEdit
+    OpenGoto
+    CommitEdit
+    CommitGoto
+    Cancel
+    ConsoleChanged { text: str }
+    ConsoleRun
+    EditChanged { text: str }
+    GotoChanged { text: str }
+    SelectRegister { index: u64 }
+    SelectFlag { index: u64 }
+    SelectCondition { index: u64 }
+    Key { key: ui.KeyIn }
+}
+
+pub fn console_changed(move text: str) -> Msg {
+    .ConsoleChanged { text: move text }
+}
+
+pub fn edit_changed(move text: str) -> Msg {
+    .EditChanged { text: move text }
+}
+
+pub fn goto_changed(move text: str) -> Msg {
+    .GotoChanged { text: move text }
+}
+
+/// What the GUI knows.
+pub struct App {
+    pub debugger: emo8067.debug.debugger.Debugger
+    pub panels: emo8067.debug.panels.Panels
+    pub rows: Vec<emo8067.gui.ui.Row>
+    pub edit_target: EditTarget
+    pub screen_open: bool
+}
+
+/// The GUI, with a program loaded.
+pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
+    let debugger = emo8067.debug.debugger.Debugger.new()
+    match path {
+        .Some(file_path) => {
+            let program = match emo8067.asm.program.assemble_file(file_path, []) {
+                .Ok(p) => p
+                .Err(error) => return .Err("${file_path}: ${emo8067.asm.program.Error.text(error)}")
+            }
+            let name = match std.path.file_name_view(file_path) {
+                .Some(v) => std.text.concat(v, "")
+                .None => file_path.clone()
+            }
+            debugger.name = name
+            match debugger.load(move program) {
+                .Ok(_) => {}
+                .Err(message) => return .Err("${file_path}: ${message}")
+            }
+        }
+        .None => {}
+    }
+    let panels = debugger.panels_with(debugger.ui.disassembly_len)
+    let rows = emo8067.gui.ui.listing(panels, here_of(panels))
+    .Ok(App {
+        debugger: debugger
+        panels: panels
+        rows: rows
+        edit_target: .Register
+        screen_open: true
+    })
+}
+
+priv fn here_of(panels: emo8067.debug.panels.Panels) -> emo8067.gui.ui.Here {
+    emo8067.gui.ui.Here { segment: panels.registers.cs, offset: panels.registers.ip }
+}
+
+/// Rebuild the panels' snapshot from the controller.
+pub fn App.refresh(mut app: App) {
+    let panels = app.debugger.panels_with(app.debugger.ui.disassembly_len)
+    let rows = emo8067.gui.ui.listing(panels, here_of(panels))
+    app.panels = panels
+    app.rows = rows
+}
+
+pub fn App.step(mut app: App) -> bool {
+    let stopped = app.debugger.step()
+    app.refresh()
+    stopped
+}
+
+pub fn App.step_back(mut app: App) {
+    app.debugger.step_back()
+    app.refresh()
+}
+
+pub fn App.step_over(mut app: App) {
+    app.debugger.step_over()
+    app.refresh()
+}
+
+pub fn App.run_to_the_next_breakpoint(mut app: App) {
+    app.debugger.run_to_the_next_breakpoint()
+    app.refresh()
+}
+
+pub fn App.toggle_breakpoint(mut app: App) {
+    app.debugger.toggle_breakpoint()
+    app.refresh()
+}
+
+pub fn App.toggle_watchpoint(mut app: App) {
+    app.debugger.toggle_watchpoint()
+    app.refresh()
+}
+
+pub fn App.open_edit(mut app: App) {
+    let edit: Option<emo8067.debug.panels.Edit> = match app.edit_target {
+        .Register => {
+            let index = app.debugger.ui.register_cursor
+            app.debugger.register_edit(index)
+        }
+        .Flag => {
+            let index = app.debugger.ui.flag_cursor
+            app.debugger.flag_edit(index)
+        }
+        .Byte => .Some(app.debugger.byte_edit())
+        .Condition => {
+            let index = app.debugger.ui.condition_cursor
+            match app.debugger.condition_edit_at(index) {
+                .Ok(edit) => .Some(edit)
+                .Err(error) => {
+                    app.debugger.status = .Some(emo8067.debug.breakpoints.ConditionError.text(error))
+                    return
+                }
+            }
+        }
+    }
+    match edit {
+        .Some(e) => {
+            app.debugger.ui.edit = .Some(e)
+            app.debugger.status = .None
+        }
+        .None => {}
+    }
+}
+
+pub fn App.open_goto(mut app: App) {
+    app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: "" })
+    app.debugger.status = .None
+}
+
+pub fn App.commit_edit(mut app: App) {
+    app.debugger.commit_edit()
+    app.refresh()
+}
+
+pub fn App.commit_goto(mut app: App) {
+    app.debugger.commit_goto()
+    app.refresh()
+}
+
+pub fn App.cancel(mut app: App) {
+    app.debugger.ui.edit = .None
+    app.debugger.ui.goto = .None
+    app.debugger.status = .None
+}
+
+pub fn App.run_console(mut app: App) {
+    let text = app.debugger.console.text.clone()
+    std.text.clear(mut app.debugger.console.text)
+    app.debugger.run_console_command(text)
+    app.refresh()
+}
+
+pub fn App.toggle_screen(mut app: App) {
+    app.screen_open = !app.screen_open
+}
+
+pub fn App.prompt_is_up(app: App) -> bool {
+    match app.debugger.ui.edit {
+        .Some(_) => true
+        .None => match app.debugger.ui.goto {
+            .Some(_) => true
+            .None => false
+        }
+    }
+}
+
+pub fn is_function_key(key: ui.KeyIn) -> bool {
+    match key {
+        .F { n } => n >= 5u8 && n <= 9u8
+        _ => false
+    }
+}
+
+/// The debugger's own letter, and what it does.
+pub fn App.letter(mut app: App, letter: Letter) {
+    match letter {
+        .Watchpoint => app.toggle_watchpoint()
+        .Edit => app.open_edit()
+        .Goto => app.open_goto()
+        .Screen => app.toggle_screen()
+    }
+}
+
+/// What a key does.
+pub fn App.key(mut app: App, key: ui.KeyIn) {
+    if app.prompt_is_up() {
+        match key {
+            .Char { ch } => {
+                app.event_text(std.text.from_scalar(ch), false)
+                return
+            }
+            .F { n } => {
+                if n < 5u8 || n > 9u8 {
+                    return
+                }
+            }
+            _ => return
+        }
+    }
+    match key {
+        .F { n: 5u8 } => app.run_to_the_next_breakpoint()
+        .F { n: 6u8 } => app.step_back()
+        .F { n: 7u8 } => app.step_over()
+        .F { n: 8u8 } => {
+            let _ = app.step()
+        }
+        .F { n: 9u8 } => app.toggle_breakpoint()
+        .Char { ch } => app.event_text(std.text.from_scalar(ch), false)
+        _ => app.guest_key(key)
+    }
+}
+
+/// The debugger's own letter, or the guest's character.
+pub fn App.character(mut app: App, character: u32) {
+    match Letter.of(character) {
+        .Some(letter) => app.letter(letter)
+        .None => app.guest_character(character)
+    }
+}
+
+/// Put the key into the guest's keyboard.
+pub fn App.guest_key(mut app: App, key: ui.KeyIn) {
+    let mapped = match key_of(key) {
+        .Some(pair) => pair
+        .None => return
+    }
+    if app.debugger.push_key(mapped.0, mapped.1) {
+        app.refresh()
+    }
+}
+
+/// Put the character into the guest's keyboard.
+pub fn App.guest_character(mut app: App, character: u32) {
+    if character >= 128u32 {
+        return
+    }
+    let ascii = character.to_u8()
+    let scan = emo8067.core.scan_code(ascii)
+    if app.debugger.push_key(scan, ascii) {
+        app.refresh()
+    }
+}
+
+/// Put the character into the prompt that is open.
+pub fn App.prompt_character(mut app: App, character: u32) {
+    match app.debugger.ui.edit {
+        .Some(edit) => {
+            let current = emo8067.debug.panels.Edit.text(edit)
+            let next = edit_with_text(edit, appended(current, character))
+            app.debugger.ui.edit = .Some(next)
+        }
+        .None => match app.debugger.ui.goto {
+            .Some(goto) => {
+                app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: appended(goto.text, character) })
+            }
+            .None => {}
+        }
+    }
+}
+
+priv fn appended(s: str, character: u32) -> str {
+    let out = s.clone()
+    std.text.push_scalar(mut out, character)
+    out
+}
+
+pub fn edit_with_text(edit: emo8067.debug.panels.Edit, move text: str) -> emo8067.debug.panels.Edit {
+    match edit {
+        .Register { register, .. } => .Register { register: register, text: text }
+        .Flag { flag, .. } => .Flag { flag: flag, text: text }
+        .Byte { segment, offset, .. } => .Byte { segment: segment, offset: offset, text: text }
+        .Condition { index, id, segment, offset, .. } => .Condition {
+            index: index
+            id: id
+            segment: segment
+            offset: offset
+            text: text
+        }
+    }
+}
+
+/// How the window's loop reads one key event.
+pub fn App.event_key(mut app: App, key: ui.KeyIn, typing: bool) {
+    if (typing || app.prompt_is_up()) && !is_function_key(key) {
+        return
+    }
+    app.key(key)
+}
+
+/// How the window's loop reads one text event.
+pub fn App.event_text(mut app: App, text: str, typing: bool) {
+    if typing {
+        return
+    }
+    let at = 0u64
+    while at < text.len() {
+        let decoded = std.text.decode_char(text, at)
+        if app.prompt_is_up() {
+            app.prompt_character(decoded.c)
+        } else {
+            app.character(decoded.c)
+        }
+        at += decoded.len
+    }
+}
+
+/// The scan code and the ASCII character of a key.
+pub fn key_of(key: ui.KeyIn) -> Option<(u8, u8)> {
+    match key {
+        .Enter => .Some((emo8067.core.SCAN_ENTER, 0x0Du8))
+        .Escape => .Some((emo8067.core.SCAN_ESCAPE, 0x1Bu8))
+        .Backspace => .Some((emo8067.core.SCAN_BACKSPACE, 0x08u8))
+        .Tab => .Some((emo8067.core.SCAN_TAB, 0x09u8))
+        .Up => .Some((emo8067.core.SCAN_UP, 0u8))
+        .Down => .Some((emo8067.core.SCAN_DOWN, 0u8))
+        .Left => .Some((emo8067.core.SCAN_LEFT, 0u8))
+        .Right => .Some((emo8067.core.SCAN_RIGHT, 0u8))
+        .Home => .Some((emo8067.core.SCAN_HOME, 0u8))
+        .End => .Some((emo8067.core.SCAN_END, 0u8))
+        .PageUp => .Some((emo8067.core.SCAN_PAGE_UP, 0u8))
+        .PageDown => .Some((emo8067.core.SCAN_PAGE_DOWN, 0u8))
+        .Insert => .Some((emo8067.core.SCAN_INSERT, 0u8))
+        .Delete => .Some((emo8067.core.SCAN_DELETE, 0u8))
+        .F { n } => {
+            if n >= 1u8 && n <= 12u8 {
+                .Some((function_scan_code(n), 0u8))
+            } else {
+                .None
+            }
+        }
+        _ => .None
+    }
+}
+
+pub fn function_scan_code(number: u8) -> u8 {
+    if number >= 1u8 && number <= 10u8 {
+        emo8067.core.SCAN_FUNCTION_FIRST + number - 1u8
+    } else if number == 11u8 {
+        0x57u8
+    } else if number == 12u8 {
+        0x58u8
+    } else {
+        0u8
+    }
+}

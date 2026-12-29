@@ -1,0 +1,719 @@
+namespace emo8067.gui.ui
+
+const BREAKPOINT: str = "◆"
+const WATCHPOINT: str = "◇"
+const BYTES_PER_ROW: u64 = 8
+const SOURCE_LINES: u64 = 8
+const CONSOLE_LOG_ROWS: u64 = 10
+
+/// Where the machine is.
+@derive(Copy, Eq, Show)
+pub struct Here {
+    pub segment: u16
+    pub offset: u16
+}
+
+/// One row of the listing.
+@derive(Eq, Show)
+pub struct Row {
+    pub address: str
+    pub bytes: str
+    pub text: str
+    pub here: bool
+}
+
+@derive(Eq, Show)
+pub struct RegisterRow {
+    pub name: str
+    pub value: str
+    pub cursor: bool
+}
+
+@derive(Eq, Show)
+pub struct FlagRow {
+    pub name: str
+    pub value: str
+    pub cursor: bool
+}
+
+@derive(Eq, Show)
+pub struct MemoryRow {
+    pub address: str
+    pub bytes: Vec<str>
+    pub printable: str
+    pub cursor: Option<u64>
+}
+
+@derive(Eq, Show)
+pub struct StackRow {
+    pub address: str
+    pub value: str
+    pub pointer: bool
+}
+
+@derive(Eq, Show)
+pub struct ConditionRow {
+    pub glyph: str
+    pub address: str
+    pub kind: str
+    pub detail: str
+    pub cursor: bool
+}
+
+@derive(Eq, Show)
+pub struct SourceRow {
+    pub number: u64
+    pub text: str
+    pub current: bool
+}
+
+@derive(Eq, Show)
+pub struct ConsoleView {
+    pub log: Vec<str>
+    pub line: str
+}
+
+priv fn hex4(value: u16) -> str {
+    std.text.fmt_hex_u64_upper(value.to_u64(), 4)
+}
+
+priv fn hex2(value: u8) -> str {
+    std.text.fmt_hex_u64_upper(value.to_u64(), 2)
+}
+
+/// The listing: the panel model's own disassembly, one row per instruction.
+pub fn listing(panels: emo8067.debug.panels.Panels, here: Here) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let i: u64 = 0
+    while i < panels.disassembly.len() {
+        let line = panels.disassembly[i]
+        rows.push(Row {
+            address: "${hex4(line.segment)}:${hex4(line.offset)}"
+            bytes: emo8067.debug.debugger.bytes_of(line)
+            text: line.text.clone()
+            here: line.segment == here.segment && line.offset == here.offset
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The registers panel's rows.
+pub fn registers_rows(
+    panels: emo8067.debug.panels.Panels,
+    state: emo8067.debug.panels.Ui,
+) -> Vec<RegisterRow> {
+    let rows: Vec<RegisterRow> = []
+    let cells = panels.registers.cells()
+    let editing = state.edit.clone()
+    let i: u64 = 0
+    while i < cells.len() {
+        let cell = cells[i]
+        let value = match editing {
+            .Some(.Register { register, text }) => {
+                if register == cell.register { text.clone() } else { hex4(cell.value) }
+            }
+            _ => hex4(cell.value)
+        }
+        rows.push(RegisterRow {
+            name: cell.register.name()
+            value: value
+            cursor: i == state.register_cursor
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The flags panel's rows.
+pub fn flags_rows(
+    panels: emo8067.debug.panels.Panels,
+    state: emo8067.debug.panels.Ui,
+) -> Vec<FlagRow> {
+    let rows: Vec<FlagRow> = []
+    let flags = emo8067.debug.panels.ALL_FLAGS
+    let editing = state.edit.clone()
+    let i: u64 = 0
+    while i < flags.len() {
+        let flag = flags[i]
+        let value = match editing {
+            .Some(.Flag { flag: edited, text }) => {
+                if edited == flag { text.clone() } else if panels.registers.flag(flag) { "1" } else { "0" }
+            }
+            _ => if panels.registers.flag(flag) { "1" } else { "0" }
+        }
+        rows.push(FlagRow {
+            name: flag.name()
+            value: value
+            cursor: i == state.flag_cursor
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The memory window's rows.
+pub fn memory_rows(
+    panels: emo8067.debug.panels.Panels,
+    state: emo8067.debug.panels.Ui,
+    per_row_in: u64,
+) -> Vec<MemoryRow> {
+    let view = panels.memory
+    let per_row = if per_row_in == 0u64 { 1u64 } else { per_row_in }
+    let editing = state.edit.clone()
+    let rows: Vec<MemoryRow> = []
+    let len = view.bytes.len()
+    let index: u64 = 0
+    while index < len {
+        let end = index + per_row
+        if end > len { end = len }
+        let bytes: Vec<str> = []
+        let offset: u64 = 0
+        while index + offset < end {
+            let at = view.window_at.wrapping_add((index + offset).to_u16())
+            let byte = view.bytes[index + offset]
+            let text = match editing {
+                .Some(.Byte { segment, offset: edited, text }) => {
+                    if segment == view.segment && edited == at { text.clone() } else { hex2(byte) }
+                }
+                _ => hex2(byte)
+            }
+            bytes.push(text)
+            offset += 1u64
+        }
+        let printable = std.text.with_capacity(per_row)
+        let k: u64 = 0
+        while k < per_row && index + k < view.ascii.len() {
+            let byte = std.text.byte(view.ascii, index + k)
+            std.text.push_scalar(mut printable, byte.to_u32())
+            k += 1u64
+        }
+        let cursor: Option<u64> = .None
+        let j = index
+        while j < end {
+            if j == view.cursor {
+                cursor = .Some(j - index)
+                break
+            }
+            j += 1u64
+        }
+        rows.push(MemoryRow {
+            address: hex4(view.window_at.wrapping_add(index.to_u16()))
+            bytes: bytes
+            printable: printable
+            cursor: cursor
+        })
+        index += per_row
+    }
+    rows
+}
+
+/// The stack panel's rows.
+pub fn stack_rows(panels: emo8067.debug.panels.Panels, at: u16) -> Vec<StackRow> {
+    let view = panels.stack
+    let rows: Vec<StackRow> = []
+    let i: u64 = 0
+    while i < view.words.len() {
+        let word = view.words[i]
+        let offset = at.wrapping_add(2u16.wrapping_mul(i.to_u16()))
+        rows.push(StackRow {
+            address: hex4(offset)
+            value: hex4(word)
+            pointer: offset == view.sp
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The conditions listing's rows.
+pub fn condition_rows(
+    entries: Vec<emo8067.debug.breakpoints.Entry>,
+    state: emo8067.debug.panels.Ui,
+) -> Vec<ConditionRow> {
+    let rows: Vec<ConditionRow> = []
+    let editing = state.edit.clone()
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i]
+        let detail = match editing {
+            .Some(.Condition { id, text, .. }) => {
+                match entry.identity {
+                    .Some(edited) => if edited == id { text.clone() } else { emo8067.debug.breakpoints.detail_of(entry) }
+                    .None => emo8067.debug.breakpoints.detail_of(entry)
+                }
+            }
+            _ => emo8067.debug.breakpoints.detail_of(entry)
+        }
+        let glyph = match entry.kind {
+            .Breakpoint => BREAKPOINT
+            .Watchpoint(_) => WATCHPOINT
+        }
+        rows.push(ConditionRow {
+            glyph: glyph
+            address: "${hex4(entry.segment)}:${hex4(entry.offset)}"
+            kind: emo8067.debug.breakpoints.kind_of(entry.kind)
+            detail: detail
+            cursor: i == state.condition_cursor
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The source strip's rows.
+pub fn source_rows(view: emo8067.debug.source.SourceView) -> Vec<SourceRow> {
+    let rows: Vec<SourceRow> = []
+    let i: u64 = 0
+    while i < view.lines.len() {
+        let line = view.lines[i]
+        let current = match view.current {
+            .Some(at) => at == i
+            .None => false
+        }
+        rows.push(SourceRow {
+            number: line.number
+            text: std.text.trim_end(line.text)
+            current: current
+        })
+        i += 1u64
+    }
+    rows
+}
+
+/// The console's panel.
+pub fn console_view(console: emo8067.debug.console.Console) -> ConsoleView {
+    ConsoleView { log: console.output.clone(), line: console.text.clone() }
+}
+
+/// What the edit prompt says it is about.
+pub fn edit_label(edit: emo8067.debug.panels.Edit) -> str {
+    match edit {
+        .Register { register, .. } => register.name()
+        .Flag { flag, .. } => flag.name()
+        .Byte { segment, offset, .. } => "${hex4(segment)}:${hex4(offset)}"
+        .Condition { segment, offset, .. } => "${hex4(segment)}:${hex4(offset)}"
+    }
+}
+
+/// One section's name.
+priv fn section(mut v: ui.View<emo8067.gui.app.Msg>, name: str, color: ui.Color) {
+    let st = v.style(ui.Style { color: .Some(color) })
+    v.label_styled(name, st)
+}
+
+/// The header buttons and the state.
+priv fn header(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("header", ui.Box { gap: 4.0 }, |mut v| {
+        v.row("header-top", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            let name_style = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+            v.label_styled(app_ref.debugger.name, name_style)
+            let (glyph, word, colour) = if app_ref.debugger.finished {
+                ("○", "HALTED", emo8067.gui.theme.text_muted())
+            } else {
+                ("●", "RUNNING", emo8067.gui.theme.accent())
+            }
+            let state_style = v.style(ui.Style { color: .Some(colour) })
+            v.label_styled("${glyph} ${word}", state_style)
+            v.button("step", "step (F8)", .Step)
+            v.button("step-back", "step back (F6)", .StepBack)
+            v.button("step-over", "step over (F7)", .StepOver)
+            v.button("run", "run (F5)", .Run)
+            v.button("breakpoint", "breakpoint (F9)", .ToggleBreakpoint)
+            v.button("watchpoint", "watchpoint (W)", .ToggleWatchpoint)
+            v.button("screen", "screen", .ToggleScreen)
+        })
+        v.row("header-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            let target_name = app_ref.edit_target.name()
+            v.label("edit: ${target_name}")
+            v.button("target-register", "register", .SetTarget { target: .Register })
+            v.button("target-flag", "flag", .SetTarget { target: .Flag })
+            v.button("target-byte", "byte", .SetTarget { target: .Byte })
+            v.button("target-condition", "condition", .SetTarget { target: .Condition })
+            v.button("edit", "edit (E)", .OpenEdit)
+            v.button("goto", "goto (G)", .OpenGoto)
+            match app_ref.debugger.status {
+                .Some(status) => {
+                    let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_primary()) })
+                    v.label_styled(status.clone(), st)
+                }
+                .None => {}
+            }
+        })
+        let editing = app_ref.debugger.ui.edit.clone()
+        match editing {
+            .Some(edit) => {
+                let text = emo8067.debug.panels.Edit.text(edit)
+                let label = edit_label(edit)
+                v.row("edit-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                    let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                    v.label_styled(label, st)
+                    v.field("edit-field", "", text, ui.FieldSpec {}, emo8067.gui.app.edit_changed)
+                    v.button("commit", "commit", .CommitEdit)
+                    v.button("cancel", "cancel", .Cancel)
+                })
+            }
+            .None => {}
+        }
+        let goto = app_ref.debugger.ui.goto.clone()
+        match goto {
+            .Some(g) => {
+                let text = g.text
+                v.row("goto-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                    let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                    v.label_styled("goto", st)
+                    v.field("goto-field", "", text, ui.FieldSpec {}, emo8067.gui.app.goto_changed)
+                    v.button("go", "go", .CommitGoto)
+                    v.button("cancel", "cancel", .Cancel)
+                })
+            }
+            .None => {}
+        }
+    })
+}
+
+/// The registers and flags panels.
+priv fn registers_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("registers", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "registers", emo8067.gui.theme.text_secondary())
+        let rows = registers_rows(app_ref.panels, app_ref.debugger.ui)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let cursor = row.cursor
+            v.row_ix(i, ui.Box { gap: 8.0 }, |mut v| {
+                v.on_click(.SelectRegister { index: i })
+                let name_style = v.style(ui.Style {
+                    color: .Some(if cursor { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_secondary() })
+                })
+                let value_style = v.style(ui.Style {
+                    color: .Some(if cursor { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
+                })
+                v.label_styled(row.name.clone(), name_style)
+                v.label_styled(row.value.clone(), value_style)
+            })
+            i += 1u64
+        }
+    })
+}
+
+priv fn flags_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("flags", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "flags", emo8067.gui.theme.text_secondary())
+        let rows = flags_rows(app_ref.panels, app_ref.debugger.ui)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let cursor = row.cursor
+            v.row_ix(i, ui.Box { gap: 8.0 }, |mut v| {
+                v.on_click(.SelectFlag { index: i })
+                let name_style = v.style(ui.Style {
+                    color: .Some(if cursor { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_secondary() })
+                })
+                let value_style = v.style(ui.Style {
+                    color: .Some(if cursor { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
+                })
+                v.label_styled(row.name.clone(), name_style)
+                v.label_styled(row.value.clone(), value_style)
+            })
+            i += 1u64
+        }
+    })
+}
+
+/// The memory, stack and conditions panels.
+priv fn memory_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("memory", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "memory · ${hex4(app_ref.panels.memory.segment)}:${hex4(app_ref.panels.memory.at)}", emo8067.gui.theme.text_secondary())
+        let rows = memory_rows(app_ref.panels, app_ref.debugger.ui, BYTES_PER_ROW)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let cursor = row.cursor
+            v.row_ix(i, ui.Box { gap: 4.0 }, |mut v| {
+                let muted = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
+                let primary = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_primary()) })
+                let accent = v.style(ui.Style { color: .Some(emo8067.gui.theme.accent()) })
+                v.label_styled(row.address.clone(), muted)
+                let k: u64 = 0
+                while k < row.bytes.len() {
+                    let marked = match cursor {
+                        .Some(at) => at == k
+                        .None => false
+                    }
+                    v.label_styled(row.bytes[k].clone(), if marked { accent } else { primary })
+                    k += 1u64
+                }
+                v.label_styled(row.printable.clone(), muted)
+            })
+            i += 1u64
+        }
+    })
+}
+
+priv fn stack_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    let at = app_ref.debugger.stack_at()
+    v.col("stack", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "stack · ${hex4(app_ref.panels.stack.segment)}:${hex4(app_ref.panels.stack.sp)}", emo8067.gui.theme.text_secondary())
+        let rows = stack_rows(app_ref.panels, at)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let pointer = row.pointer
+            v.row_ix(i, ui.Box { gap: 8.0 }, |mut v| {
+                let address_style = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                let value_style = v.style(ui.Style {
+                    color: .Some(if pointer { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
+                })
+                v.label_styled(row.address.clone(), address_style)
+                v.label_styled(row.value.clone(), value_style)
+            })
+            i += 1u64
+        }
+    })
+}
+
+priv fn conditions_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("conditions", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "conditions", emo8067.gui.theme.text_secondary())
+        let entries = app_ref.debugger.breakpoints.listing()
+        let rows = condition_rows(entries, app_ref.debugger.ui)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let colour = if row.kind == "watchpoint" { emo8067.gui.theme.error() } else { emo8067.gui.theme.warning() }
+            v.row_ix(i, ui.Box { gap: 6.0 }, |mut v| {
+                v.on_click(.SelectCondition { index: i })
+                let glyph_style = v.style(ui.Style { color: .Some(colour) })
+                let address_style = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                let primary = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_primary()) })
+                v.label_styled(row.glyph.clone(), glyph_style)
+                v.label_styled(row.address.clone(), address_style)
+                v.label_styled(row.kind.clone(), glyph_style)
+                v.label_styled(row.detail.clone(), primary)
+            })
+            i += 1u64
+        }
+    })
+}
+
+/// The disassembly and the source strip.
+priv fn disassembly_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("disassembly", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "disassembly", emo8067.gui.theme.text_secondary())
+        let rows = app_ref.rows
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let here = row.here
+            v.row_ix(i, ui.Box { gap: 6.0 }, |mut v| {
+                let accent = v.style(ui.Style { color: .Some(emo8067.gui.theme.accent()) })
+                let address_style = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                let muted = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
+                let text_style = v.style(ui.Style {
+                    color: .Some(if here { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
+                })
+                v.label_styled(if here { "▸" } else { " " }, accent)
+                v.label_styled(row.address.clone(), address_style)
+                v.label_styled(row.bytes.clone(), muted)
+                v.label_styled(row.text.clone(), text_style)
+            })
+            i += 1u64
+        }
+    })
+}
+
+priv fn source_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("source", ui.Box { gap: 0.0 }, |mut v| {
+        section(mut v, "source", emo8067.gui.theme.text_secondary())
+        let view = app_ref.debugger.source_view(SOURCE_LINES)
+        let rows = source_rows(view)
+        let i: u64 = 0
+        while i < rows.len() {
+            let row = rows[i]
+            let current = row.current
+            v.row_ix(i, ui.Box { gap: 6.0 }, |mut v| {
+                let accent = v.style(ui.Style { color: .Some(emo8067.gui.theme.accent()) })
+                let muted = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
+                let text_style = v.style(ui.Style {
+                    color: .Some(if current { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
+                })
+                v.label_styled(if current { "▸" } else { " " }, accent)
+                v.label_styled("${row.number}", muted)
+                v.label_styled(row.text.clone(), text_style)
+            })
+            i += 1u64
+        }
+    })
+}
+
+priv fn console_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("console", ui.Box { gap: 0.0, h: .Fill }, |mut v| {
+        section(mut v, "console", emo8067.gui.theme.text_secondary())
+        let view = console_view(app_ref.debugger.console)
+        let total = view.log.len()
+        let first = if total > CONSOLE_LOG_ROWS { total - CONSOLE_LOG_ROWS } else { 0u64 }
+        let i = first
+        while i < total {
+            let line = view.log[i].clone()
+            let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_primary()) })
+            v.label_styled(line, st)
+            i += 1u64
+        }
+        let text = view.line
+        v.row("console-row", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+            let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+            v.label_styled(":", st)
+            v.field("console-field", "", text, ui.FieldSpec {}, emo8067.gui.app.console_changed)
+            v.button("run", "run", .ConsoleRun)
+        })
+    })
+}
+
+/// Key bindings for the window: the debugger's function keys and letters, and
+/// the guest's printable and named keys. A focused field consumes its keys
+/// before these bindings, so text fields keep what is typed into them.
+priv fn bind_keys(mut v: ui.View<emo8067.gui.app.Msg>) {
+    let f: u8 = 1u8
+    while f <= 12u8 {
+        v.key(.F { n: f }, ui.Mods {}, .Key { key: .F { n: f } })
+        f += 1u8
+    }
+    let code: u32 = 32u32
+    while code <= 126u32 {
+        v.key(.Char { ch: code }, ui.Mods {}, .Key { key: .Char { ch: code } })
+        v.key(.Char { ch: code }, ui.Mods { shift: true }, .Key { key: .Char { ch: code } })
+        code += 1u32
+    }
+    let named: [ui.KeyIn; 10] = [
+        ui.KeyIn.Up
+        ui.KeyIn.Down
+        ui.KeyIn.Left
+        ui.KeyIn.Right
+        ui.KeyIn.Home
+        ui.KeyIn.End
+        ui.KeyIn.PageUp
+        ui.KeyIn.PageDown
+        ui.KeyIn.Insert
+        ui.KeyIn.Delete
+    ]
+    let i: u64 = 0
+    while i < named.len() {
+        v.key(named[i], ui.Mods {}, .Key { key: named[i] })
+        i += 1u64
+    }
+}
+
+/// The window: every panel at once.
+pub fn draw(app: emo8067.gui.app.App, mut v: ui.View<emo8067.gui.app.Msg>) {
+    let root_style = v.style(ui.Style {
+        bg: .Some(emo8067.gui.theme.canvas())
+        color: .Some(emo8067.gui.theme.text_primary())
+        pad: ui.Insets.all(4.0)
+    })
+    let app_ref = app
+    v.col("root", ui.Box { style: root_style, w: .Fill, h: .Fill, gap: 4.0 }, |mut v| {
+        header(mut v, app_ref)
+        v.row("panels", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
+            v.col("left", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 2.0 }, |mut v| {
+                registers_panel(mut v, app_ref)
+                flags_panel(mut v, app_ref)
+            })
+            v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, |mut v| {
+                disassembly_panel(mut v, app_ref)
+                source_panel(mut v, app_ref)
+            })
+            v.col("right", ui.Box { w: .Fixed(300.0), h: .Fill, gap: 2.0 }, |mut v| {
+                memory_panel(mut v, app_ref)
+                stack_panel(mut v, app_ref)
+                conditions_panel(mut v, app_ref)
+            })
+        })
+        v.col("console-box", ui.Box { w: .Fill, h: .Fixed(130.0), gap: 2.0 }, |mut v| {
+            console_panel(mut v, app_ref)
+        })
+        bind_keys(mut v)
+    })
+}
+
+/// The debugger's edit text, with the text the prompt holds.
+pub fn with_edit_text(edit: emo8067.debug.panels.Edit, move text: str) -> emo8067.debug.panels.Edit {
+    emo8067.gui.app.edit_with_text(edit, move text)
+}
+
+/// The edit field's identity.
+pub fn edit_field_id() -> ui.Id {
+    ui.key("root").child("header").child("edit-row").child("edit-field")
+}
+
+/// The goto field's identity.
+pub fn goto_field_id() -> ui.Id {
+    ui.key("root").child("header").child("goto-row").child("goto-field")
+}
+
+/// The update the window runs for every message.
+pub fn update(
+    mut app: emo8067.gui.app.App,
+    move msg: emo8067.gui.app.Msg,
+    move cmds: ui.Cmds<emo8067.gui.app.Msg>,
+) -> ui.Cmds<emo8067.gui.app.Msg> {
+    match move msg {
+        .Step => { let _ = app.step() }
+        .StepBack => app.step_back()
+        .StepOver => app.step_over()
+        .Run => app.run_to_the_next_breakpoint()
+        .ToggleBreakpoint => app.toggle_breakpoint()
+        .ToggleWatchpoint => app.toggle_watchpoint()
+        .ToggleScreen => app.toggle_screen()
+        .SetTarget { target } => app.edit_target = target
+        .OpenEdit => app.open_edit()
+        .OpenGoto => app.open_goto()
+        .CommitEdit => app.commit_edit()
+        .CommitGoto => app.commit_goto()
+        .Cancel => app.cancel()
+        .ConsoleChanged { text } => app.debugger.console.text = text
+        .ConsoleRun => app.run_console()
+        .EditChanged { text } => {
+            let editing = app.debugger.ui.edit.clone()
+            match editing {
+                .Some(edit) => {
+                    let next = emo8067.gui.app.edit_with_text(edit, text)
+                    app.debugger.ui.edit = .Some(next)
+                }
+                .None => {}
+            }
+        }
+        .GotoChanged { text } => {
+            app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: text })
+        }
+        .SelectRegister { index } => app.debugger.ui.register_cursor = index
+        .SelectFlag { index } => app.debugger.ui.flag_cursor = index
+        .SelectCondition { index } => app.debugger.ui.condition_cursor = index
+        .Key { key } => app.event_key(key, false)
+    }
+    if app.prompt_is_up() {
+        match app.debugger.ui.edit {
+            .Some(_) => cmds.focus(edit_field_id())
+            .None => cmds.focus(goto_field_id())
+        }
+    }
+    cmds
+}
+
+/// The update callback for `ui.app.run`.
+pub fn app_update(
+    mut app: emo8067.gui.app.App,
+    move msg: emo8067.gui.app.Msg,
+    mut cmds: ui.Cmds<emo8067.gui.app.Msg>,
+) {
+    cmds = update(mut app, move msg, move cmds)
+}
