@@ -93,6 +93,7 @@ pub struct App {
     pub rows: Vec<emo8067.gui.ui.Row>
     pub edit_target: EditTarget
     pub screen_open: bool
+    pub screen_image: ui.ImageId
 }
 
 /// The GUI, with a program loaded.
@@ -124,6 +125,7 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
         rows: rows
         edit_target: .Register
         screen_open: true
+        screen_image: ui.ImageId.none()
     })
 }
 

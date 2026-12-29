@@ -73,6 +73,85 @@ pub struct ConsoleView {
     pub line: str
 }
 
+/// One cell of the guest's text page, as the window draws it.
+@derive(Copy, Eq)
+pub struct TextCell {
+    pub character: u8
+    pub foreground: ui.Color
+    pub background: ui.Color
+    pub cursor: bool
+}
+
+/// The guest's screen, as the window draws it.
+@derive(Eq)
+pub enum Screen {
+    Graphics { width: u64, height: u64, pixels: Vec<ui.Color> }
+    Text { columns: u64, rows: u64, cells: Vec<TextCell> }
+}
+
+/// The guest's screen, drawn from the model.
+pub fn screen(view: emo8067.debug.panels.ScreenView) -> Screen {
+    match view.graphics {
+        .Some(graphics) => {
+            let pixels: Vec<ui.Color> = []
+            let i: u64 = 0
+            while i < graphics.pixels.len() {
+                pixels.push(emo8067.gui.theme.pixel(graphics.pixels[i]))
+                i += 1u64
+            }
+            .Graphics { width: graphics.width, height: graphics.height, pixels: pixels }
+        }
+        .None => .Text {
+            columns: view.columns
+            rows: view.rows
+            cells: text_cells(view)
+        }
+    }
+}
+
+/// The text page's cells, as the panel draws them.
+pub fn text_cells(view: emo8067.debug.panels.ScreenView) -> Vec<TextCell> {
+    let cells: Vec<TextCell> = []
+    let i: u64 = 0
+    while i < view.cells.len() {
+        let cell = view.cells[i]
+        let colour = emo8067.gui.theme.guest(cell.foreground(), cell.background())
+        let cursor = match view.cursor {
+            .Some(c) => c.row * view.columns + c.column == i
+            .None => false
+        }
+        cells.push(TextCell {
+            character: cell.character
+            foreground: colour.0
+            background: colour.1
+            cursor: cursor
+        })
+        i += 1u64
+    }
+    cells
+}
+
+/// The framebuffer as straight-alpha sRGB RGBA8 bytes, ready for an image upload.
+pub fn screen_rgba(view: emo8067.debug.panels.ScreenView) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match view.graphics {
+        .Some(graphics) => {
+            let i: u64 = 0
+            while i < graphics.pixels.len() {
+                let index = graphics.pixels[i]
+                let (red, green, blue) = emo8067.core.VGA_DAC[index.to_u64()]
+                out.push(red)
+                out.push(green)
+                out.push(blue)
+                out.push(255u8)
+                i += 1u64
+            }
+        }
+        .None => {}
+    }
+    out
+}
+
 priv fn hex4(value: u16) -> str {
     std.text.fmt_hex_u64_upper(value.to_u64(), 4)
 }
@@ -579,6 +658,47 @@ priv fn console_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.
     })
 }
 
+/// The guest's own screen: the text page in the page's own colours, or the
+/// framebuffer as the image it is, one guest pixel to a point.
+priv fn guest_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("guest-screen", ui.Box { w: .Fill, h: .Fixed(220.0), gap: 2.0 }, |mut v| {
+        section(mut v, "guest screen", emo8067.gui.theme.accent())
+        match screen(app_ref.panels.screen) {
+            .Graphics { width, height, .. } => {
+                v.image("guest-framebuffer", ui.Size { w: width.to_f32(), h: height.to_f32() }, app_ref.screen_image)
+            }
+            .Text { columns: cols, rows: total_rows, cells } => {
+                let columns = if cols > 0u64 { cols } else { 1u64 }
+                let total = cells.len()
+                let row: u64 = 0
+                while row < total_rows {
+                    v.row_ix(row, ui.Box { gap: 0.0 }, |mut v| {
+                        let col: u64 = 0
+                        while col < columns {
+                            let index = row * columns + col
+                            if index >= total {
+                                break
+                            }
+                            let cell = cells[index]
+                            let (fore, back) = if cell.cursor {
+                                (cell.background, cell.foreground)
+                            } else {
+                                (cell.foreground, cell.background)
+                            }
+                            let style = v.style(ui.Style { color: .Some(fore), bg: .Some(back) })
+                            let glyph = std.text.from_scalar(cell.character.to_u32())
+                            v.label_styled(glyph, style)
+                            col += 1u64
+                        }
+                    })
+                    row += 1u64
+                }
+            }
+        }
+    })
+}
+
 /// Key bindings for the window: the debugger's function keys and letters, and
 /// the guest's printable and named keys. A focused field consumes its keys
 /// before these bindings, so text fields keep what is typed into them.
@@ -629,6 +749,9 @@ pub fn draw(app: emo8067.gui.app.App, mut v: ui.View<emo8067.gui.app.Msg>) {
                 flags_panel(mut v, app_ref)
             })
             v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, |mut v| {
+                if app_ref.screen_open {
+                    guest_panel(mut v, app_ref)
+                }
                 disassembly_panel(mut v, app_ref)
                 source_panel(mut v, app_ref)
             })
