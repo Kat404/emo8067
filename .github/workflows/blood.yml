@@ -174,7 +174,7 @@ jobs:
             cpu: generic
           # Blood publishes macOS arm64; Windows x86-64 is experimental in
           # Blood and is not a gate (maintainer decision, 2026-12-28).
-          - os: macos-latest
+          - os: macos-15
             cpu: apple-m1
     env:
       BLOOD_CPU: ${{ matrix.cpu }}
