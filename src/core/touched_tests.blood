@@ -1,0 +1,801 @@
+namespace emo8067.core
+
+const TCH_CODE: u16 = 0x1000
+const TCH_DATA: u16 = 0x4000
+const TCH_EXTRA: u16 = 0x5000
+const TCH_STACK: u16 = 0x3000
+const TCH_CODE_AT: u32 = 0x10000
+
+const TCH_ALL_WORDS: [Reg16; 8] = [
+    .Ax, .Cx, .Dx, .Bx, .Sp, .Bp, .Si, .Di,
+]
+
+const TCH_ALL_SEGS: [Seg; 4] = [.Es, .Cs, .Ss, .Ds]
+
+@derive(Copy, Eq)
+priv enum TchPre {
+    None
+    MoveDestination
+    SmallDividend
+}
+
+priv struct Effect {
+    name: str
+    code: Vec<u8>
+    row: Option<str>
+    regs: Vec<(Reg16, u16)>
+    segs: Vec<(Seg, u16)>
+    mem: Vec<(u16, u16, Vec<u8>)>
+    ip: Option<u16>
+    pre: TchPre
+}
+
+priv fn tch_effects() -> Vec<Effect> {
+    [
+    Effect {
+        name: "XCHG AX,AX (NOP)"
+        code: [0x90]
+        row: .None
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "ADD AL,i8"
+        code: [0x04, 0x01]
+        row: .Some("ADD")
+        regs: [(.Ax, 0x1112)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "ADD r/m8,r8"
+        code: [0x00, 0xD8]
+        row: .Some("ADD")
+        regs: [(.Ax, 0x1155)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "ADD r/m16,r16"
+        code: [0x01, 0xD8]
+        row: .Some("ADD")
+        regs: [(.Ax, 0x5555)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "ADD r8,r/m8"
+        code: [0x02, 0xD8]
+        row: .Some("ADD")
+        regs: [(.Bx, 0x4455)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV r/m8,r8"
+        code: [0x88, 0xD8]
+        row: .Some("MOV")
+        regs: [(.Ax, 0x1144)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV r/m16,r16"
+        code: [0x89, 0xD8]
+        row: .Some("MOV")
+        regs: [(.Ax, 0x4444)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV r8,r/m8"
+        code: [0x8A, 0xD8]
+        row: .Some("MOV")
+        regs: [(.Bx, 0x4411)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV r16,r/m16"
+        code: [0x8B, 0xD8]
+        row: .Some("MOV")
+        regs: [(.Bx, 0x1111)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV AL,m8"
+        code: [0xA0, 0x34, 0x01]
+        row: .Some("MOV")
+        regs: [(.Ax, 0x1134)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV m8,AL"
+        code: [0xA2, 0x34, 0x01]
+        row: .Some("MOV")
+        regs: []
+        segs: []
+        mem: [(TCH_DATA, 0x0134, [0x11])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV m16,AX"
+        code: [0xA3, 0x34, 0x01]
+        row: .Some("MOV")
+        regs: []
+        segs: []
+        mem: [(TCH_DATA, 0x0134, [0x11, 0x11])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV r/m16,sreg"
+        code: [0x8C, 0x1E, 0x34, 0x01]
+        row: .Some("MOV")
+        regs: []
+        segs: []
+        mem: [(TCH_DATA, 0x0134, [0x00, 0x40])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOV sreg,r/m16"
+        code: [0x8E, 0x1E, 0x34, 0x01]
+        row: .Some("MOV")
+        regs: []
+        segs: [(.Ds, 0x3534)]
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "LEA r16,r/m16"
+        code: [0x8D, 0x06, 0x34, 0x01]
+        row: .Some("LEA")
+        regs: [(.Ax, 0x0134)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "XCHG AX,CX"
+        code: [0x91]
+        row: .None
+        regs: [(.Ax, 0x2222), (.Cx, 0x1111)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "XCHG r/m8,r8"
+        code: [0x86, 0xD8]
+        row: .None
+        regs: [(.Ax, 0x1144), (.Bx, 0x4411)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "INC AX"
+        code: [0x40]
+        row: .Some("INC")
+        regs: [(.Ax, 0x1112)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "DEC AX"
+        code: [0x48]
+        row: .Some("DEC")
+        regs: [(.Ax, 0x1110)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "TEST r/m8,r8"
+        code: [0x84, 0xD8]
+        row: .Some("TEST")
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "CMP r/m8,r8"
+        code: [0x38, 0xD8]
+        row: .Some("CMP")
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "SHL r/m8,1"
+        code: [0xD0, 0xE0]
+        row: .Some("SHL")
+        regs: [(.Ax, 0x1122)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "NOT r/m8"
+        code: [0xF6, 0xD0]
+        row: .None
+        regs: [(.Ax, 0x11EE)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "NEG r/m8"
+        code: [0xF6, 0xD8]
+        row: .Some("NEG")
+        regs: [(.Ax, 0x11EF)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MUL r/m8"
+        code: [0xF6, 0xE0]
+        row: .Some("MUL")
+        regs: [(.Ax, 0x0121)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "DIV r/m8"
+        code: [0xF6, 0xF0]
+        row: .Some("DIV")
+        regs: [(.Ax, 0x0001)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .SmallDividend
+    },
+    Effect {
+        name: "CLC"
+        code: [0xF8]
+        row: .Some("CLC")
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "STD"
+        code: [0xFD]
+        row: .Some("STD")
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "AAM i8"
+        code: [0xD4, 0x0A]
+        row: .Some("AAM")
+        regs: [(.Ax, 0x0107)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "AAD i8"
+        code: [0xD5, 0x0A]
+        row: .Some("AAD")
+        regs: [(.Ax, 0x00BB)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "XLAT"
+        code: [0xD7]
+        row: .None
+        regs: [(.Ax, 0x1155)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "MOVSB"
+        code: [0xA4]
+        row: .None
+        regs: [(.Si, 0x0601), (.Di, 0x0702)]
+        segs: []
+        mem: [(TCH_EXTRA, 0x0701, [0x00])]
+        ip: .None
+        pre: .MoveDestination
+    },
+    Effect {
+        name: "STOSB"
+        code: [0xAA]
+        row: .None
+        regs: [(.Di, 0x0701)]
+        segs: []
+        mem: [(TCH_EXTRA, 0x0700, [0x11])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "LODSB"
+        code: [0xAC]
+        row: .None
+        regs: [(.Si, 0x0601), (.Ax, 0x1100)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "SCASB"
+        code: [0xAE]
+        row: .Some("SCAS")
+        regs: [(.Di, 0x0701)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "CMPSB"
+        code: [0xA6]
+        row: .Some("CMPS")
+        regs: [(.Si, 0x0601), (.Di, 0x0701)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "IN AL,i8"
+        code: [0xE4, 0x60]
+        row: .None
+        regs: [(.Ax, 0x11FF)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "OUT i8,AL"
+        code: [0xE6, 0x60]
+        row: .None
+        regs: []
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "LES r16,r/m16"
+        code: [0xC4, 0x06, 0x34, 0x01]
+        row: .Some("LEA")
+        regs: [(.Ax, 0x3534)]
+        segs: [(.Es, 0x3736)]
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "LDS r16,r/m16"
+        code: [0xC5, 0x06, 0x34, 0x01]
+        row: .Some("LDS")
+        regs: [(.Ax, 0x3534)]
+        segs: [(.Ds, 0x3736)]
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "JMP near"
+        code: [0xE9, 0x00, 0x00]
+        row: .Some("JMP")
+        regs: []
+        segs: []
+        mem: []
+        ip: .Some(0x0003)
+        pre: .None
+    }
+    ]
+}
+
+
+priv fn tch_flag_dependent() -> Vec<Effect> {
+    [
+    Effect {
+        name: "ADC r/m8,r8"
+        code: [0x10, 0xD8]
+        row: .Some("ADC")
+        regs: [(.Ax, 0x1156)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "SBB r/m8,r8"
+        code: [0x18, 0xD8]
+        row: .Some("SBB")
+        regs: [(.Ax, 0x11CC)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "RCL r/m8,1"
+        code: [0xD0, 0xD0]
+        row: .Some("RCL")
+        regs: [(.Ax, 0x1123)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "RCR r/m8,1"
+        code: [0xD0, 0xD8]
+        row: .Some("RCR")
+        regs: [(.Ax, 0x1188)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "DAA"
+        code: [0x27]
+        row: .Some("DAA")
+        regs: [(.Ax, 0x1177)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "AAA"
+        code: [0x37]
+        row: .Some("AAA")
+        regs: [(.Ax, 0x1207)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "LAHF"
+        code: [0x9F]
+        row: .Some("LAHF")
+        regs: [(.Ax, 0xD711)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    }
+    ]
+}
+
+
+priv fn tch_stack_moving() -> Vec<Effect> {
+    [
+    Effect {
+        name: "PUSH AX"
+        code: [0x50]
+        row: .None
+        regs: [(.Sp, 0x00FE)]
+        segs: []
+        mem: [(TCH_STACK, 0x00FE, [0x11, 0x11])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "POP AX"
+        code: [0x58]
+        row: .None
+        regs: [(.Ax, 0x0100), (.Sp, 0x0102)]
+        segs: []
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "PUSH ES"
+        code: [0x06]
+        row: .None
+        regs: [(.Sp, 0x00FE)]
+        segs: []
+        mem: [(TCH_STACK, 0x00FE, [0x00, 0x50])]
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "POP ES"
+        code: [0x07]
+        row: .None
+        regs: [(.Sp, 0x0102)]
+        segs: [(.Es, 0x0100)]
+        mem: []
+        ip: .None
+        pre: .None
+    },
+    Effect {
+        name: "CALL near"
+        code: [0xE8, 0x00, 0x00]
+        row: .Some("CALL")
+        regs: [(.Sp, 0x00FE)]
+        segs: []
+        mem: [(TCH_STACK, 0x00FE, [0x03, 0x00])]
+        ip: .Some(0x0003)
+        pre: .None
+    }
+    ]
+}
+
+
+priv fn tch_machine(code: [u8]) -> Cpu {
+    let c = Cpu.new()
+    let p = 0u32
+    while p < ADDR_SPACE.to_u32() {
+        c.mem.write_u8((p >> 4u32).to_u16(), (p & 0x0Fu32).to_u16(), (p & 0xFFu32).to_u8())
+        p += 1u32
+    }
+    c.regs.set_word(.Ax, 0x1111)
+    c.regs.set_word(.Cx, 0x2222)
+    c.regs.set_word(.Dx, 0x3333)
+    c.regs.set_word(.Bx, 0x4444)
+    c.regs.set_word(.Sp, 0x0100)
+    c.regs.set_word(.Bp, 0x0500)
+    c.regs.set_word(.Si, 0x0600)
+    c.regs.set_word(.Di, 0x0700)
+    c.regs.set_segment(.Cs, TCH_CODE)
+    c.regs.set_segment(.Ds, TCH_DATA)
+    c.regs.set_segment(.Es, TCH_EXTRA)
+    c.regs.set_segment(.Ss, TCH_STACK)
+    assert c.mem.load_at(TCH_CODE_AT, code).is_ok()
+    c
+}
+
+priv fn tch_apply_pre(kind: TchPre, mut c: Cpu) {
+    match kind {
+        .None => {}
+        .MoveDestination => c.regs.set_word(.Di, 0x0701)
+        .SmallDividend => c.regs.set_word(.Ax, 0x0011)
+    }
+}
+
+priv fn tch_writable_flags(guide: str, name: str) -> u16 {
+    let rows = hw_rows_of(guide.lines(), name)
+    assert rows.len() == 1u64
+    let marks = rows[0].marks
+    let mask = 0u16
+    let i = 0u64
+    while i < 9u64 {
+        if marks[i] != .Unchanged {
+            mask |= HW_COLUMNS[i]
+        }
+        i += 1u64
+    }
+    mask
+}
+
+priv fn tch_has_word(regs: [(Reg16, u16)], want: Reg16) -> bool {
+    let i = 0u64
+    while i < regs.len() {
+        if regs[i].0 == want { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn tch_has_seg(segs: [(Seg, u16)], want: Seg) -> bool {
+    let i = 0u64
+    while i < segs.len() {
+        if segs[i].0 == want { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn tch_seed(mut c: Cpu, set: bool) {
+    let status: [u16; 6] = [CF, PF, AF, ZF, SF, OF]
+    let i = 0u64
+    while i < 6u64 {
+        c.regs.flags.set(status[i], set)
+        i += 1u64
+    }
+    c.regs.flags.set(DF, false)
+    c.regs.flags.set(IF, false)
+    c.regs.flags.set(TF, false)
+}
+
+priv fn tch_check(e: Effect, mut c: Cpu, guide: str) {
+    tch_apply_pre(e.pre, mut c)
+    let before_words = c.regs.words
+    let before_segs = c.regs.segments
+    let before_flags = c.regs.flags.bits
+    let before_mem = std.slice.to_vec(c.mem.slice(0, ADDR_SPACE))
+
+    let info = match c.step() {
+        .Ok(i) => i
+        .Err(_) => {
+            assert false
+            StepInfo { at: 0, opcode: 0, next_ip: 0 }
+        }
+    }
+
+    let i = 0u64
+    while i < e.regs.len() {
+        let (reg, value) = e.regs[i]
+        assert c.regs.word(reg) == value
+        i += 1u64
+    }
+    let r = 0u64
+    while r < 8u64 {
+        let reg = TCH_ALL_WORDS[r]
+        if !tch_has_word(e.regs, reg) {
+            assert c.regs.words[r] == before_words[r]
+        }
+        r += 1u64
+    }
+    let s = 0u64
+    while s < e.segs.len() {
+        let (seg, value) = e.segs[s]
+        assert c.regs.segment(seg) == value
+        s += 1u64
+    }
+    let s = 0u64
+    while s < 4u64 {
+        let seg = TCH_ALL_SEGS[s]
+        if !tch_has_seg(e.segs, seg) {
+            assert c.regs.segments[s] == before_segs[s]
+        }
+        s += 1u64
+    }
+    let m = 0u64
+    while m < e.mem.len() {
+        let (segment, offset, bytes) = e.mem[m]
+        let bi = 0u64
+        while bi < bytes.len() {
+            let at = Memory.physical(segment, offset.wrapping_add(bi.to_u16()))
+            let got = c.mem.slice(at, 1u64)[0]
+            assert got == bytes[bi]
+            bi += 1u64
+        }
+        m += 1u64
+    }
+    let after_mem = c.mem.slice(0, ADDR_SPACE)
+    let p = 0u64
+    while p < ADDR_SPACE {
+        if before_mem[p] != after_mem[p] {
+            let declared = false
+            let m2 = 0u64
+            while m2 < e.mem.len() {
+                let (segment, offset, bytes) = e.mem[m2]
+                let start = Memory.physical(segment, offset).to_u64()
+                let end = start + bytes.len()
+                if p >= start && p < end {
+                    declared = true
+                }
+                m2 += 1u64
+            }
+            assert declared
+        }
+        p += 1u64
+    }
+    let allowed = match e.row {
+        .Some(name) => tch_writable_flags(guide, name)
+        .None => 0u16
+    }
+    assert (before_flags & (~allowed)) == (c.regs.flags.bits & (~allowed))
+    match e.ip {
+        .Some(ip) => assert info.next_ip == ip
+        .None => {}
+    }
+}
+
+test "touched: an instruction touches only what it is documented to touch" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        assert tch_effects().len() >= 40u64
+        for e in tch_effects() {
+            let set = true
+            while true {
+                let c = tch_machine(e.code)
+                tch_seed(mut c, set)
+                tch_check(e, mut c, guide)
+                if !set { break }
+                set = false
+            }
+        }
+    }
+}
+
+test "touched: an instruction whose result depends on a flag touches only what it should" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        for e in tch_flag_dependent() {
+            let c = tch_machine(e.code)
+            tch_seed(mut c, true)
+            tch_check(e, mut c, guide)
+        }
+    }
+}
+
+test "touched: an instruction that moves the stack touches only what it should" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        for e in tch_stack_moving() {
+            let c = tch_machine(e.code)
+            tch_seed(mut c, true)
+            tch_check(e, mut c, guide)
+        }
+    }
+}
+
+test "touched: the forms the 8086 does not have are refused" {
+    let c = tch_machine([0x8D, 0xC3])
+    assert c.step().is_err()
+    let c = tch_machine([0xC4, 0xC3])
+    assert c.step().is_err()
+    let c = tch_machine([0xC5, 0xC3])
+    assert c.step().is_err()
+}
+
+test "touched: the segment moves run on the 8086 the way the chip runs them" {
+    let c = tch_machine([0x8C, 0xDF])
+    c.regs.set_segment(.Ds, 0x1234)
+    assert c.step().is_ok()
+    assert c.regs.word(.Di) == 0x1234
+
+    let c = tch_machine([0x8E, 0x06, 0x34, 0x01])
+    c.mem.write_u8(TCH_DATA, 0x0134, 0x78)
+    c.mem.write_u8(TCH_DATA, 0x0135, 0x56)
+    assert c.step().is_ok()
+    assert c.regs.segment(.Es) == 0x5678
+}

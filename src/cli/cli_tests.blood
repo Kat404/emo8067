@@ -52,3 +52,65 @@ test "cli runs asm program and reports exit codes" {
         assert dispatch(wait_args[0..4]) == .Ok(3u8)
     }
 }
+
+test "cli: exit codes cover spinning halted failed and a bad option" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-codes")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let spin = std.path.join(dir.path(), "spin.asm")
+        std.sys.write_text(spin, "org 100h\nagain:\njmp again\n")?
+        let spin_args: [str; 4] = ["run", spin, "--max", "10"]
+        assert dispatch(spin_args[0..4]) == .Ok(0u8)
+
+        let halted = std.path.join(dir.path(), "halted.asm")
+        std.sys.write_text(halted, "org 100h\nmov ax, 1234h\nhlt\n")?
+        let halted_args: [str; 2] = ["run", halted]
+        assert dispatch(halted_args[0..2]) == .Ok(0u8)
+
+        let failed = std.path.join(dir.path(), "failed.asm")
+        std.sys.write_text(failed, "org 100h\nmov ax, 1111h\nint 21h\nhlt\n")?
+        let failed_args: [str; 2] = ["run", failed]
+        assert dispatch(failed_args[0..2]) == .Ok(1u8)
+
+        let bad_args: [str; 3] = ["run", "--no-such-option", "/nonexistent.asm"]
+        assert dispatch(bad_args[0..3]).is_err()
+    }
+}
+
+test "cli: help text names the exit codes and the device socket" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let help_args: [str; 1] = ["--help"]
+            assert dispatch(help_args[0..1]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "EXIT CODES:")
+            assert std.text.contains(out, "2  the command line is wrong")
+            assert std.text.contains(out, "--device-socket")
+        }
+    }
+}
+
+test "cli: device socket path binds and serves a halted program" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-socket")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let source = std.path.join(dir.path(), "program.asm")
+        std.sys.write_text(source, "org 100h\nhlt\n")?
+        let socket = std.path.join(dir.path(), "bus.sock")
+        let args: [str; 4] = ["run", source, "--device-socket", socket.clone()]
+        assert dispatch(args[0..4]) == .Ok(0u8)
+        assert (std.sys.Fs.exists(socket) ?? false)
+    }
+}

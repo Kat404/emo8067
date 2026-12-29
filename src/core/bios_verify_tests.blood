@@ -1,0 +1,318 @@
+namespace emo8067.core
+
+const BV_HANDLER: u16 = 0x2000
+const BV_VIDEO: u16 = 0xB800
+const BV_CURSORS: u16 = 0x0050
+
+priv fn bv_guest_columns(value: u16) -> [u8; 19] {
+    [
+        0x31, 0xC0,
+        0x8E, 0xD8,
+        0xC7, 0x06, 0x4A, 0x04,
+        (value & 0x00FFu16).to_u8(),
+        (value >> 8u16).to_u8(),
+        0xB8, 0x58, 0x09,
+        0xB9, 0x01, 0x00,
+        0xCD, 0x10,
+        0xF4,
+    ]
+}
+
+test "bios verifier: s1 the int pushes the frame clears tf and if and vectors through the table" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u16(0x0000, 0x0040, 0x0300)
+    c.mem.write_u16(0x0000, 0x0042, BV_HANDLER)
+    c.regs.set_word(.Sp, 0x0100)
+    c.regs.flags.set(TF, true)
+    c.regs.flags.set(IF, true)
+    let before = c.regs.flags.bits
+    let _ = bios_test_step(mut c)
+    assert c.regs.word(.Sp) == 0x00FA
+    assert c.mem.read_u16(0x1000, 0x00FE) == (before | UNDEFINED)
+    assert c.mem.read_u16(0x1000, 0x00FC) == 0x1000
+    assert c.mem.read_u16(0x1000, 0x00FA) == 0x0002
+    assert c.regs.segment(.Cs) == BV_HANDLER
+    assert c.regs.ip == 0x0300
+    assert !c.regs.flags.get(TF)
+    assert !c.regs.flags.get(IF)
+    assert c.stop_reason == StopReason.Interrupt(0x10)
+}
+
+test "bios verifier: s1 a machine whose vector table points elsewhere runs what is there" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u16(0x0000, 0x0040, 0x0100)
+    c.mem.write_u16(0x0000, 0x0042, BV_HANDLER)
+    c.mem.write_u8(BV_HANDLER, 0x0100, 0xB8)
+    c.mem.write_u8(BV_HANDLER, 0x0101, 0x34)
+    c.mem.write_u8(BV_HANDLER, 0x0102, 0x12)
+    c.regs.set_byte(.Ah, 0x0E)
+    c.regs.set_byte(.Al, 0x58)
+    let _ = bios_test_step(mut c)
+    assert c.regs.segment(.Cs) == BV_HANDLER
+    let _ = bios_test_step(mut c)
+    assert c.regs.word(.Ax) == 0x1234
+    assert bios_test_character(c, 0u16, 0u16) == 0
+}
+
+test "bios verifier: s1 every other vector is untouched" {
+    let c = bios_test_machine([0xCD, 0x21])
+    let _ = bios_test_step(mut c)
+    assert c.stop_reason == StopReason.Interrupt(0x21)
+    assert c.regs.segment(.Cs) == 0x0000
+    assert c.regs.ip == 0x0000
+
+    let c = bios_test_machine([
+        0xB8, 0x0C, 0x00,
+        0xCD, 0x10,
+        0xBB, 0x34, 0x12,
+        0xF4,
+    ])
+    bios_test_run(mut c)
+    assert c.regs.word(.Bx) == 0x1234
+    assert bios_test_character(c, 0u16, 0u16) == 0
+}
+
+test "bios verifier: s2 write string with attributes writes both bytes of every cell" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u8(0x1000, 0x0200, 0x61)
+    c.mem.write_u8(0x1000, 0x0201, 0x1E)
+    c.mem.write_u8(0x1000, 0x0202, 0x62)
+    c.mem.write_u8(0x1000, 0x0203, 0x4F)
+    c.regs.set_byte(.Ah, 0x13)
+    c.regs.set_byte(.Al, 0x02)
+    c.regs.set_byte(.Bh, 0)
+    c.regs.set_byte(.Bl, 0x07)
+    c.regs.set_word(.Cx, 2)
+    c.regs.set_byte(.Dl, 10)
+    c.regs.set_byte(.Dh, 3)
+    c.regs.set_word(.Bp, 0x0200)
+    bios_test_run(mut c)
+
+    let index = 3u16 * 80u16 + 10u16
+    assert bios_test_character(c, 0u16, index) == 0x61
+    assert bios_test_attribute(c, 0u16, index) == 0x1E
+    assert bios_test_character(c, 0u16, index + 1u16) == 0x62
+    assert bios_test_attribute(c, 0u16, index + 1u16) == 0x4F
+    assert bios_test_character(c, 0u16, index + 2u16) == 0
+    assert bios_test_cursor(c, 0u8) == (0u8, 0u8)
+}
+
+test "bios verifier: s7 scroll up moves every cell of the window" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    let row = 0u16
+    while row < 3u16 {
+        let column = 0u16
+        while column < 80u16 {
+            let offset = ((row * 80u16 + column) * 2u16)
+            c.mem.write_u8(BV_VIDEO, offset, (0x41u16 + row + column).to_u8())
+            c.mem.write_u8(BV_VIDEO, offset + 1u16, 0x1E)
+            column += 1u16
+        }
+        row += 1u16
+    }
+    c.regs.set_byte(.Ah, 0x06)
+    c.regs.set_byte(.Al, 1)
+    c.regs.set_byte(.Bh, 0x1E)
+    c.regs.set_byte(.Ch, 0)
+    c.regs.set_byte(.Cl, 0)
+    c.regs.set_byte(.Dh, 2)
+    c.regs.set_byte(.Dl, 79)
+    bios_test_run(mut c)
+
+    let column = 0u16
+    while column < 80u16 {
+        assert bios_test_character(c, 0u16, column) == (0x42u16 + column).to_u8()
+        assert bios_test_character(c, 0u16, 80u16 + column) == (0x43u16 + column).to_u8()
+        column += 1u16
+    }
+    let column = 0u16
+    while column < 80u16 {
+        assert bios_test_character(c, 0u16, 160u16 + column) == 0x20
+        assert bios_test_attribute(c, 0u16, 160u16 + column) == 0x1E
+        column += 1u16
+    }
+}
+
+test "bios verifier: s7 scroll down moves every cell of the window" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    let row = 0u16
+    while row < 3u16 {
+        let column = 0u16
+        while column < 80u16 {
+            let offset = ((row * 80u16 + column) * 2u16)
+            c.mem.write_u8(BV_VIDEO, offset, (0x41u16 + row + column).to_u8())
+            column += 1u16
+        }
+        row += 1u16
+    }
+    c.regs.set_byte(.Ah, 0x07)
+    c.regs.set_byte(.Al, 1)
+    c.regs.set_byte(.Bh, 0x1E)
+    c.regs.set_byte(.Ch, 0)
+    c.regs.set_byte(.Cl, 0)
+    c.regs.set_byte(.Dh, 2)
+    c.regs.set_byte(.Dl, 79)
+    bios_test_run(mut c)
+
+    let column = 0u16
+    while column < 80u16 {
+        assert bios_test_character(c, 0u16, 80u16 + column) == (0x41u16 + column).to_u8()
+        column += 1u16
+    }
+    assert bios_test_character(c, 0u16, 0u16) == 0x20
+
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u8(BV_VIDEO, 0x0000, 0x5A)
+    c.regs.set_byte(.Ah, 0x06)
+    c.regs.set_byte(.Al, 0)
+    c.regs.set_byte(.Bh, 0x1E)
+    c.regs.set_byte(.Ch, 0)
+    c.regs.set_byte(.Cl, 0)
+    c.regs.set_byte(.Dh, 2)
+    c.regs.set_byte(.Dl, 79)
+    bios_test_run(mut c)
+    assert bios_test_character(c, 0u16, 0u16) == 0x20
+    assert bios_test_attribute(c, 0u16, 0u16) == 0x1E
+}
+
+test "bios verifier: s11 the service returns the way a handler returns" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.regs.set_word(.Sp, 0x0100)
+    c.regs.flags.set(IF, true)
+    let sp = c.regs.word(.Sp)
+    let flags_before = c.regs.flags.bits
+    let _ = bios_test_step(mut c)
+    assert c.regs.segment(.Cs) == 0xF400
+    assert c.regs.ip == 0x0190
+    assert c.call_depth == 1
+    let _ = bios_test_step(mut c)
+    assert c.regs.word(.Sp) == sp
+    assert c.regs.flags.bits == flags_before
+    assert c.regs.ip == 0x0002
+    assert c.regs.segment(.Cs) == 0x1000
+    assert c.call_depth == 0
+}
+
+test "bios verifier: finding the guests column count must not panic the emulator" {
+    let code = bv_guest_columns(0xFFFF)
+    let c = bios_test_machine(code)
+    bios_test_run(mut c)
+    assert bios_test_character(c, 0u16, 0u16) == 0x58
+}
+
+test "bios verifier: finding two hundred and fifty six columns must not panic the teletype" {
+    let c = bios_test_machine([
+        0x31, 0xC0,
+        0x8E, 0xD8,
+        0xC7, 0x06, 0x4A, 0x04, 0x00, 0x01,
+        0xB4, 0x02,
+        0xB6, 0x00,
+        0xB2, 0xFF,
+        0xCD, 0x10,
+        0xB4, 0x0E,
+        0xB0, 0x58,
+        0xCD, 0x10,
+        0xF4,
+    ])
+    bios_test_run(mut c)
+    assert bios_test_character(c, 0u16, 255u16) == 0x58
+}
+
+test "bios verifier: finding two hundred and fifty six rows must not panic the teletype" {
+    let c = bios_test_machine([
+        0x31, 0xC0,
+        0x8E, 0xD8,
+        0xC7, 0x06, 0x84, 0x04, 0xFF, 0x00,
+        0xB4, 0x02,
+        0xB6, 0xFF,
+        0xB2, 0x4F,
+        0xCD, 0x10,
+        0xB4, 0x0E,
+        0xB0, 0x58,
+        0xCD, 0x10,
+        0xF4,
+    ])
+    bios_test_run(mut c)
+    assert c.stop_reason == StopReason.Halted
+}
+
+test "bios verifier: a machine with no geometry has no page to write on and does not fault" {
+    let c = bios_test_machine([
+        0x31, 0xC0,
+        0x8E, 0xD8,
+        0xC7, 0x06, 0x4A, 0x04, 0x00, 0x00,
+        0xB4, 0x0E,
+        0xB0, 0x58,
+        0xCD, 0x10,
+        0xF4,
+    ])
+    bios_test_run(mut c)
+    assert bios_test_character(c, 0u16, 0u16) == 0
+    assert c.stop_reason == StopReason.Halted
+}
+
+test "bios verifier: the no geometry case never reaches the service" {
+    let c = Cpu.new()
+    c.mem.write_u16(0x0000, 0x0040, 0)
+    c.mem.write_u16(0x0000, 0x0042, 0)
+    assert c.mem.load_at(0x10000, [0xCD, 0x10, 0xF4]).is_ok()
+    c.regs.set_segment(.Cs, 0x1000)
+    c.regs.set_byte(.Ah, 0x0E)
+    c.regs.set_byte(.Al, 0x58)
+    assert c.step().is_ok()
+    assert c.regs.segment(.Cs) == 0x0000
+    assert c.regs.ip == 0x0000
+}
+
+test "bios verifier: s3 a service is a function of the memory and the registers" {
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u16(0x0040, BV_CURSORS + 6u16, (11u16 << 8u16) | 17u16)
+    c.regs.set_byte(.Ah, 0x03)
+    c.regs.set_byte(.Bh, 3)
+    bios_test_run(mut c)
+    assert c.regs.byte(.Dh) == 11
+    assert c.regs.byte(.Dl) == 17
+
+    let c = bios_test_machine([0xCD, 0x10, 0xF4])
+    c.mem.write_u16(0x0040, BV_CURSORS + 6u16, (2u16 << 8u16) | 3u16)
+    c.regs.set_byte(.Ah, 0x03)
+    c.regs.set_byte(.Bh, 3)
+    bios_test_run(mut c)
+    assert c.regs.byte(.Dh) == 2
+    assert c.regs.byte(.Dl) == 3
+}
+
+priv fn bv_section(oracle: str, wanted: str) -> str {
+    let out = ""
+    let in_section = false
+    for raw in oracle.lines() {
+        let line = raw.trim()
+        if line.starts_with("op ") {
+            in_section = line[3..].trim() == wanted
+        }
+        if in_section {
+            out.push("${raw}\n")
+        }
+    }
+    out
+}
+
+test "bios oracle: every int capture of the oracle matches the chip" {
+    provide { std.sys.Host } {
+        let oracle = hw_read("odd/research/capture_oracle.txt")?
+        let section = bv_section(oracle, "CD")
+        assert section.len() > 0u64
+        let report = hw_parse_and_run(section, "")
+        assert report.cases >= 5u64
+        assert report.failures.len() == 0u64
+    }
+}
+
+test "bios oracle: the four video vector captures of the full oracle match the chip" {
+    provide { std.sys.Host } {
+        let full = "op CD\n  mask 0FD5\n  rows INT\n  case\n    bytes CD 10\n    regs ax=0973 cx=0000 dx=61CD bx=E50F sp=0000 bp=49F0 si=2F7D di=DDEC cs=4360 ds=B6DB es=2B65 ss=5476 ip=9171\n    flags F8D3\n    mem 00040=91 00041=5C 00042=3C 00043=75 4C771=CD 4C772=10 4C773=90 4C774=90 4C775=90\n    finalmem 00040=91 00041=5C 00042=3C 00043=75 4C771=CD 4C772=10 4C773=90 4C774=90 4C775=90 6475A=73 6475B=91 6475C=60 6475D=43 6475E=D3 6475F=F8\n    final flags=F8D3 sp=FFFA cs=753C ip=5C91\n  case\n    bytes CD 10\n    regs ax=0000 cx=CC52 dx=3715 bx=DEB7 sp=5802 bp=4E70 si=67F5 di=C5F7 cs=A671 ds=350E es=CF8F ss=0B27 ip=D7F6\n    flags F846\n    mem 00040=F4 00041=FB 00042=D6 00043=6A B3F06=CD B3F07=10 B3F08=90 B3F09=90 B3F0A=90 B3F0B=90\n    finalmem 00040=F4 00041=FB 00042=D6 00043=6A 10A6C=F8 10A6D=D7 10A6E=71 10A6F=A6 10A70=46 10A71=F8 B3F06=CD B3F07=10 B3F08=90 B3F09=90 B3F0A=90 B3F0B=90\n    final flags=F846 sp=57FC cs=6AD6 ip=FBF4\n  case\n    bytes CD 10\n    regs ax=E200 cx=2E1E dx=CBEE bx=1C2F sp=445D bp=141F si=B4E8 di=9BD7 cs=ADC7 ds=6AB2 es=7419 ss=3289 ip=80D6\n    flags F482\n    mem 00040=4A 00041=7D 00042=5A 00043=39 B5D46=CD B5D47=10 B5D48=90 B5D49=90 B5D4A=90\n    finalmem 00040=4A 00041=7D 00042=5A 00043=39 36CE7=D8 36CE8=80 36CE9=C7 36CEA=AD 36CEB=82 36CEC=F4 B5D46=CD B5D47=10 B5D48=90 B5D49=90 B5D4A=90\n    final flags=F482 sp=4457 cs=395A ip=7D4A\n  case\n    bytes CD 10\n    regs ax=4B4C cx=89BA dx=0687 bx=277A sp=2D47 bp=0781 si=B849 di=B62A cs=02D4 ds=854D es=B1F3 ss=DEEF ip=7669\n    flags F052\n    mem 00040=FE 00041=9D 00042=30 00043=A4 0A3A9=CD 0A3AA=10 0A3AB=90 0A3AC=90 0A3AD=90\n    finalmem 00040=FE 00041=9D 00042=30 00043=A4 0A3A9=CD 0A3AA=10 0A3AB=90 0A3AC=90 0A3AD=90 E1C31=6B E1C32=76 E1C33=D4 E1C34=02 E1C35=52 E1C36=F0\n    final flags=F052 sp=2D41 cs=A430 ip=9DFE\n"
+        let report = hw_parse_and_run(full, "")
+        assert report.cases == 4u64
+        assert report.failures.len() == 0u64
+    }
+}

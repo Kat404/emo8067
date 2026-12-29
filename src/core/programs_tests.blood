@@ -1,0 +1,553 @@
+namespace emo8067.core
+
+const PG_CODE: u16 = 0x1000
+const PG_DATA: u16 = 0x1000
+const PG_EXTRA: u16 = 0x2000
+
+priv fn pg_machine(code: [u8]) -> Cpu {
+    let c = Cpu.new()
+    assert c.mem.load_at(0x10000, code).is_ok()
+    c.regs.set_segment(.Cs, PG_CODE)
+    c.regs.set_segment(.Ds, PG_DATA)
+    c.regs.set_segment(.Es, PG_EXTRA)
+    c.regs.set_segment(.Ss, PG_CODE)
+    c.regs.set_word(.Sp, 0x0100)
+    c
+}
+
+priv fn pg_run(mut c: Cpu, budget: u64) {
+    let step = 0u64
+    while step < budget {
+        if c.halted {
+            assert step > 0u64
+            return
+        }
+        assert c.step().is_ok()
+        step += 1u64
+    }
+    assert false
+}
+
+priv fn pg_at(mut c: Cpu, segment: u16, offset: u16, bytes: [u8]) {
+    let i = 0u64
+    while i < bytes.len() {
+        c.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), bytes[i])
+        i += 1u64
+    }
+}
+
+test "programs: sums a byte array with an indexed loop" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xB9, 0x08, 0x00,
+        0x31, 0xC0,
+        0x02, 0x04,
+        0x46,
+        0x49,
+        0x75, 0xFA,
+        0xF4,
+    ])
+    let values: [u8; 8] = [10, 20, 30, 40, 50, 60, 5, 6]
+    pg_at(mut c, PG_DATA, 0x0100, values)
+    let sum: u16 = 0
+    let i = 0u64
+    while i < 8u64 {
+        sum += values[i].to_u16()
+        i += 1u64
+    }
+    pg_run(mut c, 1000u64)
+    assert c.regs.word(.Ax) == sum
+    assert c.regs.word(.Si) == 0x0108
+    assert c.regs.word(.Cx) == 0
+}
+
+test "programs: copies a block from ds into es with rep movs" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xBF, 0x00, 0x01,
+        0xB9, 0x10, 0x00,
+        0xFC,
+        0xF3, 0xA4,
+        0xF4,
+    ])
+    let block: [u8; 16] = [
+        0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255,
+    ]
+    pg_at(mut c, PG_DATA, 0x0100, block)
+    let zeros: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    pg_at(mut c, PG_EXTRA, 0x0100, zeros)
+    pg_run(mut c, 1000u64)
+    assert c.regs.word(.Cx) == 0
+    assert c.regs.word(.Si) == 0x0110
+    assert c.regs.word(.Di) == 0x0110
+    let i = 0u64
+    while i < 16u64 {
+        assert c.mem.read_u8(PG_EXTRA, 0x0100u16 + i.to_u16()) == block[i]
+        i += 1u64
+    }
+}
+
+test "programs: multiplies two bytes and leaves the product in ax" {
+    let c = pg_machine([
+        0xA0, 0x00, 0x01,
+        0x8A, 0x1E, 0x01, 0x01,
+        0xF6, 0xE3,
+        0xF4,
+    ])
+    let a = 12u8
+    let b = 13u8
+    pg_at(mut c, PG_DATA, 0x0100, [a, b])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == a.to_u16() * b.to_u16()
+    assert c.regs.byte(.Ah) == 0
+}
+
+test "programs: divides a wide dividend by a word divisor" {
+    let c = pg_machine([
+        0x8B, 0x16, 0x00, 0x01,
+        0x8B, 0x06, 0x02, 0x01,
+        0x8B, 0x0E, 0x04, 0x01,
+        0xF7, 0xF1,
+        0xF4,
+    ])
+    let dividend = 65_536u32
+    let divisor = 100u16
+    c.mem.write_u16(PG_DATA, 0x0100, (dividend >> 16u32).to_u16())
+    c.mem.write_u16(PG_DATA, 0x0102, (dividend & 0xFFFFu32).to_u16())
+    c.mem.write_u16(PG_DATA, 0x0104, divisor)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == (dividend / divisor.to_u32()).to_u16()
+    assert c.regs.word(.Dx) == (dividend % divisor.to_u32()).to_u16()
+}
+
+test "programs: scans es for a byte and stops on the match" {
+    let c = pg_machine([
+        0xBF, 0x00, 0x01,
+        0xB9, 0x10, 0x00,
+        0xB0, 0x5A,
+        0xF2, 0xAE,
+        0xF4,
+    ])
+    let zeros: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    pg_at(mut c, PG_EXTRA, 0x0100, zeros)
+    c.mem.write_u8(PG_EXTRA, 0x0104, 0x5A)
+    let hay: [u8; 16] = [0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A]
+    pg_at(mut c, PG_DATA, 0x0100, hay)
+    pg_run(mut c, 100u64)
+    assert c.regs.flags.get(ZF)
+    assert c.regs.word(.Cx) == 11
+    assert c.regs.word(.Di) == 0x0105
+}
+
+test "programs: calls a subroutine and returns to the instruction after it" {
+    let c = pg_machine([
+        0xB8, 0x05, 0x00,
+        0xE8, 0x01, 0x00,
+        0xF4,
+        0x03, 0xC0,
+        0x03, 0xC0,
+        0xC3,
+    ])
+    let stack = c.regs.word(.Sp)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 20
+    assert c.regs.word(.Sp) == stack
+}
+
+test "programs: translates through a table with xlat" {
+    let c = pg_machine([
+        0xBB, 0x00, 0x01,
+        0xB0, 0x02,
+        0xD7,
+        0xF4,
+    ])
+    let table: [u8; 8] = [65, 66, 67, 68, 69, 70, 71, 72]
+    pg_at(mut c, PG_DATA, 0x0100, table)
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == table[2]
+}
+
+test "programs: reads through a segment override to the code segment" {
+    let c = pg_machine([
+        0x2E, 0xA1, 0x00, 0x02,
+        0xF4,
+    ])
+    c.mem.write_u16(PG_DATA, 0x0200, 0x1111)
+    c.mem.write_u16(PG_CODE, 0x0200, 0x2222)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x2222
+}
+
+test "programs: copies a block backwards when df is set" {
+    let c = pg_machine([
+        0xBE, 0x10, 0x01,
+        0xBF, 0x10, 0x02,
+        0xB9, 0x10, 0x00,
+        0xFD,
+        0xF3, 0xA4,
+        0xFC,
+        0xF4,
+    ])
+    let i = 0u8
+    while i < 16u8 {
+        c.mem.write_u8(PG_DATA, 0x0100u16 + i.to_u16(), 0xC0u8 | i)
+        c.mem.write_u8(PG_EXTRA, 0x0200u16 + i.to_u16(), 0u8)
+        i += 1u8
+    }
+    pg_run(mut c, 1000u64)
+    assert c.regs.word(.Cx) == 0
+    assert c.regs.word(.Si) == 0x0100
+    assert c.regs.word(.Di) == 0x0200
+    assert !c.regs.flags.get(DF)
+}
+
+test "programs: counts with loop which decrements before it tests" {
+    let c = pg_machine([
+        0xB9, 0x01, 0x00,
+        0xB8, 0x00, 0x00,
+        0x83, 0xC0, 0x03,
+        0xE2, 0xFB,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 3
+    assert c.regs.word(.Cx) == 0
+}
+
+test "programs: an interrupt reaches its handler and returns" {
+    let c = pg_machine([
+        0xB8, 0x11, 0x11,
+        0xCD, 0x21,
+        0xF4,
+    ])
+    c.mem.write_u16(0x0000, 0x0084, 0x0050)
+    c.mem.write_u16(0x0000, 0x0086, PG_CODE)
+    assert c.mem.load_at(0x10050, [0xB8, 0x22, 0x22, 0xCF]).is_ok()
+    let stack = c.regs.word(.Sp)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x2222
+    assert c.regs.word(.Sp) == stack
+    assert c.regs.segment(.Cs) == PG_CODE
+}
+
+test "programs: a far call saves and restores the code segment" {
+    let c = pg_machine([
+        0x9A, 0x08, 0x00, 0x00, 0x10,
+        0xF4,
+        0x90, 0x90,
+        0xB8, 0x34, 0x12,
+        0xCB,
+    ])
+    let stack = c.regs.word(.Sp)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x1234
+    assert c.regs.word(.Sp) == stack
+    assert c.regs.segment(.Cs) == PG_CODE
+}
+
+test "programs: xlat indexes with an unsigned al" {
+    let c = pg_machine([
+        0xBB, 0x00, 0x01,
+        0xB0, 0xFF,
+        0xD7,
+        0xF4,
+    ])
+    let table: [u8; 8] = [65, 66, 67, 68, 69, 70, 71, 72]
+    pg_at(mut c, PG_DATA, 0x0100, table)
+    c.mem.write_u8(PG_DATA, 0x01FF, 0xFE)
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == 0xFE
+}
+
+test "programs: writes a segment register and then indexes through it" {
+    let c = pg_machine([
+        0xB8, 0x00, 0x12,
+        0x8E, 0xD8,
+        0xBB, 0x80, 0x00,
+        0x8A, 0x07,
+        0xF4,
+    ])
+    c.mem.write_u8(0x1200, 0x0080, 0x5A)
+    pg_run(mut c, 100u64)
+    assert c.regs.segment(.Ds) == 0x1200
+    assert c.regs.byte(.Al) == 0x5A
+}
+
+test "programs: extends a negative byte across ax and dx" {
+    let c = pg_machine([
+        0xB0, 0x80,
+        0xB4, 0x00,
+        0x98,
+        0x99,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0xFF80
+    assert c.regs.word(.Dx) == 0xFFFF
+}
+
+test "programs: an eight bit multiply reports overflow in its high half" {
+    let c = pg_machine([
+        0xB0, 0x10,
+        0xB3, 0x10,
+        0xF6, 0xE3,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x0100
+    assert c.regs.flags.get(CF) && c.regs.flags.get(OF)
+}
+
+test "programs: shifts a bit into a mask with a loop" {
+    let c = pg_machine([
+        0xB8, 0x01, 0x00,
+        0xB9, 0x0C, 0x00,
+        0xD1, 0xE0,
+        0xE2, 0xFC,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x1000
+}
+
+test "programs: checksums a block with xor" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xB9, 0x10, 0x00,
+        0x31, 0xC0,
+        0x32, 0x04,
+        0x46,
+        0x49,
+        0x75, 0xFA,
+        0xF4,
+    ])
+    let i = 0u8
+    let checksum = 0u8
+    while i < 16u8 {
+        let value = i + 1u8
+        c.mem.write_u8(PG_DATA, 0x0100u16 + i.to_u16(), value)
+        checksum ^= value
+        i += 1u8
+    }
+    pg_run(mut c, 1000u64)
+    assert c.regs.byte(.Al) == checksum
+    assert c.regs.byte(.Ah) == 0
+}
+
+test "programs: reads a byte of its own instruction stream" {
+    let c = pg_machine([
+        0x2E, 0xA0, 0x09, 0x00,
+        0x3C, 0x5A,
+        0x74, 0x01,
+        0xF4,
+        0x5A,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == 0x5A
+    assert c.regs.ip == 11
+}
+
+test "programs: rep with a zero count writes nothing" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xBF, 0x00, 0x02,
+        0xB9, 0x00, 0x00,
+        0xF3, 0xA4,
+        0xF4,
+    ])
+    let ones: [u8; 16] = [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11]
+    let twos: [u8; 16] = [0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22]
+    pg_at(mut c, PG_DATA, 0x0100, ones)
+    pg_at(mut c, PG_EXTRA, 0x0200, twos)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Si) == 0x0100
+    assert c.regs.word(.Di) == 0x0200
+    assert c.regs.word(.Cx) == 0
+    assert c.mem.read_u8(PG_EXTRA, 0x0200) == 0x22
+}
+
+test "programs: nested calls unwind the stack in order" {
+    let c = pg_machine([
+        0xB8, 0x01, 0x00,
+        0xE8, 0x01, 0x00,
+        0xF4,
+        0x40,
+        0xE8, 0x02, 0x00,
+        0x40,
+        0xC3,
+        0x40,
+        0x40,
+        0xC3,
+    ])
+    let stack = c.regs.word(.Sp)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 5
+    assert c.regs.word(.Sp) == stack
+}
+
+test "programs: writes its own code and then jumps into it" {
+    let c = pg_machine([
+        0xBF, 0x00, 0x02,
+        0xB8, 0xB8, 0x34,
+        0x89, 0x05,
+        0xBF, 0x02, 0x02,
+        0xB8, 0x12, 0xF4,
+        0x89, 0x05,
+        0xEA, 0x00, 0x02, 0x00, 0x10,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0x1234
+    assert c.regs.ip == 0x0204
+}
+
+test "programs: reads two segments at the same offset" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0x8A, 0x04,
+        0x2E, 0x8A, 0x1C,
+        0xF4,
+    ])
+    c.regs.set_segment(.Ds, 0x3000)
+    pg_at(mut c, 0x3000, 0x0100, [0xA1])
+    pg_at(mut c, PG_CODE, 0x0100, [0xB2])
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == 0xA1
+    assert c.regs.byte(.Bl) == 0xB2
+}
+
+test "programs: a signed divide undoes a signed multiply" {
+    let c = pg_machine([
+        0xB8, 0xFC, 0xFF,
+        0xBB, 0x07, 0x00,
+        0xF7, 0xEB,
+        0x8B, 0xCA,
+        0xF7, 0xFB,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Ax) == 0xFFFC
+    assert c.regs.word(.Dx) == 0
+    assert c.regs.word(.Cx) == 0xFFFF
+}
+
+test "programs: searches an array and reports where it stopped" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xB9, 0x08, 0x00,
+        0xB0, 0x2A,
+        0x38, 0x04,
+        0x74, 0x0E,
+        0x46,
+        0xE2, 0xF9,
+        0xBB, 0xFF, 0xFF,
+        0xEB, 0x09,
+        0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        0x8B, 0xDE,
+        0xF4,
+    ])
+    let i = 0u64
+    while i < 8u64 {
+        c.mem.write_u8(PG_DATA, 0x0100u16 + i.to_u16(), 0x11)
+        i += 1u64
+    }
+    c.mem.write_u8(PG_DATA, 0x0103, 0x2A)
+    pg_run(mut c, 200u64)
+    assert c.regs.word(.Bx) == 0x0103
+}
+
+test "programs: a search that finds nothing returns the sentinel" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xB9, 0x08, 0x00,
+        0xB0, 0x2A,
+        0x38, 0x04,
+        0x74, 0x0E,
+        0x46,
+        0xE2, 0xF9,
+        0xBB, 0xFF, 0xFF,
+        0xEB, 0x09,
+        0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+        0x8B, 0xDE,
+        0xF4,
+    ])
+    let i = 0u64
+    while i < 8u64 {
+        c.mem.write_u8(PG_DATA, 0x0100u16 + i.to_u16(), 0x11)
+        i += 1u64
+    }
+    pg_run(mut c, 200u64)
+    assert c.regs.word(.Bx) == 0xFFFF
+}
+
+test "programs: the stack gives back what was pushed last first" {
+    let c = pg_machine([
+        0xB8, 0x11, 0x11,
+        0xBB, 0x22, 0x22,
+        0xB9, 0x33, 0x33,
+        0x50,
+        0x53,
+        0x51,
+        0x5A,
+        0x5E,
+        0x5F,
+        0xF4,
+    ])
+    let stack = c.regs.word(.Sp)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Dx) == 0x3333
+    assert c.regs.word(.Si) == 0x2222
+    assert c.regs.word(.Di) == 0x1111
+    assert c.regs.word(.Sp) == stack
+}
+
+test "programs: repe cmpsb stops at the first mismatch between two buffers" {
+    let c = pg_machine([
+        0xBE, 0x00, 0x01,
+        0xBF, 0x00, 0x02,
+        0xB9, 0x08, 0x00,
+        0xF3, 0xA6,
+        0xF4,
+    ])
+    let a: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    let b: [u8; 8] = [1, 2, 3, 9, 5, 6, 7, 8]
+    pg_at(mut c, PG_DATA, 0x0100, a)
+    pg_at(mut c, PG_EXTRA, 0x0200, b)
+    pg_run(mut c, 100u64)
+    assert c.regs.word(.Cx) == 4
+    assert c.regs.word(.Si) == 0x0104
+    assert c.regs.word(.Di) == 0x0204
+    assert !c.regs.flags.get(ZF)
+}
+
+test "programs: adds two ascii digits into a binary digit and a carry" {
+    let c = pg_machine([
+        0xB0, 0x35,
+        0xB3, 0x35,
+        0x00, 0xD8,
+        0x37,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == 0x00
+    assert c.regs.byte(.Ah) == 0x01
+    assert c.regs.word(.Ax) == 0x0100
+    assert c.regs.flags.get(CF)
+    assert c.regs.flags.get(AF)
+}
+
+test "programs: repairs a packed bcd sum into packed bcd" {
+    let c = pg_machine([
+        0xB0, 0x28,
+        0xB3, 0x37,
+        0x00, 0xD8,
+        0x27,
+        0xF4,
+    ])
+    pg_run(mut c, 100u64)
+    assert c.regs.byte(.Al) == 0x65
+    assert !c.regs.flags.get(CF)
+    assert c.regs.flags.get(AF)
+    assert !c.regs.flags.get(ZF)
+    assert !c.regs.flags.get(OF)
+}
