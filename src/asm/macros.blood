@@ -221,12 +221,12 @@ pub fn strip(source: str) -> Vec<(u64, str)> {
             continue
         }
         let words = line.split_whitespace()
-        let has_macro = false
-        for word in words {
+        let has_macro = for word in words {
             if std.text.eq_ignore_ascii_case(word, "MACRO") {
-                has_macro = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if has_macro {
             inside = true

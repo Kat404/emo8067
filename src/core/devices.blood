@@ -79,10 +79,10 @@ pub fn StepperMotor.write(mut s: StepperMotor, value: u8) {
     s.phase = (value & 0x07) | 0x80
 }
 
-pub const ROBOT_DATA_WALL: u8 = 255
+priv const ROBOT_DATA_WALL: u8 = 255
 pub const ROBOT_DATA_NOTHING: u8 = 0
-pub const ROBOT_DATA_LAMP_ON: u8 = 7
-pub const ROBOT_DATA_LAMP_OFF: u8 = 8
+priv const ROBOT_DATA_LAMP_ON: u8 = 7
+priv const ROBOT_DATA_LAMP_OFF: u8 = 8
 
 pub const ROBOT_STATUS_NEW_DATA: u8 = 1 << 0
 pub const ROBOT_STATUS_BUSY: u8 = 1 << 1

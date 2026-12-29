@@ -1,10 +1,10 @@
 namespace emo8067.debug.panels
 
 /// The columns the guest's text page has by default.
-pub const SCREEN_COLUMNS: u64 = 80
+priv const SCREEN_COLUMNS: u64 = 80
 
 /// The rows the guest's text page has by default.
-pub const SCREEN_ROWS: u64 = 25
+priv const SCREEN_ROWS: u64 = 25
 
 /// The pages of text memory the hardware has.
 pub const SCREEN_PAGES: u8 = 8

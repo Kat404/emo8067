@@ -84,7 +84,7 @@ pub fn find_digit(opcode: u8, digit: u8) -> Option<GroupForm> {
     .None
 }
 
-pub fn find_for(opcode: u8, mnemonic: str, fits: Option<str>) -> Option<GroupForm> {
+priv fn find_for(opcode: u8, mnemonic: str, fits: Option<str>) -> Option<GroupForm> {
     let candidates: Vec<GroupForm> = []
     for f in move forms() {
         if f.opcode == opcode {

@@ -1,9 +1,9 @@
 # RE artifacts — large, regenerable, and derived from a proprietary binary
-/re/ghidra-project/
-/re/out/*/decomp/
+/re/ghidra-project*/
+/re/out/
+/re/docs-txt/
 /re/extracted*/
 /rea-bins/
-/re/out/*.log
 
 # Keep the small, human-readable RE deliverables
 !/re/FINDINGS.md

@@ -358,7 +358,7 @@ priv fn Debugger.commit_condition_at(mut d: Debugger, index: u64, id: u64, condi
     }
 }
 
-pub fn Debugger.commit_condition(mut d: Debugger, segment: u16, offset: u16, condition: Option<str>) {
+priv fn Debugger.commit_condition(mut d: Debugger, segment: u16, offset: u16, condition: Option<str>) {
     match d.breakpoints.set_condition(segment, offset, condition) {
         .Ok(_) => {
             d.ui.edit = .None

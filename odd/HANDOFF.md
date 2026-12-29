@@ -11,14 +11,14 @@ a real open item, not a reminder.
 
 ## Where the 2026-12-28 Blood rewrite is
 
-`feat/blood-rewrite` holds the plan-only document `odd/tasks/blood-rewrite.md`
-and the T1 Blood workspace scaffold under `blood/` (Blood 0.0.26 pinned since L23;
-`blood check`, `blood test --all-reaching`, `blood lint` and `blood build`
-are green on the six packages). The tree is now 100% Blood: the Rust crates,
-Cargo manifests and Rust-only CI were removed in the T16 cutover `8383657`
-and `README.md` was updated to the Blood layout/platforms (Linux x86-64
-`x86-64-v3`/`generic` and macOS arm64; Windows x86-64 experimental and not
-gated, maintainer decision 2026-12-28). T2 ported
+`feat/blood-rewrite` holds the plan and log in `odd/tasks/blood-rewrite.md`.
+The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,
+Cargo manifests and Rust-only CI, and T17 `8e19edb` collapsed the scaffold
+into one root `emo8067` package under `src/{core,asm,debug,cli,tui,gui}`
+(Blood 0.0.26 pinned since L23; `blood check`, `blood test --all-reaching`,
+`blood lint` and `blood build` are green). `README.md` documents the Blood
+layout/platforms (Linux x86-64 `x86-64-v3`/`generic` and macOS arm64; Windows
+x86-64 experimental and not gated, maintainer decision 2026-12-28). T2 ported
 the core foundation (flags, registers, memory, ModR/M) in `95d82dc`, with
 30 Blood tests green; `6d31ec8` ported the step journal (36 Blood tests). `60967b2` ported
 `Cpu::step`/`step_back`/`rewind`/`interrupt` and the core instruction slice;

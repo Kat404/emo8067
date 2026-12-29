@@ -47,6 +47,16 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def expected_exit(golden: bytes) -> int:
+    """The exit code the recorded state implies for the CLI runner."""
+    text = golden.decode("utf-8", "replace")
+    if "STOP  took INT " in text:
+        return 1
+    if "step budget exhausted" in text and "CS:IP  F400:01C0" in text:
+        return 3
+    return 0
+
+
 def build(blood: str, temp: pathlib.Path) -> dict[str, str]:
     bins: dict[str, str] = {}
     targets = {
@@ -251,11 +261,14 @@ def main() -> int:
                 f"FAIL reference record has {len(missing)} unexercised case(s): {sorted(missing)[:5]}"
             )
 
-        examples = (
-            []
-            if opts.no_examples or not EXAMPLES.is_dir()
-            else sorted(EXAMPLES.glob("*.asm"))
-        )
+        if opts.no_examples or not EXAMPLES.is_dir():
+            examples = []
+            print("local examples: absent (skipped)")
+        else:
+            examples = sorted(EXAMPLES.glob("*.asm"))
+            if not examples:
+                checker.failures += 1
+                print(f"FAIL local examples directory has no .asm files: {EXAMPLES}")
         golden_total = 0
         golden_failures = 0
         if examples:
@@ -263,22 +276,35 @@ def main() -> int:
             for source in examples:
                 golden = GOLDENS / f"{source.stem}.txt"
                 if not golden.exists():
+                    golden_failures += 1
+                    print(f"FAIL golden {source.name}: missing {golden}")
                     continue
                 golden_total += 1
                 srel = source.relative_to(ROOT).as_posix()
                 inc = EXAMPLES_INC.relative_to(ROOT).as_posix()
+                golden_bytes = golden.read_bytes()
                 result = run([bins["cli"], "run", srel, "--include", inc, "--golden"])
-                if result.stdout != golden.read_bytes():
+                want_exit = expected_exit(golden_bytes)
+                if result.returncode != want_exit:
                     golden_failures += 1
                     print(
                         f"FAIL golden {source.name}: exit {result.returncode}, "
-                        f"{len(result.stdout)} vs {len(golden.read_bytes())} bytes"
+                        f"expected {want_exit}: "
+                        f"{result.stderr[:200].decode('utf-8', 'replace')}"
                     )
+                    continue
+                if result.stdout != golden_bytes:
+                    golden_failures += 1
+                    print(
+                        f"FAIL golden {source.name}: exit {result.returncode}, "
+                        f"{len(result.stdout)} vs {len(golden_bytes)} bytes"
+                    )
+            if golden_total == 0:
+                golden_failures += 1
+                print("FAIL local examples present but zero goldens were compared")
             print(
                 f"local goldens: {golden_total} compared, {golden_failures} mismatches"
             )
-        else:
-            print("local examples: absent (skipped)")
 
         total = checker.total + golden_total
         failures = checker.failures + golden_failures

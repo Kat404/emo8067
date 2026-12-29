@@ -97,6 +97,11 @@ priv fn hw_hex(s: str) -> u64 {
     acc
 }
 
+priv fn hw_hex_width(s: str, width: u64) -> u64 {
+    assert s.len() == width
+    hw_hex(s)
+}
+
 priv fn hw_reg(name: str) -> HwReg {
     if name == "ax" { .Ax }
     else if name == "cx" { .Cx }
@@ -245,6 +250,11 @@ priv fn hw_divide_fault(case: HwCase, opcode: str) -> Option<u32> {
 priv fn hw_describe(case: HwCase) -> str {
     let text = "bytes"
     let i = 0u64
+    while i < case.bytes.len() {
+        text.push(" ${std.text.fmt_hex_u64_upper(case.bytes[i].to_u64(), 2)}")
+        i += 1u64
+    }
+    i = 0u64
     while i < case.regs.len() {
         let pair = case.regs[i]
         text.push(" ${hw_reg_name(pair.0)}=${std.text.fmt_hex_u64_upper(pair.1.to_u64(), 4)}")
@@ -365,14 +375,14 @@ priv fn hw_parse_pair(text: str) -> (str, str) {
 priv fn hw_parse_regs(mut case: HwCase, rest: str) {
     for pair in rest.split_whitespace() {
         let (name, value) = hw_parse_pair(pair)
-        case.regs.push((hw_reg(name), hw_hex(value).to_u16()))
+        case.regs.push((hw_reg(name), hw_hex_width(value, 4u64).to_u16()))
     }
 }
 
 priv fn hw_parse_mem(mut case: HwCase, rest: str, final: bool) {
     for pair in rest.split_whitespace() {
         let (address, value) = hw_parse_pair(pair)
-        let entry = (hw_hex(address).to_u32(), hw_hex(value).to_u8())
+        let entry = (hw_hex_width(address, 5u64).to_u32(), hw_hex_width(value, 2u64).to_u8())
         if final {
             case.final_mem.push(entry)
         } else {
@@ -384,7 +394,7 @@ priv fn hw_parse_mem(mut case: HwCase, rest: str, final: bool) {
 priv fn hw_parse_final(mut case: HwCase, rest: str) {
     for pair in rest.split_whitespace() {
         let (name, value) = hw_parse_pair(pair)
-        let parsed = hw_hex(value).to_u16()
+        let parsed = hw_hex_width(value, 4u64).to_u16()
         if name == "flags" {
             case.final_flags = parsed
         } else {
@@ -395,9 +405,7 @@ priv fn hw_parse_final(mut case: HwCase, rest: str) {
 
 priv fn hw_parse_guide_row(line: str) -> Option<[HwMark; 9]> {
     let cells = line.split("|")
-    if cells.len() < 11u64 {
-        return .None
-    }
+    assert cells.len() >= 11u64
     let marks: [HwMark; 9] = [.Free, .Free, .Free, .Free, .Free, .Free, .Free, .Free, .Free]
     let i = 0u64
     while i < 9u64 {
@@ -408,7 +416,10 @@ priv fn hw_parse_guide_row(line: str) -> Option<[HwMark; 9]> {
             marks[i] = .Cleared
         } else if cell == "1" {
             marks[i] = .Set
+        } else if cell == "X" || cell == "U" || cell == "R" {
+            marks[i] = .Free
         } else {
+            assert false
             marks[i] = .Free
         }
         i += 1u64
@@ -494,6 +505,16 @@ priv fn hw_run_fresh(case: HwCase, opcode: str, mask: u16, rows: Vec<HwRow>) -> 
     hw_run(mut cpu, case, opcode, mask, rows)
 }
 
+priv fn hw_finish_case(mut report: HwReport, mut case: HwCase, opcode: str, mask: u16, rows: Vec<HwRow>) {
+    match hw_run_fresh(case, opcode, mask, rows) {
+        .Ok(_) => {}
+        .Err(reason) => report.failures.push("opcode ${opcode}: ${reason}"),
+    }
+    hw_note_shape(mut report, opcode, case)
+    report.cases += 1u64
+    hw_case_reset(mut case)
+}
+
 priv fn hw_parse_and_run(oracle: str, guide: str) -> HwReport {
     let report = HwReport { cases: 0u64, failures: [], shape: 0u32 }
     let guide_lines = guide.lines()
@@ -502,28 +523,33 @@ priv fn hw_parse_and_run(oracle: str, guide: str) -> HwReport {
     let opcode = ""
     let mask = 0u16
     let rows: Vec<HwRow> = []
+    let case_opcode = ""
+    let case_mask = 0u16
+    let case_rows: Vec<HwRow> = []
     for raw in oracle.lines() {
         let line = raw.trim()
         if line.len() == 0u64 || line.starts_with("#") {
             continue
         }
         if line.starts_with("op ") {
-            if active {
-                match hw_run_fresh(case, opcode, mask, rows) {
-                    .Ok(_) => {}
-                    .Err(reason) => report.failures.push("opcode ${opcode}: ${reason}"),
-                }
-                hw_note_shape(mut report, opcode, case)
-                report.cases += 1u64
-                hw_case_reset(mut case)
-                active = false
+            let next_opcode = line[3..].trim()
+            let base = next_opcode.split(".")[0].trim()
+            assert base.len() == 2u64
+            let parsed = hw_hex(base)
+            assert parsed <= 255u64
+            if std.text.contains(next_opcode, ".") {
+                let dot = next_opcode.split(".")
+                assert dot.len() == 2u64
+                assert dot[1].len() == 1u64
+                let digit = hw_hex(dot[1])
+                assert digit <= 7u64
             }
-            opcode = line[3..].trim().clone()
+            opcode = next_opcode.clone()
             mask = 0u16
             continue
         }
         if line.starts_with("mask ") {
-            mask = hw_hex(line[5..].trim()).to_u16()
+            mask = hw_hex_width(line[5..].trim(), 4u64).to_u16()
             continue
         }
         if line.starts_with("rows ") {
@@ -532,15 +558,12 @@ priv fn hw_parse_and_run(oracle: str, guide: str) -> HwReport {
         }
         if line == "case" {
             if active {
-                match hw_run_fresh(case, opcode, mask, rows) {
-                    .Ok(_) => {}
-                    .Err(reason) => report.failures.push("opcode ${opcode}: ${reason}"),
-                }
-                hw_note_shape(mut report, opcode, case)
-                report.cases += 1u64
-                hw_case_reset(mut case)
+                hw_finish_case(mut report, mut case, case_opcode, case_mask, case_rows)
             }
             active = true
+            case_opcode = opcode.clone()
+            case_mask = mask
+            case_rows = rows.clone()
             continue
         }
         if !active {
@@ -549,13 +572,13 @@ priv fn hw_parse_and_run(oracle: str, guide: str) -> HwReport {
         if line.starts_with("bytes ") {
             case.bytes.clear()
             for b in line[6..].trim().split_whitespace() {
-                case.bytes.push(hw_hex(b).to_u8())
+                case.bytes.push(hw_hex_width(b, 2u64).to_u8())
             }
         } else if line.starts_with("regs ") {
             case.regs.clear()
             hw_parse_regs(mut case, line[5..].trim())
         } else if line.starts_with("flags ") {
-            case.flags = hw_hex(line[6..].trim()).to_u16()
+            case.flags = hw_hex_width(line[6..].trim(), 4u64).to_u16()
         } else if line.starts_with("mem ") {
             case.mem.clear()
             hw_parse_mem(mut case, line[4..].trim(), false)
@@ -568,12 +591,7 @@ priv fn hw_parse_and_run(oracle: str, guide: str) -> HwReport {
         }
     }
     if active {
-        match hw_run_fresh(case, opcode, mask, rows) {
-            .Ok(_) => {}
-            .Err(reason) => report.failures.push("opcode ${opcode}: ${reason}"),
-        }
-        hw_note_shape(mut report, opcode, case)
-        report.cases += 1u64
+        hw_finish_case(mut report, mut case, case_opcode, case_mask, case_rows)
     }
     report
 }
@@ -590,7 +608,10 @@ test "hardware sample capture oracle agrees with the emulator" {
         let report = hw_parse_and_run(oracle, guide)
         assert report.cases == 2689u64
         if report.failures.len() > 0u64 {
-            std.sys.Stdio.eprintln("${report.failures.len()} hardware failures; first: ${report.failures[0]}")
+            std.sys.Stdio.eprintln("${report.failures.len()} hardware failures")
+            for failure in report.failures {
+                std.sys.Stdio.eprintln(failure)
+            }
         }
         assert report.failures.len() == 0u64
     }
@@ -637,8 +658,41 @@ test "hardware full capture oracle agrees with the emulator when present" {
         let report = hw_parse_and_run(oracle, guide)
         assert report.cases == 646000u64
         if report.failures.len() > 0u64 {
-            std.sys.Stdio.eprintln("${report.failures.len()} full hardware failures; first: ${report.failures[0]}")
+            std.sys.Stdio.eprintln("${report.failures.len()} full hardware failures")
+            for failure in report.failures {
+                std.sys.Stdio.eprintln(failure)
+            }
         }
+        assert report.failures.len() == 0u64
+    }
+}
+
+test "hardware: a case whose ip reaches 0400h is not a divide fault" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        let oracle = "op 20\n  mask 0FD5\n  rows ZZ\n  case\n    bytes 2E 20 7C 50\n    regs ax=1C5D cx=3912 dx=F720 bx=4A0B sp=62CB bp=FF60 si=F0E4 di=919F cs=BEE9 ds=9B72 es=EEDE ss=DEB2 ip=03FC\n    flags F803\n    mem BF28C=2E BF28D=20 BF28E=7C BF28F=50 BF290=90 BF291=90 CDFC4=86\n    finalmem BF28C=2E BF28D=20 BF28E=7C BF28F=50 BF290=90 BF291=90 CDFC4=02\n    final flags=F003 ip=0400\n"
+        let report = hw_parse_and_run(oracle, guide)
+        assert report.cases == 1u64
+        assert report.failures.len() == 1u64
+    }
+}
+
+test "hardware: int zero is not a divide fault" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        let oracle = "op CD\n  mask 0FD5\n  rows ZZ\n  case\n    bytes CD 00\n    regs ax=E878 cx=185C dx=0000 bx=219C sp=605A bp=5B31 si=F5BF di=4EEC cs=7E4B ds=64AA es=69F7 ss=0A64 ip=EE05\n    flags F406\n    mem 00000=00 00001=04 00002=00 00003=00 8D2B5=CD 8D2B6=00 8D2B7=90 8D2B8=90 8D2B9=90\n    finalmem 00000=00 00001=04 00002=00 00003=00 10694=07 10695=EE 10696=4B 10697=7E 10698=06 10699=F4 8D2B5=CD 8D2B6=00 8D2B7=90 8D2B8=90 8D2B9=90\n    final flags=F407 sp=6054 cs=0000 ip=0400\n"
+        let report = hw_parse_and_run(oracle, guide)
+        assert report.cases == 1u64
+        assert report.failures.len() == 1u64
+    }
+}
+
+test "hardware: aam zero divides faults match the chip" {
+    provide { std.sys.Host } {
+        let guide = hw_read("odd/research/documentation-guide.md")?
+        let oracle = "op D4\n  mask 07C4\n  rows AAM\n  case\n    bytes D4 00\n    regs ax=C4C4 cx=B5FC dx=1528 bx=0CBF sp=34DE bp=14B4 si=0D9D di=7D8F cs=3F61 ds=EC7F es=6DF4 ss=5A99 ip=1ED1\n    flags FC43\n    mem 00000=00 00001=04 00002=00 00003=00 414E1=D4 414E2=00 414E3=90 414E4=90 414E5=90\n    finalmem 00000=00 00001=04 00002=00 00003=00 414E1=D4 414E2=00 414E3=90 414E4=90 414E5=90 5DE68=D3 5DE69=1E 5DE6A=61 5DE6B=3F 5DE6C=46 5DE6D=F4\n    final flags=F446 sp=34D8 cs=0000 ip=0400\n"
+        let report = hw_parse_and_run(oracle, guide)
+        assert report.cases == 1u64
         assert report.failures.len() == 0u64
     }
 }

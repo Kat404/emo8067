@@ -102,7 +102,7 @@ test "round trip every form of the guides table assembles back" {
     let sources = corpus()
     assert sources.len() > 0
     for source in sources {
-        let program = match emo8067.asm.program.assemble_program(source.clone()) {
+        let program = match emo8067.asm.program.assemble_program(source) {
             .Ok(p) => p,
             .Err(_) => continue,
         }
@@ -113,7 +113,7 @@ test "round trip every form of the guides table assembles back" {
             continue
         }
         let text = instructions[0].text
-        match emo8067.asm.program.assemble_program(text.clone()) {
+        match emo8067.asm.program.assemble_program(text) {
             .Ok(again) => {
                 if again.bytes != bytes {
                     failures.push("${source}: `${text}` differs")

@@ -60,7 +60,7 @@ pub fn Flags.set(mut f: Flags, mask: u16, value: bool) {
 }
 
 /// Apply a full status result in one go.
-pub fn Flags.apply_status(
+priv fn apply_status(
     mut f: Flags,
     cf: bool,
     pf: bool,

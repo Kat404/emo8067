@@ -24,7 +24,10 @@ executable tests.
 The full reverse-engineering report, including the reference binary's
 module map and behavioural contracts, lives in
 [`re/FINDINGS.md`](re/FINDINGS.md). It is a specification document, not a
-source of code.
+source of code. That report is the only committed deliverable under `re/`;
+Ghidra databases, decompiled output, extracted reference examples/goldens and
+the reference's help text are local, gitignored research inputs and are not
+part of the repository.
 
 The opcode and flag tables in `odd/research/documentation-guide.md` are
 transcribed from the Intel 8086 Family User's Manual. Where the printed
@@ -48,12 +51,13 @@ printing lists as unused and the hardware executes as `POP CS`.
 | `design/DESIGN.md` | Design tokens, layout, glyphs and interaction rules. |
 | `odd/tasks/blood-rewrite.md` | Rewrite plan, specifications, task table and log. |
 | `odd/HANDOFF.md` | Current session state and historical context. |
-| `re/FINDINGS.md` | Reverse-engineering report on the reference implementation. |
+| `re/FINDINGS.md` | Reverse-engineering report on the reference implementation (the only tracked `re/` deliverable; local artifacts are gitignored). |
 
 ## Building and running
 
 Requires [Blood](https://blood-lang.org/) `0.0.26` (the package pins it in
-`package.blood`) and Clang 16+. On Linux the GUI's `pkg/ui` C sources
+`package.blood`) and Clang 18+ (`pkg/ui` compiles its C sources with
+`-std=c23`, which Clang 16 rejects). On Linux the GUI's `pkg/ui` C sources
 also link against Wayland and xkbcommon (`pkg-config`, `libwayland-dev`,
 `libwayland-bin`, `libxkbcommon-dev`).
 
@@ -93,9 +97,9 @@ oracle runs with the test suite; the full 646,000-case oracle
 Blood 0.0.26 ships prebuilt toolchains for Linux x86-64 and macOS 15+ arm64
 (Linux arm64 toolchains are also published). CI runs Linux x86-64 on every
 push and pull request for both the default `x86-64-v3` target and the portable
-`BLOOD_CPU=generic` target; macOS arm64 runs on main pushes, schedules and
-manual dispatch (hosted arm64 runners can sit queued past GitHub's
-acquisition timeout, so they are not a pull-request gate). Windows x86-64 is
+`BLOOD_CPU=generic` target; macOS arm64 runs only on main pushes and manual
+dispatch (the workflow has no schedule trigger; hosted arm64 runners can sit
+queued past GitHub's acquisition timeout, so they are not a pull-request gate). Windows x86-64 is
 experimental in Blood and is not a gate or a supported target for this
 project (maintainer decision, 2026-12-28). Release builds keep Blood's
 checked arithmetic (overflow checks on).

@@ -47,6 +47,7 @@ priv struct Modrm {
 }
 
 /// The bytes, and how far they have been read.
+@derive(Copy)
 priv struct Cursor {
     bytes: [u8]
     at: u64

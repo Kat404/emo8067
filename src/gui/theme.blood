@@ -57,6 +57,6 @@ pub fn guest(foreground: u8, background: u8) -> (ui.Color, ui.Color) {
 }
 
 /// The window's look: the dark palette and the canvas's ground.
-pub fn style_dark() -> ui.Theme {
+priv fn style_dark() -> ui.Theme {
     ui.Theme.dark()
 }

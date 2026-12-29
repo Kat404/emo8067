@@ -48,21 +48,23 @@ reviews:
     - "!**/*.lock"
 
   path_instructions:
-    - path: "**/*.rs"
+    - path: "**/*.blood"
       instructions: >
-        This is a Rust workspace with no unsafe code in the core, no
-        dependencies in the core or the assembler, and a dependency-free
-        value-type CPU. The test runner is `cargo nextest run
-        --workspace`, never `cargo test`; the gates are clippy with
-        `-D warnings` and `cargo fmt --all --check`. A change that
+        This is a Blood package (0.0.26) with a dependency-free emulation
+        core, an assembler, a debugger controller and TUI/GUI front ends
+        over Blood's own UI packages. The gates are `blood check --frozen`,
+        `blood lint`, `blood test --all-reaching --release`, the release
+        builds and `python3 tools/differential.py`; Clang 18+ is required
+        because `pkg/ui` compiles C with `-std=c23`. A change that
         duplicates an existing helper instead of reusing it is a finding.
     - path: ".github/workflows/**"
       instructions: >
-        These are the tree's own gates: the maintainer's three commands,
-        the release build, the declared floor read out of Cargo.toml, the
-        Windows and macOS matrix, and the deep gate over the hardware
-        captures. A job that can report green while the tree is broken is
-        the finding to look for.
+        These are the tree's own gates: Blood 0.0.26 and Clang 18+, the
+        check/lint/test/build gates, the release arithmetic trap, the
+        recorded reference gate, the Linux portability matrix, macOS on
+        main pushes and manual dispatch, and the deep capture gate over
+        the hardware oracle. A job that can report green while the tree
+        is broken is the finding to look for.
     - path: "odd/**"
       instructions: >
         The plans of record, the handoff and the research notes. Every
@@ -83,7 +85,7 @@ reviews:
   # belongs to languages this project does not have.
   tools:
     clippy:
-      enabled: true
+      enabled: false
     shellcheck:
       enabled: true
     yamllint:

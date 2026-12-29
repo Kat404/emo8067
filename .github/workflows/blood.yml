@@ -1,6 +1,6 @@
 # The Blood gate: the project's CI after the Rust cutover (T16).
 #
-# These jobs pin Blood 0.0.26 and Clang 16+, run the check/lint/test/build
+# These jobs pin Blood 0.0.26 and Clang 18+ (pkg/ui compiles C with -std=c23), run the check/lint/test/build
 # gates, prove release arithmetic still traps, compare the Blood binaries
 # against the recorded Rust-oracle reference snapshots, and build/run the
 # release portability matrix. Windows x86-64 is experimental in Blood and is
@@ -32,8 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Clang 16+ is Blood's linker. The Wayland/xkbcommon packages are what
-      # the pkg/ui C sources link against.
+      # Clang 18+ is Blood's linker; pkg/ui compiles C sources with -std=c23,
+      # which Clang 16 rejects. The Wayland/xkbcommon packages are what the
+      # pkg/ui C sources link against.
       - name: Clang and the GUI's system packages
         run: |
           sudo apt-get update
@@ -43,6 +44,7 @@ jobs:
             libwayland-dev \
             libwayland-bin \
             libxkbcommon-dev
+          clang -std=c23 -E -x c /dev/null >/dev/null
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
@@ -52,7 +54,9 @@ jobs:
         run: blood --version
 
       - name: Fetch locked packages
-        run: blood pkg fetch
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
 
       - name: Generated opcode tables
         run: python3 tools/gen_opcode_table.py --check
@@ -136,13 +140,16 @@ jobs:
             libwayland-dev \
             libwayland-bin \
             libxkbcommon-dev
+          clang -std=c23 -E -x c /dev/null >/dev/null
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
 
       - name: Fetch locked packages
-        run: blood pkg fetch
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
 
       - name: Reference gate
         run: python3 tools/differential.py
@@ -175,13 +182,16 @@ jobs:
             libwayland-dev \
             libwayland-bin \
             libxkbcommon-dev
+          clang -std=c23 -E -x c /dev/null >/dev/null
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
 
       - name: Fetch locked packages
-        run: blood pkg fetch
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
 
       - name: Check
         run: blood check --frozen
@@ -208,7 +218,8 @@ jobs:
     name: Blood portability (macos-15, apple-m1)
     # Hosted macOS arm64 runners are capacity-constrained and can sit queued
     # past GitHub's 15-minute acquisition timeout, so the PR gate is the
-    # Linux matrix; macOS runs on main pushes, schedules and manual dispatch.
+    # Linux matrix; macOS runs only on main pushes and manual dispatch (this
+    # workflow has no schedule trigger).
     if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
@@ -222,7 +233,9 @@ jobs:
           version: "0.0.26"
 
       - name: Fetch locked packages
-        run: blood pkg fetch
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
 
       - name: Check
         run: blood check --frozen

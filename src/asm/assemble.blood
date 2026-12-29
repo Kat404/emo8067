@@ -178,12 +178,12 @@ priv fn options_for(mnemonic: str) -> Vec<(u8, str, str)> {
         }
     }
     for group in emo8067.asm.groups.forms() {
-        let matched = false
-        for name in group.names() {
+        let matched = for name in group.names() {
             if std.text.eq_ignore_ascii_case(name, mnemonic) {
-                matched = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if matched {
             options.push((group.opcode, group.operands(), group.text.clone()))
@@ -475,7 +475,7 @@ priv fn name_chars(s: str) -> bool {
 }
 
 /// Whether a word is a name rather than a number.
-pub fn is_name(text: str) -> bool {
+priv fn is_name(text: str) -> bool {
     match emo8067.asm.parse(text) {
         .Ok(_) => false,
         .Err(_) => true,

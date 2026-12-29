@@ -61,7 +61,6 @@ import gzip
 import hashlib
 import json
 import os
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -165,6 +164,11 @@ GROUP_OPCODES = {
     "FF",
 }
 
+# The capture set has no file at all for these opcodes (segment prefixes,
+# POP CS, WAIT, LOCK and HLT). A 404 for them is data; a 404 anywhere else or
+# any transient network failure is a failed run, never a silent hole.
+EXPECTED_ABSENT = {"0F", "26", "2E", "36", "3E", "9B", "F0", "F1", "F2", "F3", "F4"}
+
 
 def is_gzip(path: Path) -> bool:
     """Whether a cached file is a gzip and not an error page."""
@@ -197,7 +201,7 @@ def fetch(path: str, cache: Path) -> bytes | None:
         last: Exception | None = None
         for attempt in range(6):
             try:
-                with urllib.request.urlopen(url, timeout=120) as response:
+                with urllib.request.urlopen(url, timeout=60) as response:
                     cache.write_bytes(response.read())
                 last = None
                 break
@@ -214,16 +218,7 @@ def fetch(path: str, cache: Path) -> bytes | None:
                     break
                 time.sleep(min(30, 2**attempt))
         if last is not None:
-            if isinstance(last, urllib.error.HTTPError):
-                raise SystemExit(f"could not fetch {url}: {last}") from last
-            # A file that is not there (a 404) and a file the network
-            # failed to deliver look the same from here, and the raw
-            # host times out on paths that do not exist. Either way the
-            # opcode is left out, the list of them is written into the
-            # generated file, and the gate pins the number of cases, so
-            # a hole in the oracle cannot pass unnoticed.
-            print(f"could not fetch {url}: {last}", file=sys.stderr)
-            return None
+            raise SystemExit(f"could not fetch {url}: {last}") from last
     return cache.read_bytes()
 
 
@@ -513,6 +508,7 @@ def main() -> int:
     captures = []
     no_flat = []
     no_capture = []
+    missing_digits = []
     captured = set()
     opcodes = opcode_list(args.opcodes)
     for opcode in opcodes:
@@ -529,11 +525,27 @@ def main() -> int:
             if raw is None:
                 if name == f"{opcode}.json.gz":
                     no_flat.append(opcode)
+                else:
+                    missing_digits.append(name)
                 continue
             captured.add(opcode)
             captures.append((name.removesuffix(".json.gz"), raw))
 
     no_capture = [opcode for opcode in opcodes if opcode not in captured]
+    if missing_digits:
+        raise SystemExit(
+            "dotted capture files missing: " + " ".join(sorted(missing_digits))
+        )
+    expected_absent = EXPECTED_ABSENT & set(opcodes)
+    unexpected_absent = sorted(set(no_capture) - expected_absent)
+    unexpected_present = sorted(expected_absent - set(no_capture))
+    if unexpected_absent or unexpected_present:
+        raise SystemExit(
+            "capture absence changed: unexpected_absent="
+            + " ".join(unexpected_absent)
+            + " unexpected_present="
+            + " ".join(unexpected_present)
+        )
     gap_lines = []
     if no_flat:
         gap_lines.append(

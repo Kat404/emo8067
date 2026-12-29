@@ -1,7 +1,7 @@
 namespace emo8067.asm
 
 /// How many cells each row of the map has: one cell per opcode.
-pub const CELLS_PER_ROW: u64 = 16
+priv const CELLS_PER_ROW: u64 = 16
 
 /// One cell of the opcode map.
 @derive(Eq, Show)

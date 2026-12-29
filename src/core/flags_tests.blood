@@ -38,7 +38,7 @@ test "flag set apply and clear status" {
     assert f.get(CF)
     f.set(CF, false)
     assert !f.get(CF)
-    f.apply_status(true, true, false, true, false, true)
+    apply_status(mut f, true, true, false, true, false, true)
     assert f.get(CF) && f.get(PF) && !f.get(AF) && f.get(ZF) && !f.get(SF) && f.get(OF)
     f.clear_status()
     assert !f.get(CF) && !f.get(PF) && !f.get(ZF) && !f.get(OF)

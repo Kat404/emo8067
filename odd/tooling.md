@@ -66,41 +66,22 @@ becomes a repeated claim that other work then gets built on.
 
 ## Screenshot of the TUI
 
-The TUI can be looked at instead of read out of the code. The example
-`screenshot` draws it into a ratatui `TestBackend` — the same backend the
-drawing tests read back — and writes what a terminal would show as an SVG:
+The TUI can be looked at instead of read out of the code. The Blood
+screenshot probe draws it into `tui.TestApp` — the same harness the drawing
+tests read back — and prints the grid as text:
 
 ```
-cargo run -p emo8067-tui --example screenshot -- <cols> <rows> <out.svg> [program.asm]
+blood build emo8067.tui.screenshot.main -o /tmp/emo8067-screenshot --release
+/tmp/emo8067-screenshot --text <cols> <rows> <out.svg> [program.asm]
 ```
 
 The program is optional: without one the TUI opens empty, and an empty screen
-is a screen too. A screen of 80 by 24 cells is 720 by 432 pixels, and the tool
-says what it drew:
+is a screen too. The output is one text line per row; the SVG path argument is
+the historical placeholder in the probe's signature and `--text` is required.
 
 ```
-cargo run -p emo8067-tui --example screenshot -- 80 24 /tmp/shot.svg
-wrote /tmp/shot.svg (720x432 pixels, 80x24 cells)
-```
-
-The SVG holds the cell grid — the canvas, and a background rectangle for every
-cell whose background is not the canvas — the character of every cell in its
-own column and row, and the attributes ratatui carries: `REVERSED` swaps the
-foreground and the background, `BOLD` and `ITALIC` take the bold and the
-italic face, `DIM` takes the colour down, and `UNDERLINE` and `CROSSED_OUT`
-draw the line they name. The colours are the sixteen the terminal knows, with
-the xterm palette's values. The same grid can be printed as text, one line per
-row, with `--text`:
-
-```
-cargo run -p emo8067-tui --example screenshot -- 80 24 /tmp/shot.svg --text
-```
-
-**`rsvg-convert` turns the SVG into a PNG.** It is installed, and it is the
-way to look at the picture:
-
-```
-rsvg-convert -o /tmp/shot.png /tmp/shot.svg
+blood build emo8067.tui.screenshot.main -o /tmp/emo8067-screenshot --release
+/tmp/emo8067-screenshot --text 80 24 /tmp/shot.svg
 ```
 
 ### The font is Nimbus Mono PS, and the family name is what counts
@@ -125,8 +106,9 @@ declaration resolves, through fontconfig, and the family is installed.
 |---|---|---|
 | `innoextract` | 1.9 | needed to unpack the reference installer; handles Inno Setup up to 6.0.5 |
 | `podman` | 6.1.4 | rootless, `crun`, `overlay`; used to isolate the Windows runtime for differential testing |
-| `rustc` / `cargo` | 1.99.0 | workspace targets edition 2024, `rust-version = 1.95` |
-| `zig` | 0.16.0 | present but not used; the stack decision was Rust |
+| `blood` | 0.0.26 | package pins 0.0.26; `pkg/ui` needs Clang 18+ for `-std=c23` |
+| `clang` | 23.1.7 | Linux host linker; Clang 16 rejects `-std=c23` |
+| `zig` | 0.16.0 | present but not used; the stack decision is Blood |
 | CodeGraph | initialised | `.codegraph/codegraph.db`; use `codegraph_explore` ahead of grep/Read. Gitignored. |
 
 `python3` is present without `pefile` and without `capstone`. PE parsing in this
