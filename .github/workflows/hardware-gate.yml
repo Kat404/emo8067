@@ -32,6 +32,7 @@ concurrency:
 permissions:
   contents: read
 
+env:
   # The commit the committed oracle names as its source.
   CAPTURES_BASE: https://raw.githubusercontent.com/SingleStepTests/8086/e71c68d215a6bb8c356bd4cb3842de3bef345ca9
 
