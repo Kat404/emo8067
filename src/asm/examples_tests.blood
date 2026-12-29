@@ -10,8 +10,8 @@ priv fn out_of_range(error: emo8067.asm.program.Error) -> Option<str> {
 
 test "examples all assemble when the local gold is present" {
     provide { std.sys.Host } {
-        let directory = "../re/extracted/app/examples"
-        let library = "../re/extracted/app/inc"
+        let directory = "re/extracted/app/examples"
+        let library = "re/extracted/app/inc"
         if !(std.sys.Fs.exists(directory) ?? false) || !(std.sys.Fs.exists(library) ?? false) {
             return
         }

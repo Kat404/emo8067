@@ -585,8 +585,8 @@ priv fn hw_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
 
 test "hardware sample capture oracle agrees with the emulator" {
     provide { std.sys.Host } {
-        let oracle = hw_read("../odd/research/capture_oracle.txt")?
-        let guide = hw_read("../odd/research/documentation-guide.md")?
+        let oracle = hw_read("odd/research/capture_oracle.txt")?
+        let guide = hw_read("odd/research/documentation-guide.md")?
         let report = hw_parse_and_run(oracle, guide)
         assert report.cases == 2689u64
         if report.failures.len() > 0u64 {
@@ -598,8 +598,8 @@ test "hardware sample capture oracle agrees with the emulator" {
 
 test "hardware sample oracle keeps the silicon question cases and header" {
     provide { std.sys.Host } {
-        let oracle = hw_read("../odd/research/capture_oracle.txt")?
-        let guide = hw_read("../odd/research/documentation-guide.md")?
+        let oracle = hw_read("odd/research/capture_oracle.txt")?
+        let guide = hw_read("odd/research/documentation-guide.md")?
         let report = hw_parse_and_run(oracle, guide)
         // 8C/8E both displacement modes exist in the sample.
         assert (report.shape & 0x000Fu32) == 0x000Fu32
@@ -628,12 +628,12 @@ test "hardware sample oracle keeps the silicon question cases and header" {
 
 test "hardware full capture oracle agrees with the emulator when present" {
     provide { std.sys.Host } {
-        let path = "../odd/research/capture_oracle_full.txt"
+        let path = "odd/research/capture_oracle_full.txt"
         if !(std.sys.Fs.exists(path) ?? false) {
             return
         }
         let oracle = hw_read(path)?
-        let guide = hw_read("../odd/research/documentation-guide.md")?
+        let guide = hw_read("odd/research/documentation-guide.md")?
         let report = hw_parse_and_run(oracle, guide)
         assert report.cases == 646000u64
         if report.failures.len() > 0u64 {

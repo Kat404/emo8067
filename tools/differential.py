@@ -3,7 +3,7 @@
 
 The Rust workspace was the executable oracle until the T16 cutover. Before it
 was removed, every observable surface of the checked-in corpus was recorded in
-`blood/tests/differential/expected.json` as the exit code and SHA-256 of stdout
+`tests/differential/expected.json` as the exit code and SHA-256 of stdout
 and stderr. This script builds the Blood release binaries and compares them
 against that record:
 
@@ -30,10 +30,9 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-BLOOD_DIR = ROOT / "blood"
-CORPUS = pathlib.Path("blood/tests/differential")
-CORPUS_INC = "blood/tests/differential/inc"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CORPUS = pathlib.Path("tests/differential")
+CORPUS_INC = "tests/differential/inc"
 EXPECTED = ROOT / CORPUS / "expected.json"
 EXAMPLES = ROOT / "re" / "extracted" / "app" / "examples"
 EXAMPLES_INC = ROOT / "re" / "extracted" / "app" / "inc"
@@ -41,7 +40,7 @@ GOLDENS = ROOT / "re" / "extracted" / "app" / "goldens"
 
 
 def run(cmd: list[str], cwd: pathlib.Path = ROOT) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, check=False)
 
 
 def digest(data: bytes) -> str:
@@ -58,7 +57,7 @@ def build(blood: str, temp: pathlib.Path) -> dict[str, str]:
     }
     for key, (entry, name) in targets.items():
         out = temp / name
-        proc = run([blood, "build", entry, "-o", str(out), "--release"], cwd=BLOOD_DIR)
+        proc = run([blood, "build", entry, "-o", str(out), "--release"])
         if proc.returncode != 0:
             sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
             sys.stderr.write(proc.stdout.decode("utf-8", "replace"))
@@ -108,7 +107,9 @@ def screen(exe: str, source: str, steps: int) -> list[str]:
     return [exe, source, str(steps)]
 
 
-def tui(exe: str, cols: str, rows: str, out: pathlib.Path, source: str | None) -> list[str]:
+def tui(
+    exe: str, cols: str, rows: str, out: pathlib.Path, source: str | None
+) -> list[str]:
     args = [exe, "--text", cols, rows, str(out)]
     if source is not None:
         args.append(source)
@@ -117,7 +118,11 @@ def tui(exe: str, cols: str, rows: str, out: pathlib.Path, source: str | None) -
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--no-examples", action="store_true", help="skip the local gitignored 85 examples")
+    parser.add_argument(
+        "--no-examples",
+        action="store_true",
+        help="skip the local gitignored 85 examples",
+    )
     opts = parser.parse_args()
 
     if not EXPECTED.exists():
@@ -146,8 +151,8 @@ def main() -> int:
             label = "cli " + " ".join(args) if args else "cli (no args)"
             checker.check(label, cli(bins["cli"], args), cases[label])
 
-        arith = "blood/tests/differential/arith.asm"
-        keys = "blood/tests/differential/keys.asm"
+        arith = "tests/differential/arith.asm"
+        keys = "tests/differential/keys.asm"
         extra = [
             ["run", arith, "--max", "nope"],
             ["run", arith, "--dump", "bad"],
@@ -158,8 +163,27 @@ def main() -> int:
             ["disasm", arith, "--at", "0100:0100"],
             ["disasm", arith, "--count", "3"],
             ["run", arith, "--include", CORPUS_INC, "--trace", "--max", "20"],
-            ["run", arith, "--include", CORPUS_INC, "--dump", "0000:0100", "--max", "10"],
-            ["run", keys, "--include", CORPUS_INC, "--keys", "y", "--golden", "--max", "100"],
+            [
+                "run",
+                arith,
+                "--include",
+                CORPUS_INC,
+                "--dump",
+                "0000:0100",
+                "--max",
+                "10",
+            ],
+            [
+                "run",
+                keys,
+                "--include",
+                CORPUS_INC,
+                "--keys",
+                "y",
+                "--golden",
+                "--max",
+                "100",
+            ],
             ["run", keys, "--include", CORPUS_INC, "--keys", "", "--max", "5"],
             [
                 "run",
@@ -195,7 +219,10 @@ def main() -> int:
             srel = source.relative_to(ROOT).as_posix()
             checker.check(
                 f"cli run {name}",
-                cli(bins["cli"], ["run", srel, "--include", CORPUS_INC, "--golden", "--max", "5000"]),
+                cli(
+                    bins["cli"],
+                    ["run", srel, "--include", CORPUS_INC, "--golden", "--max", "5000"],
+                ),
                 cases[f"cli run {name}"],
             )
             checker.check(
@@ -203,20 +230,32 @@ def main() -> int:
                 cli(bins["cli"], ["disasm", srel, "--include", CORPUS_INC]),
                 cases[f"cli disasm {name}"],
             )
-            checker.check(f"asm oracle {name}", asm(bins["asm"], srel), cases[f"asm oracle {name}"])
+            checker.check(
+                f"asm oracle {name}",
+                asm(bins["asm"], srel),
+                cases[f"asm oracle {name}"],
+            )
             for steps in (0, 200):
                 label = f"gui screen {name} steps={steps}"
                 checker.check(label, screen(bins["screen"], srel, steps), cases[label])
             for cols, rows in (("80", "24"), ("120", "30")):
                 label = f"tui screenshot {name} {cols}x{rows}"
-                checker.check(label, tui(bins["tui"], cols, rows, out, srel), cases[label])
+                checker.check(
+                    label, tui(bins["tui"], cols, rows, out, srel), cases[label]
+                )
 
         missing = set(cases) - checker.seen
         if missing:
             checker.failures += 1
-            print(f"FAIL reference record has {len(missing)} unexercised case(s): {sorted(missing)[:5]}")
+            print(
+                f"FAIL reference record has {len(missing)} unexercised case(s): {sorted(missing)[:5]}"
+            )
 
-        examples = [] if opts.no_examples or not EXAMPLES.is_dir() else sorted(EXAMPLES.glob("*.asm"))
+        examples = (
+            []
+            if opts.no_examples or not EXAMPLES.is_dir()
+            else sorted(EXAMPLES.glob("*.asm"))
+        )
         golden_total = 0
         golden_failures = 0
         if examples:
@@ -235,7 +274,9 @@ def main() -> int:
                         f"FAIL golden {source.name}: exit {result.returncode}, "
                         f"{len(result.stdout)} vs {len(golden.read_bytes())} bytes"
                     )
-            print(f"local goldens: {golden_total} compared, {golden_failures} mismatches")
+            print(
+                f"local goldens: {golden_total} compared, {golden_failures} mismatches"
+            )
         else:
             print("local examples: absent (skipped)")
 

@@ -36,14 +36,15 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 | Path | What it is |
 |---|---|
-| `blood/emo8067/core` | The emulator core: memory/registers/flags/execution, history/rewind, VGA BIOS and keyboard, devices, transport. |
-| `blood/emo8067/asm` | Opcode tables generated from `documentation-guide.md`, literals, lines, macros, directives, assembler, disassembler, `.binf`. |
-| `blood/emo8067/debug` | Expression evaluator, machine loader, breakpoints/watchpoints, console commands, panel model and debugger controller. |
-| `blood/emo8067/cli` | Headless `run`/`disasm` runner, flags, exit codes and device socket. |
-| `blood/emo8067/tui` | Terminal debugger over `pkg/tui`/`pkg/terminal`. |
-| `blood/emo8067/gui` | Windowed debugger over `pkg/ui`/`pkg/ui.app`. |
-| `blood/tools` | Opcode-table generator and the reference gate (`differential.py`). |
-| `blood/tests/differential` | Authored differential corpus and the recorded Rust-oracle reference outputs. |
+| `package.blood` | The one Blood package (`emo8067`): toolchain pin, entry, FFI and the `pkg/*` dependencies. |
+| `src/core` | The emulator core: memory/registers/flags/execution, history/rewind, VGA BIOS and keyboard, devices, transport. |
+| `src/asm` | Opcode tables generated from `documentation-guide.md`, literals, lines, macros, directives, assembler, disassembler, `.binf`. |
+| `src/debug` | Expression evaluator, machine loader, breakpoints/watchpoints, console commands, panel model and debugger controller. |
+| `src/cli` | Headless `run`/`disasm` runner, flags, exit codes and device socket. |
+| `src/tui` | Terminal debugger over `pkg/tui`/`pkg/terminal`. |
+| `src/gui` | Windowed debugger over `pkg/ui`/`pkg/ui.app`. |
+| `tools` | Opcode-table generator, transcription helpers and the reference gate (`differential.py`). |
+| `tests/differential` | Authored differential corpus and the recorded Rust-oracle reference outputs. |
 | `design/DESIGN.md` | Design tokens, layout, glyphs and interaction rules. |
 | `odd/tasks/blood-rewrite.md` | Rewrite plan, specifications, task table and log. |
 | `odd/HANDOFF.md` | Current session state and historical context. |
@@ -51,13 +52,12 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 ## Building and running
 
-Requires [Blood](https://blood-lang.org/) `0.0.26` (the workspace pins it in
-`blood/workspace.blood`) and Clang 16+. On Linux the GUI's `pkg/ui` C sources
+Requires [Blood](https://blood-lang.org/) `0.0.26` (the package pins it in
+`package.blood`) and Clang 16+. On Linux the GUI's `pkg/ui` C sources
 also link against Wayland and xkbcommon (`pkg-config`, `libwayland-dev`,
 `libwayland-bin`, `libxkbcommon-dev`).
 
 ```sh
-cd blood
 blood pkg fetch
 blood check
 blood test --all-reaching --release
@@ -78,10 +78,10 @@ emo8067-gui program.asm
 ```
 
 The generated opcode tables are checked with
-`python3 blood/tools/gen_opcode_table.py --check`; the transcription gates are
+`python3 tools/gen_opcode_table.py --check`; the transcription gates are
 `python3 odd/research/verify_opcodes.py` and
 `python3 odd/research/test_extraction_contract.py`. The reference gate
-`python3 blood/tools/differential.py` compares the Blood binaries with the
+`python3 tools/differential.py` compares the Blood binaries with the
 recorded Rust-oracle outputs and, when the local gitignored examples and
 goldens are present, the 85-example state gate. The committed hardware sample
 oracle runs with the test suite; the full 646,000-case oracle

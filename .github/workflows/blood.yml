@@ -23,9 +23,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
 
 jobs:
   gate:
@@ -50,17 +47,15 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
-          working-directory: blood
 
       - name: Toolchain version
         run: blood --version
 
       - name: Fetch locked packages
-        working-directory: blood
         run: blood pkg fetch
 
       - name: Generated opcode tables
-        run: python3 blood/tools/gen_opcode_table.py --check
+        run: python3 tools/gen_opcode_table.py --check
 
       - name: Transcribed tables
         run: |
@@ -68,15 +63,12 @@ jobs:
           python3 odd/research/test_extraction_contract.py
 
       - name: Check
-        working-directory: blood
         run: blood check --frozen
 
       - name: Lint
-        working-directory: blood
         run: blood lint
 
       - name: Suite (release, overflow checks on)
-        working-directory: blood
         run: blood test --all-reaching --release
 
       # Blood checks arithmetic in every build; prove the release profile
@@ -99,7 +91,6 @@ jobs:
           grep -q integer_overflow "$RUNNER_TEMP/overflow.log"
 
       - name: Build product binaries and probes
-        working-directory: blood
         run: |
           mkdir -p "$RUNNER_TEMP/blood-bin"
           blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
@@ -113,7 +104,7 @@ jobs:
         shell: bash
         run: |
           "$RUNNER_TEMP/blood-bin/emo8067" --help >/dev/null
-          "$RUNNER_TEMP/blood-bin/emo8067" run blood/tests/differential/arith.asm --golden --max 5000 >/dev/null
+          "$RUNNER_TEMP/blood-bin/emo8067" run tests/differential/arith.asm --golden --max 5000 >/dev/null
           set +e
           "$RUNNER_TEMP/blood-bin/emo8067-tui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/tui.err"
           tui_code=$?
@@ -127,7 +118,6 @@ jobs:
           "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067
 
       - name: Benchmarks
-        working-directory: blood
         run: blood bench -k emo8067 --samples 5
 
   differential:
@@ -150,14 +140,12 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
-          working-directory: blood
 
       - name: Fetch locked packages
-        working-directory: blood
         run: blood pkg fetch
 
       - name: Reference gate
-        run: python3 blood/tools/differential.py
+        run: python3 tools/differential.py
 
   portability:
     name: Blood portability (${{ matrix.os }}, ${{ matrix.cpu }})
@@ -195,22 +183,17 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
-          working-directory: blood
 
       - name: Fetch locked packages
-        working-directory: blood
         run: blood pkg fetch
 
       - name: Check
-        working-directory: blood
         run: blood check --frozen
 
       - name: Suite (release)
-        working-directory: blood
         run: blood test --all-reaching --release
 
       - name: Release binaries
-        working-directory: blood
         run: |
           mkdir -p "$RUNNER_TEMP/blood-bin"
           blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
@@ -222,5 +205,5 @@ jobs:
         shell: bash
         run: |
           "$RUNNER_TEMP/blood-bin/emo8067" --help >/dev/null
-          "$RUNNER_TEMP/blood-bin/emo8067" run blood/tests/differential/arith.asm --golden --max 5000 >/dev/null
+          "$RUNNER_TEMP/blood-bin/emo8067" run tests/differential/arith.asm --golden --max 5000 >/dev/null
           "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067

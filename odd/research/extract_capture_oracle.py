@@ -27,7 +27,7 @@ Two files come out of it, and both are generated:
         -> odd/research/capture_oracle_full.txt   every capture
 
 The full file is the whole capture set, 646 000 cases, and it is gitignored
-beside the sample: `blood/emo8067/core/hardware_tests.blood` is the gate over
+beside the sample: `src/core/hardware_tests.blood` is the gate over
 it and stands aside when the file is not there, so `blood test` never depends
 on a file that is not in the repository.
 

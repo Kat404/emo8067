@@ -1,7 +1,7 @@
 # The deep gate: every capture the chip made.
 #
 # The everyday suite runs the committed 2 689-case sample oracle (in
-# `blood/emo8067/core/hardware_tests.blood`). The whole capture set is
+# `src/core/hardware_tests.blood`). The whole capture set is
 # 646 000 cases and 214 MB of generated text, so it is not in the repository
 # and it is not run on every push. This workflow fetches the captures,
 # generates the whole oracle, and runs the Blood research gate over it.
@@ -32,9 +32,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
   # The commit the committed oracle names as its source.
   CAPTURES_BASE: https://raw.githubusercontent.com/SingleStepTests/8086/e71c68d215a6bb8c356bd4cb3842de3bef345ca9
 
@@ -57,10 +54,8 @@ jobs:
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
           version: "0.0.26"
-          working-directory: blood
 
       - name: Fetch locked packages
-        working-directory: blood
         run: blood pkg fetch
 
       # 160 MB of gzipped captures, and 214 MB of text out of them. The
@@ -70,5 +65,4 @@ jobs:
         run: python3 odd/research/extract_capture_oracle.py --all
 
       - name: The gate
-        working-directory: blood
-        run: blood test emo8067/core/hardware_tests.blood --release -k "hardware full"
+        run: blood test src/core/hardware_tests.blood --release -k "hardware full"
