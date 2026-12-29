@@ -160,10 +160,6 @@ jobs:
             cpu: x86-64-v3
           - os: ubuntu-latest
             cpu: generic
-          # Blood publishes macOS arm64; Windows x86-64 is experimental in
-          # Blood and is not a gate (maintainer decision, 2026-12-28).
-          - os: macos-15
-            cpu: apple-m1
     env:
       BLOOD_CPU: ${{ matrix.cpu }}
     steps:
@@ -179,6 +175,47 @@ jobs:
             libwayland-dev \
             libwayland-bin \
             libxkbcommon-dev
+
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          version: "0.0.26"
+
+      - name: Fetch locked packages
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check --frozen
+
+      - name: Suite (release)
+        run: blood test --all-reaching --release
+
+      - name: Release binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood-bin"
+          blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
+          blood build emo8067.tui.main -o "$RUNNER_TEMP/blood-bin/emo8067-tui" --release
+          blood build emo8067.gui.main -o "$RUNNER_TEMP/blood-bin/emo8067-gui" --release
+          blood build emo8067.tui.screenshot.main -o "$RUNNER_TEMP/blood-bin/screenshot" --release
+
+      - name: Release binaries run
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/blood-bin/emo8067" --help >/dev/null
+          "$RUNNER_TEMP/blood-bin/emo8067" run tests/differential/arith.asm --golden --max 5000 >/dev/null
+          "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067
+
+  portability-macos:
+    name: Blood portability (macos-15, apple-m1)
+    # Hosted macOS arm64 runners are capacity-constrained and can sit queued
+    # past GitHub's 15-minute acquisition timeout, so the PR gate is the
+    # Linux matrix; macOS runs on main pushes, schedules and manual dispatch.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      BLOOD_CPU: apple-m1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:

@@ -61,7 +61,16 @@ jobs:
 
       # 160 MB of gzipped captures, and 214 MB of text out of them. The
       # cache is the script's own (odd/research/.captures), so a re-run in
-      # the same job does not download twice.
+      # the same job does not download twice; the workflow cache keeps the
+      # pinned capture set between runs so a busy raw host does not decide
+      # whether the gate runs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: odd/research/.captures
+          key: 8086-captures-e71c68d215a6bb8c356bd4cb3842de3bef345ca9
+          restore-keys: |
+            8086-captures-e71c68d215a6bb8c356bd4cb3842de3bef345ca9
+
       - name: The captures, and the whole oracle
         run: python3 odd/research/extract_capture_oracle.py --all
 

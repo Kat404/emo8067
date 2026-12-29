@@ -62,6 +62,8 @@ import hashlib
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -179,6 +181,10 @@ def fetch(path: str, cache: Path) -> bytes | None:
     The test set leaves some opcodes out on purpose: `0F` (`POP CS`), `9B`
     (`WAIT`), `F4` (`HLT`) and the two `LOCK` bytes have no captures, and
     the README says why. A missing file is data, not a failure.
+
+    Transient raw-host errors (429 and 5xx, or a dropped connection) are
+    retried with exponential backoff so a busy githubusercontent backend
+    does not fail the gate.
     """
     cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.exists() and not is_gzip(cache):
@@ -187,34 +193,37 @@ def fetch(path: str, cache: Path) -> bytes | None:
         cache.unlink()
     if not cache.exists():
         url = f"{BASE}/{path}"
-        try:
-            with urllib.request.urlopen(url, timeout=120) as response:
-                cache.write_bytes(response.read())
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            raise SystemExit(f"could not fetch {url}: {error}") from error
-        except Exception as error:  # noqa: BLE001 - the message is the report
-            # A network hiccup is not a finding about the captures, so it is
-            # retried and then reported as a file that is not there.
-            last = error
-            for _ in range(3):
-                try:
-                    with urllib.request.urlopen(url, timeout=120) as response:
-                        cache.write_bytes(response.read())
-                    last = None
+        retryable = {408, 425, 429, 500, 502, 503, 504}
+        last: Exception | None = None
+        for attempt in range(6):
+            try:
+                with urllib.request.urlopen(url, timeout=120) as response:
+                    cache.write_bytes(response.read())
+                last = None
+                break
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return None
+                last = error
+                if error.code not in retryable or attempt == 5:
                     break
-                except Exception:  # noqa: BLE001, PERF203 - retried below
-                    continue
-            if last is not None:
-                # A file that is not there (a 404) and a file the network
-                # failed to deliver look the same from here, and the raw
-                # host times out on paths that do not exist. Either way the
-                # opcode is left out, the list of them is written into the
-                # generated file, and the gate pins the number of cases, so
-                # a hole in the oracle cannot pass unnoticed.
-                print(f"could not fetch {url}: {last}", file=sys.stderr)
-                return None
+                time.sleep(min(30, 2**attempt))
+            except Exception as error:  # noqa: BLE001 - the message is the report
+                last = error
+                if attempt == 5:
+                    break
+                time.sleep(min(30, 2**attempt))
+        if last is not None:
+            if isinstance(last, urllib.error.HTTPError):
+                raise SystemExit(f"could not fetch {url}: {last}") from last
+            # A file that is not there (a 404) and a file the network
+            # failed to deliver look the same from here, and the raw
+            # host times out on paths that do not exist. Either way the
+            # opcode is left out, the list of them is written into the
+            # generated file, and the gate pins the number of cases, so
+            # a hole in the oracle cannot pass unnoticed.
+            print(f"could not fetch {url}: {last}", file=sys.stderr)
+            return None
     return cache.read_bytes()
 
 
@@ -432,8 +441,8 @@ def emit_case(out: list[str], test: dict, memory: dict[int, int]) -> None:
     # chip left the flags exactly as they were.
     final_flags = final.get("flags", initial["flags"])
     out.append(
-        "    final flags=%04X %s"
-        % (final_flags, " ".join(f"{name}={final[name]:04X}" for name in changed))
+        f"    final flags={final_flags:04X} "
+        + " ".join(f"{name}={final[name]:04X}" for name in changed)
     )
 
 
@@ -478,7 +487,10 @@ def main() -> int:
     global BASE
     BASE = resolve_base()
     cache = cache_root(BASE)
-    metadata = json.loads(fetch("v1/metadata.json", cache / "metadata.json"))
+    metadata_raw = fetch("v1/metadata.json", cache / "metadata.json")
+    if metadata_raw is None:
+        raise SystemExit("could not fetch v1/metadata.json")
+    metadata = json.loads(metadata_raw)
     header = [
         "# The 8086 hardware flag oracle, generated from SingleStepTests/8086.",
         "#",
