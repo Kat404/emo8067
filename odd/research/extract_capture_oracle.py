@@ -27,9 +27,9 @@ Two files come out of it, and both are generated:
         -> odd/research/capture_oracle_full.txt   every capture
 
 The full file is the whole capture set, 646 000 cases, and it is gitignored
-beside the sample: `crates/core/tests/hardware_full.rs` is the gate over it
-and stands aside when the file is not there, so `cargo test --workspace`
-never depends on a file that is not in the repository.
+beside the sample: `blood/emo8067/core/hardware_tests.blood` is the gate over
+it and stands aside when the file is not there, so `blood test` never depends
+on a file that is not in the repository.
 
 Three things are worth knowing about the format, and all three are read out
 of the files rather than assumed:
@@ -403,7 +403,7 @@ def row_name(test: dict) -> str:
 
 
 def emit_case(out: list[str], test: dict, memory: dict[int, int]) -> None:
-    """One test, in the format the Rust gate reads."""
+    """One test, in the format the Blood gate reads."""
     initial = test["initial"]["regs"]
     out.append("  case")
     out.append("    bytes " + " ".join(f"{byte:02X}" for byte in test["bytes"]))

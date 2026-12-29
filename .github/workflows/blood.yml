@@ -1,12 +1,12 @@
-# The Blood gate: the Rust rewrite's own checks beside the Rust CI.
+# The Blood gate: the project's CI after the Rust cutover (T16).
 #
-# The Rust workspace stays the shipping product and the differential oracle
-# until the cutover task. These jobs pin Blood 0.0.26 and Clang 16+, run the
-# same check/lint/test/build gates on the Blood tree, prove release arithmetic
-# still traps, compare Blood against the Rust binaries byte for byte, and
-# build/run the release portability matrix.
+# These jobs pin Blood 0.0.26 and Clang 16+, run the check/lint/test/build
+# gates, prove release arithmetic still traps, compare the Blood binaries
+# against the recorded Rust-oracle reference snapshots, and build/run the
+# release portability matrix. Windows x86-64 is experimental in Blood and is
+# deliberately not a gate (maintainer decision, 2026-12-28).
 #
-# The plan of record is odd/tasks/blood-rewrite.md (T15).
+# The plan of record is odd/tasks/blood-rewrite.md (T15-T16).
 
 name: Blood
 
@@ -35,8 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Clang 16+ is Blood's linker. The Wayland/xkbcommon packages are the
-      # same ones the Rust GUI job installs, so the pkg/ui C sources compile.
+      # Clang 16+ is Blood's linker. The Wayland/xkbcommon packages are what
+      # the pkg/ui C sources link against.
       - name: Clang and the GUI's system packages
         run: |
           sudo apt-get update
@@ -131,13 +131,13 @@ jobs:
         run: blood bench -k emo8067 --samples 5
 
   differential:
-    name: Differential (Rust vs Blood)
+    name: Reference gate (Blood vs recorded oracle)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Clang, Rust and the GUI's system packages
+      - name: Clang and the GUI's system packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -146,12 +146,6 @@ jobs:
             libwayland-dev \
             libwayland-bin \
             libxkbcommon-dev
-
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: "1.100.1"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
@@ -162,7 +156,7 @@ jobs:
         working-directory: blood
         run: blood pkg fetch
 
-      - name: Differential gate
+      - name: Reference gate
         run: python3 blood/tools/differential.py
 
   portability:
@@ -178,8 +172,8 @@ jobs:
             cpu: x86-64-v3
           - os: ubuntu-latest
             cpu: generic
-          # Blood publishes macOS arm64; Windows x86-64 is experimental and
-          # stays a documented maintainer gate (odd/tasks/blood-rewrite.md S7).
+          # Blood publishes macOS arm64; Windows x86-64 is experimental in
+          # Blood and is not a gate (maintainer decision, 2026-12-28).
           - os: macos-latest
             cpu: apple-m1
     env:
