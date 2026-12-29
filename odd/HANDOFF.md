@@ -41,7 +41,7 @@ tests green in `--release`, zero lint findings in `emo8067.debug`).
 T10 (`emo8067.cli`) is now done in `b337e65` (323 Blood tests green in
 `--release`, `blood/cli` built, zero lint findings in `emo8067.cli`,
 byte-for-byte differential match vs Rust on `run --golden` and
-`disasm`). T11 (`emo8067.tui` state/runtime: `app.blood`, `theme.blood`, `main.blood`, 63 tests) is done in `4cfc886` under Blood 0.0.26 (386 Blood tests green, TUI binary builds); T12 views and screenshot/layout probes are next. `main` also carries the
+`disasm`). T11 (`emo8067.tui` state/runtime: `app.blood`, `theme.blood`, `main.blood`, 63 tests) is done in `4cfc886` under Blood 0.0.26 (386 Blood tests green, TUI binary builds); T12 (TUI views: `ui.blood` 1085 lines, 33 UI probes, theme/VGA tests re-enabled) is done in `7d1fdcc` (421 Blood tests green, TUI binary builds, lint clean); T13 GUI shell is next. `main` also carries the
 published `Cargo.toml` manifest normalization (`173df79`).
 
 ## Where the 2026-12-01 work is
