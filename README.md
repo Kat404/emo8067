@@ -39,13 +39,15 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 | Path | What it is |
 |---|---|
-| `package.blood` | The one Blood package (`emo8067`): toolchain pin, entry, FFI and the `pkg/*` dependencies. |
+| `workspace.blood` | Blood workspace pinning `0.0.26` and the root package plus the `gui/` member. |
+| `package.blood` | Root Blood package (`emo8067`, entry `emo8067.cli.main`): core/asm/debug/CLI/TUI and their dependencies (`terminal`, `tui`, `ui.tokens`), with no `pkg/ui`. |
+| `gui/package.blood` | GUI workspace member (`emo8067.gui`): `pkg/ui`/`pkg/ui.app` plus the root package. |
 | `src/core` | The emulator core: memory/registers/flags/execution, history/rewind, VGA BIOS and keyboard, devices, transport. |
 | `src/asm` | Opcode tables generated from `documentation-guide.md`, literals, lines, macros, directives, assembler, disassembler, `.binf`. |
 | `src/debug` | Expression evaluator, machine loader, breakpoints/watchpoints, console commands, panel model and debugger controller. |
 | `src/cli` | Headless `run`/`disasm` runner, flags, exit codes and device socket. |
 | `src/tui` | Terminal debugger over `pkg/tui`/`pkg/terminal`. |
-| `src/gui` | Windowed debugger over `pkg/ui`/`pkg/ui.app`. |
+| `gui/src` | Windowed debugger over `pkg/ui`/`pkg/ui.app`. |
 | `tools` | Opcode-table generator, transcription helpers and the reference gate (`differential.py`). |
 | `tests/differential` | Authored differential corpus and the recorded Rust-oracle reference outputs. |
 | `design/DESIGN.md` | Design tokens, layout, glyphs and interaction rules. |
@@ -56,17 +58,27 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 ## Building and running
 
-Requires [Blood](https://blood-lang.org/) `0.0.26` (the package pins it in
-`package.blood`) and Clang 18+ (`pkg/ui` compiles its C sources with
-`-std=c23`, which Clang 16 rejects). On Linux the GUI's `pkg/ui` C sources
-also link against Wayland and xkbcommon (`pkg-config`, `libwayland-dev`,
-`libwayland-bin`, `libxkbcommon-dev`).
+Requires [Blood](https://blood-lang.org/) `0.0.26` (pinned in
+`workspace.blood`). The root package (core/asm/debug/CLI/TUI) uses Blood's
+normal linker requirement (Clang 16+ per Blood's guide). The GUI's `pkg/ui`
+C sources use `-std=c23`, so the GUI package requires **Clang 18+**; on Linux
+it also links against Wayland and xkbcommon (`pkg-config`, `libwayland-dev`,
+`libwayland-bin`, `libxkbcommon-dev`). Core/CLI/TUI-only gates do not link
+`pkg/ui`.
 
 ```sh
 blood pkg fetch
 blood check
 blood test --all-reaching --release
 blood lint
+
+# Core/CLI/TUI only (no pkg/ui link):
+blood check --frozen src
+blood test --all-reaching --release src
+
+# GUI package only (Clang 18+ and Wayland/xkbcommon):
+blood check --frozen gui/src
+blood test --all-reaching --release gui/src
 
 blood build emo8067.cli.main -o emo8067-cli --release
 blood build emo8067.tui.main -o emo8067-tui --release
@@ -108,7 +120,9 @@ checked arithmetic (overflow checks on).
 ## Status
 
 The project is 100% Blood on `main`; PR #9 merged the Rust-to-Blood rewrite
-at `e6fc1ef` (2026-12-30) and the old Rust tree is gone. The core covers the 20-bit
+at `e6fc1ef` (2026-12-30) and the old Rust tree is gone. The workspace keeps
+the CLI/TUI/core in the root `emo8067` package and the GUI in `emo8067.gui`
+so core gates do not link `pkg/ui`. The core covers the 20-bit
 address space, registers, FLAGS, ModR/M decoding, the 8086/8088 instruction
 set with exact flag semantics, the BIOS video/keyboard services, devices and
 the return-to-BIOS interrupt path, history/rewind, the assembler and

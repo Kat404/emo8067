@@ -47,11 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Clang (Blood's linker, 18+ for pkg/ui's -std=c23)
+      - name: Clang (Blood's linker)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang
-          clang -std=c23 -E -x c /dev/null >/dev/null
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:

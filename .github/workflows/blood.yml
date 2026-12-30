@@ -1,12 +1,15 @@
 # The Blood gate: the project's CI after the Rust cutover (T16).
 #
-# These jobs pin Blood 0.0.26 and Clang 18+ (pkg/ui compiles C with -std=c23), run the check/lint/test/build
-# gates, prove release arithmetic still traps, compare the Blood binaries
-# against the recorded Rust-oracle reference snapshots, and build/run the
-# release portability matrix. Windows x86-64 is experimental in Blood and is
+# These jobs pin Blood 0.0.26, run the check/lint/test/build gates, prove
+# release arithmetic still traps, compare the Blood binaries against the
+# recorded Rust-oracle reference snapshots, and build/run the release
+# portability matrix. The root package (core/asm/debug/CLI/TUI) does not link
+# pkg/ui; the GUI package is gated separately and needs Clang 18+ and the
+# Wayland/xkbcommon packages. Windows x86-64 is experimental in Blood and is
 # deliberately not a gate (maintainer decision, 2026-12-28).
 #
-# The plan of record is odd/tasks/blood-rewrite.md (T15-T16).
+# The plan of record is odd/tasks/blood-rewrite.md (T15-T16) and
+# odd/tasks/split-gui-package.md.
 
 name: Blood
 
@@ -32,19 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Clang 18+ is Blood's linker; pkg/ui compiles C sources with -std=c23,
-      # which Clang 16 rejects. The Wayland/xkbcommon packages are what the
-      # pkg/ui C sources link against.
-      - name: Clang and the GUI's system packages
+      # The root package does not link pkg/ui; only Blood's linker is needed.
+      - name: Clang (Blood's linker)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang \
-            pkg-config \
-            libwayland-dev \
-            libwayland-bin \
-            libxkbcommon-dev
-          clang -std=c23 -E -x c /dev/null >/dev/null
+          sudo apt-get install -y --no-install-recommends clang
 
       - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
         with:
@@ -67,13 +62,13 @@ jobs:
           python3 odd/research/test_extraction_contract.py
 
       - name: Check
-        run: blood check --frozen
+        run: blood check --frozen src
 
       - name: Lint
-        run: blood lint
+        run: blood lint src
 
       - name: Suite (release, overflow checks on)
-        run: blood test --all-reaching --release
+        run: blood test --all-reaching --release src
 
       # Blood checks arithmetic in every build; prove the release profile
       # still traps instead of wrapping.
@@ -99,10 +94,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/blood-bin"
           blood build emo8067.cli.main -o "$RUNNER_TEMP/blood-bin/emo8067" --release
           blood build emo8067.tui.main -o "$RUNNER_TEMP/blood-bin/emo8067-tui" --release
-          blood build emo8067.gui.main -o "$RUNNER_TEMP/blood-bin/emo8067-gui" --release
           blood build emo8067.tui.screenshot.main -o "$RUNNER_TEMP/blood-bin/screenshot" --release
           blood build emo8067.cli.oracle.main -o "$RUNNER_TEMP/blood-bin/asm-oracle" --release
-          blood build emo8067.gui.oracle.main -o "$RUNNER_TEMP/blood-bin/screen-oracle" --release
 
       - name: Binaries run
         shell: bash
@@ -112,17 +105,65 @@ jobs:
           set +e
           "$RUNNER_TEMP/blood-bin/emo8067-tui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/tui.err"
           tui_code=$?
-          "$RUNNER_TEMP/blood-bin/emo8067-gui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/gui.err"
-          gui_code=$?
           set -e
           test "$tui_code" -eq 2
-          test "$gui_code" -eq 2
           grep -q "emo8067-tui: /nonexistent.asm: file not found: /nonexistent.asm" "$RUNNER_TEMP/tui.err"
-          grep -q "emo8067-gui: /nonexistent.asm: file not found: /nonexistent.asm" "$RUNNER_TEMP/gui.err"
           "$RUNNER_TEMP/blood-bin/screenshot" --text 80 24 "$RUNNER_TEMP/shot.svg" | grep -q emo8067
 
       - name: Benchmarks
         run: blood bench -k emo8067 --samples 5
+
+  gui:
+    name: GUI gate (linux, 0.0.26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Clang and the GUI's system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            pkg-config \
+            libwayland-dev \
+            libwayland-bin \
+            libxkbcommon-dev
+          clang -std=c23 -E -x c /dev/null >/dev/null
+
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          version: "0.0.26"
+
+      - name: Fetch locked packages
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+
+      - name: Check
+        run: blood check --frozen gui/src
+
+      - name: Lint
+        run: blood lint gui/src
+
+      - name: Suite (release)
+        run: blood test --all-reaching --release gui/src
+
+      - name: Build GUI and screen oracle
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood-bin"
+          blood build emo8067.gui.main -o "$RUNNER_TEMP/blood-bin/emo8067-gui" --release
+          blood build emo8067.gui.oracle.main -o "$RUNNER_TEMP/blood-bin/screen-oracle" --release
+
+      - name: GUI runs
+        shell: bash
+        run: |
+          set +e
+          "$RUNNER_TEMP/blood-bin/emo8067-gui" /nonexistent.asm >/dev/null 2>"$RUNNER_TEMP/gui.err"
+          gui_code=$?
+          set -e
+          test "$gui_code" -eq 2
+          grep -q "emo8067-gui: /nonexistent.asm: file not found: /nonexistent.asm" "$RUNNER_TEMP/gui.err"
 
   differential:
     name: Reference gate (Blood vs recorded oracle)

@@ -13,8 +13,10 @@ a real open item, not a reminder.
 
 **Current state (2026-12-30):** `main` is at `e6fc1ef` (PR #9 merged and
 `feat/blood-rewrite` deleted; GitHub and Codeberg carry only `main`). The
-Blood package has 576 tests, lint 0 findings, 199 differential comparisons
-and the 646,000-case capture gate green.
+Blood workspace has 576 tests (533 root + 43 GUI), lint 0 findings, 199
+differential comparisons and the 646,000-case capture gate green. The root
+package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency; the
+GUI is the `gui/` workspace member `emo8067.gui`.
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,
