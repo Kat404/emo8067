@@ -11,8 +11,10 @@ a real open item, not a reminder.
 
 ## Where the 2026-12-28 Blood rewrite is
 
-**Current state (2026-12-30):** `main` is at `e6fc1ef` (PR #9 merged and
-`feat/blood-rewrite` deleted; GitHub and Codeberg carry only `main`). The
+**Current state (2026-12-30):** the Blood workspace is pinned to 0.0.27
+(`workspace.blood`, lock refreshed; `blood rewrite` reports 0 files to
+change). `main` is at `e6fc1ef` (PR #9 merged); PR #10 carries the GUI
+package split, and this upgrade is on `feat/blood-0.0.27`. The
 Blood workspace has 576 tests (533 root + 43 GUI), lint 0 findings, 199
 differential comparisons and the 646,000-case capture gate green. The root
 package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency; the
@@ -22,7 +24,7 @@ The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,
 Cargo manifests and Rust-only CI, and T17 `8e19edb` collapsed the scaffold
 into one root `emo8067` package under `src/{core,asm,debug,cli,tui,gui}`
-(Blood 0.0.26 pinned since L23; `blood check`, `blood test --all-reaching`,
+(Blood 0.0.27 pinned since the upgrade; `blood check`, `blood test --all-reaching`,
 `blood lint` and `blood build` are green). `README.md` documents the Blood
 layout/platforms (Linux x86-64 `x86-64-v3`/`generic` and macOS arm64; Windows
 x86-64 experimental and not gated, maintainer decision 2026-12-28). T2 ported
