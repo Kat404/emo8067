@@ -1,0 +1,132 @@
+namespace emo8067.tui.theme
+
+/// The screen's ground.
+pub fn canvas_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x11141A)
+}
+
+/// The header's and the bottom band's ground: one step above the canvas.
+pub fn surface_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x161B22)
+}
+
+/// The thin rules between the sections.
+pub fn rule_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x2B3138)
+}
+
+/// The values and the instruction's text.
+pub fn text_primary() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0xC3CCDC)
+}
+
+/// The labels and the addresses.
+pub fn text_secondary() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x8B95A5)
+}
+
+/// What has run, and the gutter's addresses.
+pub fn text_muted() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x616B7A)
+}
+
+/// The focus, and the instruction the machine is at.
+pub fn accent_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x56B6C2)
+}
+
+/// A breakpoint.
+pub fn warning_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0xD6B352)
+}
+
+/// A watchpoint, and a refusal.
+pub fn error_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0xE06C75)
+}
+
+/// A value that was written.
+pub fn success_color() -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.hex(0x98C379)
+}
+
+/// The colour of a pixel: the DAC's own entry for its index.
+pub fn pixel(index: u8) -> (u8, u8, u8) {
+    emo8067.core.VGA_DAC[index.to_u64()]
+}
+
+/// The DAC's entry as a terminal colour.
+pub fn vga(index: u8) -> ui.tokens.PackedColor {
+    let (red, green, blue) = pixel(index)
+    ui.tokens.PackedColor.rgb(red, green, blue)
+}
+
+/// The style of the screen: the canvas, and the text on it.
+pub fn canvas() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_primary(), background: canvas_color() }
+}
+
+/// The style of the header and the bottom band: the surface, and the text on it.
+pub fn surface() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_primary(), background: surface_color() }
+}
+
+/// The style of a rule: the thin line between two sections.
+pub fn rule() -> tui.TextOptions {
+    tui.TextOptions { foreground: rule_color() }
+}
+
+/// The style of the name of the section that has the focus.
+pub fn title() -> tui.TextOptions {
+    tui.TextOptions { foreground: accent_color(), bold: true }
+}
+
+/// The style of the name of a section that does not have the focus.
+pub fn muted() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_muted() }
+}
+
+/// The style of a value.
+pub fn value() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_primary() }
+}
+
+/// The style of a label: the name of a register, the name of a flag.
+pub fn label() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_secondary() }
+}
+
+/// The style of meta: the file and the line of the source strip.
+pub fn meta() -> tui.TextOptions {
+    tui.TextOptions { foreground: text_secondary(), italic: true }
+}
+
+/// The style of the accent: the focus, and the instruction the machine is at.
+pub fn accent() -> tui.TextOptions {
+    tui.TextOptions { foreground: accent_color() }
+}
+
+/// The style of a breakpoint.
+pub fn warning() -> tui.TextOptions {
+    tui.TextOptions { foreground: warning_color() }
+}
+
+/// The style of a watchpoint, and of a refusal.
+pub fn error() -> tui.TextOptions {
+    tui.TextOptions { foreground: error_color() }
+}
+
+/// The style of a value that was written.
+pub fn success() -> tui.TextOptions {
+    tui.TextOptions { foreground: success_color() }
+}
+
+/// The style of a cell of the guest's screen: the guest's own VGA colours.
+pub fn guest(foreground: u8, background: u8, blink: bool) -> tui.TextOptions {
+    let attributes: u16 = if blink { ui.tokens.ATTR_BLINK } else { 0u16 }
+    tui.TextOptions {
+        foreground: vga(foreground & 0x07u8)
+        background: vga(background & 0x0Fu8)
+        attributes: attributes
+    }
+}

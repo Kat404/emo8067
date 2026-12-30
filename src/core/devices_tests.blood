@@ -1,0 +1,100 @@
+namespace emo8067.core
+
+priv fn device_machine(code: [u8], move bus: DeviceBus) -> Cpu {
+    let cpu = Cpu.new()
+    cpu.bus = bus
+    let _ = cpu.mem.load_at(0x10000, code)
+    cpu.regs.set_segment(Seg.Cs, 0x1000)
+    cpu.regs.set_segment(Seg.Ss, 0x2000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu
+}
+
+priv fn device_step(mut cpu: Cpu) -> StepInfo {
+    match cpu.step() {
+        .Ok(info) => info,
+        .Err(_) => {
+            assert false
+            StepInfo { at: 0, opcode: 0, next_ip: 0 }
+        }
+    }
+}
+
+test "traffic lights take a word and show lit lamps" {
+    let bus = DeviceBus.new()
+    bus.add_traffic_lights()
+    let cpu = device_machine([0xB8, 0x44, 0x2C, 0xE7, 0x04, 0xE5, 0x04], move bus)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0C44
+}
+
+test "stepper motor keeps three phases and ready bit" {
+    let bus = DeviceBus.new()
+    bus.add_stepper_motor()
+    let cpu = device_machine([0xB0, 0x01, 0xE6, 0x07, 0xE4, 0x07], move bus)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    assert (cpu.regs.byte(Reg8.Al) & 0x07) == 0x01
+    assert (cpu.regs.byte(Reg8.Al) & 0x80) != 0
+}
+
+test "robot moves turns and reports status" {
+    let bus = DeviceBus.new()
+    bus.attach_robot()
+    let cpu = device_machine([0xB0, 0x01, 0xE6, 0x09], move bus)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    assert cpu.bus.robot.position() == (0, -1)
+
+    let bus = DeviceBus.new()
+    bus.attach_robot()
+    let cpu = device_machine([0xB0, 0x03, 0xE6, 0x09], move bus)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    assert cpu.bus.robot.facing() == 1
+    assert (cpu.bus.robot.status() & ROBOT_STATUS_BUSY) == 0
+    assert (cpu.bus.robot.status() & ROBOT_STATUS_ERROR) == 0
+}
+
+test "robot data register says what it examined" {
+    let bus = DeviceBus.new()
+    bus.attach_robot()
+    let cpu = device_machine([0xB0, 0x04, 0xE6, 0x09, 0xE4, 0x0B], move bus)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    let _ = device_step(mut cpu)
+    assert cpu.bus.robot.data() == ROBOT_DATA_NOTHING
+    assert (cpu.bus.robot.status() & ROBOT_STATUS_NEW_DATA) != 0
+    assert (cpu.regs.byte(Reg8.Al) & ROBOT_STATUS_NEW_DATA) == ROBOT_STATUS_NEW_DATA
+}
+
+test "unowned port reads ones and keeps writes nowhere" {
+    let cpu = device_machine([0xE4, 0x60], DeviceBus.new())
+    let _ = device_step(mut cpu)
+    assert cpu.regs.byte(Reg8.Al) == 0xFF
+}
+
+test "counter port reads and counts writes" {
+    let bus = DeviceBus.new()
+    bus.add_counter(0x60, 7)
+    assert bus.read(0x60) == 7
+    assert bus.read(0x61) == 0xFF
+    bus.write(0x60, 41)
+    assert bus.read(0x60) == 42
+    assert bus.counter(0x60) == 42
+    assert bus.has(0x60)
+    assert bus.len() == 1
+    assert !bus.is_empty()
+}
+
+test "port space is the flat 64k view" {
+    let bus = DeviceBus.new()
+    bus.add_counter(0x60, 0x5A)
+    let space = bus.port_space()
+    assert space.len() == 0x10000
+    assert space[0x60] == 0x5A
+    assert space[0x61] == 0xFF
+}

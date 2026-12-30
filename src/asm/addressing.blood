@@ -1,0 +1,376 @@
+namespace emo8067.asm.addressing
+
+/// A register a memory reference can name.
+@derive(Copy, Eq, Show)
+pub enum Reg {
+    Bx
+    Sp
+    Bp
+    Si
+    Di
+}
+
+pub fn Reg.name(r: Reg) -> str {
+    match r {
+        .Bx => "BX"
+        .Sp => "SP"
+        .Bp => "BP"
+        .Si => "SI"
+        .Di => "DI"
+    }
+}
+
+/// A memory reference, taken apart.
+@derive(Eq, Show)
+pub struct Address {
+    pub label: Option<str>
+    pub base: Option<Reg>
+    pub index: Option<Reg>
+    pub displacement: Option<i64>
+}
+
+pub fn Address.empty() -> Address {
+    Address { label: .None, base: .None, index: .None, displacement: .None }
+}
+
+/// What went wrong.
+@derive(Eq, Show)
+pub enum Error {
+    WrongAddressing { base: str, index: str }
+    DisplacementTooBig { value: i64 }
+    NotABase { name: str }
+    NotAReference { text: str }
+    NoAddress
+}
+
+/// A memory reference, as the source wrote it.
+@derive(Eq, Show)
+pub struct Reference {
+    pub address: Address
+    pub width: Option<emo8067.asm.modrm.Width>
+    pub segment: Option<str>
+}
+
+priv fn find_opt(s: str, needle: str) -> Option<u64> {
+    try {
+        .Some(s.find(needle)?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+priv fn has_ws(s: str) -> bool {
+    let i = 0u64
+    while i < s.len() {
+        if is_ws(s.byte(i)) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.len() == 0 {
+        return false
+    }
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn split_head(s: str) -> (str, str) {
+    let i = 0u64
+    while i < s.len() {
+        if is_ws(s.byte(i)) {
+            return (s[..i].clone(), s[i..].trim_start().clone())
+        }
+        i += 1u64
+    }
+    (s.clone(), "")
+}
+
+priv fn trim_leading_dots(s: str) -> str {
+    let start = 0u64
+    while start < s.len() && s.byte(start) == '.' {
+        start += 1u64
+    }
+    s[start..].clone()
+}
+
+
+/// Read a memory reference: `[BX+SI+4]`, `WORD PTR [1234h]`, `BYTE PTR DS:[BX]`.
+pub fn parse(text: str) -> Result<Reference, Error> {
+    let rest = text.trim()
+    if find_opt(rest, "[") is .Some(at) {
+        let name = rest[..at].trim()
+        let inner = rest[at..].trim()
+        let upper = std.text.ascii_upper_str(name)
+        if !name.is_empty()
+            && !all_digits(name)
+            && !has_ws(name)
+            && !name.starts_with("[")
+            && !name.ends_with(":")
+            && upper != "BYTE" && upper != "WORD" && upper != "PTR"
+        {
+            let reference = parse(inner)?
+            reference.address.label = .Some(name.clone())
+            return .Ok(reference)
+        }
+    }
+
+    let width: Option<emo8067.asm.modrm.Width> = .None
+    let segment: Option<str> = .None
+    let rest_text = rest.clone()
+    loop {
+        let pair = split_head(rest_text)
+        let word = pair.0
+        let tail = pair.1
+        let upper = std.text.ascii_upper_str(word)
+        if upper == "BYTE" {
+            width = .Some(.Byte)
+            rest_text = tail
+            match strip_word(rest_text, "PTR") {
+                .Some(t) => rest_text = t,
+                .None => {}
+            }
+        } else if upper == "WORD" {
+            width = .Some(.Word)
+            rest_text = tail
+            match strip_word(rest_text, "PTR") {
+                .Some(t) => rest_text = t,
+                .None => {}
+            }
+        } else if upper == "CS" || upper == "DS" || upper == "ES" || upper == "SS"
+            || upper == ".CS" || upper == ".DS" || upper == ".ES" || upper == ".SS"
+        {
+            segment = .Some(trim_leading_dots(word))
+            rest_text = tail
+        } else {
+            break
+        }
+    }
+
+    let names = ["CS", "DS", "ES", "SS", ".CS", ".DS", ".ES", ".SS"]
+    for name in names {
+        if rest_text.len() > name.len() {
+            let head = rest_text[..name.len()]
+            if std.text.eq_ignore_ascii_case(head, name) {
+                let tail = rest_text[name.len()..]
+                if tail.starts_with(":") {
+                    segment = .Some(trim_leading_dots(name))
+                    rest_text = tail[1..].clone()
+                    break
+                }
+            }
+        }
+    }
+
+    let groups: Vec<str> = []
+    let remaining = rest_text.trim()
+    let scan = remaining
+    loop {
+        match find_opt(scan, "[") {
+            .Some(at) => {
+                let after = scan[at + 1u64..]
+                match find_opt(after, "]") {
+                    .Some(end) => {
+                        groups.push(after[..end].clone())
+                        scan = after[end + 1u64..].clone()
+                    }
+                    .None => break,
+                }
+            }
+            .None => break,
+        }
+    }
+    let rest_after_groups = scan.clone()
+
+    let address = Address.empty()
+    if groups.len() == 0 {
+        let name = rest_after_groups.trim()
+        if name.is_empty() {
+            return .Err(Error.NotAReference { text: text.clone() })
+        }
+        address.label = .Some(name.clone())
+        return .Ok(Reference { address: address, width: width, segment: segment })
+    }
+
+    for group in groups {
+        let rest_g = group.trim()
+        let negative = false
+        while !rest_g.is_empty() {
+            if rest_g.starts_with("-") {
+                negative = true
+                rest_g = rest_g[1..].trim_start()
+                continue
+            }
+            if rest_g.starts_with("+") {
+                rest_g = rest_g[1..].trim_start()
+                continue
+            }
+            let at = 0u64
+            let found = false
+            let i = 0u64
+            while i < rest_g.len() {
+                let b = rest_g.byte(i)
+                if b == '+' || b == '-' {
+                    at = i
+                    found = true
+                    break
+                }
+                i += 1u64
+            }
+            let term = if found { rest_g[..at].trim() } else { rest_g.clone() }
+            let tail = if found { rest_g[at..].clone() } else { "" }
+            match register(term) {
+                .Some(reg) => {
+                    if address.base is .Some(_) {
+                        address.index = .Some(reg)
+                    } else {
+                        address.base = .Some(reg)
+                    }
+                }
+                .None => {
+                    match emo8067.asm.parse(term) {
+                        .Ok(value) => {
+                            let signed = if negative { 0i64 - value } else { value }
+                            let old = address.displacement ?? 0
+                            address.displacement = .Some(old + signed)
+                        }
+                        .Err(_) => {
+                            address.label = .Some(term.clone())
+                        }
+                    }
+                }
+            }
+            rest_g = tail
+        }
+    }
+    .Ok(Reference { address: address, width: width, segment: segment })
+}
+
+priv fn strip_word(text: str, word: str) -> Option<str> {
+    let pair = split_head(text)
+    if pair.0.is_empty() || pair.1.is_empty() {
+        return .None
+    }
+    if !std.text.eq_ignore_ascii_case(pair.0, word) {
+        return .None
+    }
+    .Some(pair.1.trim_start().clone())
+}
+
+/// The register a term names, if it names one.
+pub fn register(term: str) -> Option<Reg> {
+    let upper = std.text.ascii_upper_str(term)
+    if upper == "BX" {
+        .Some(.Bx)
+    } else if upper == "SP" {
+        .Some(.Sp)
+    } else if upper == "BP" {
+        .Some(.Bp)
+    } else if upper == "SI" {
+        .Some(.Si)
+    } else if upper == "DI" {
+        .Some(.Di)
+    } else {
+        .None
+    }
+}
+
+/// The segment a reference is in when the source did not say.
+pub fn default_segment(address: Address) -> str {
+    match address.base {
+        .Some(.Bp) => return "SS"
+        .Some(.Sp) => return "SS"
+        _ => {}
+    }
+    match address.index {
+        .Some(.Bp) => return "SS"
+        .Some(.Sp) => return "SS"
+        _ => {}
+    }
+    "DS"
+}
+
+/// The MOD, the R/M and the displacement bytes a reference needs.
+pub fn encode(address: Address) -> Result<(emo8067.asm.modrm.Mod, u8, Vec<u8>), Error> {
+    if address.base is .Some(_) && address.index is .Some(_) {
+        let base = match address.base { .Some(r) => r, .None => Reg.Bx }
+        let index = match address.index { .Some(r) => r, .None => Reg.Bx }
+        let bn = base.name()
+        let inn = index.name()
+        if (bn == "BX" && inn == "BP") || (bn == "BP" && inn == "BX") {
+            return .Err(Error.WrongAddressing { base: bn, index: inn })
+        }
+        if (bn == "SI" && inn == "DI") || (bn == "DI" && inn == "SI") {
+            return .Err(Error.WrongAddressing { base: bn, index: inn })
+        }
+    }
+    // The same table the Rust oracle uses: a pair in the wrong order falls
+    // through to 0b110, and `matrix[si][bx]` pins that shape.
+    let rm: u8 = 0b110
+    match (address.base, address.index) {
+        (.Some(.Bx), .Some(.Si)) => rm = 0b000
+        (.Some(.Bx), .Some(.Di)) => rm = 0b001
+        (.Some(.Bp), .Some(.Si)) => rm = 0b010
+        (.Some(.Bp), .Some(.Di)) => rm = 0b011
+        (.Some(.Si), .None) => rm = 0b100
+        (.Some(.Di), .None) => rm = 0b101
+        (.Some(.Bp), .None) => rm = 0b110
+        (.Some(.Bx), .None) => rm = 0b111
+        (.None, .Some(.Si)) => rm = 0b100
+        (.None, .Some(.Di)) => rm = 0b101
+        (.None, .None) => rm = 0b110
+        _ => rm = 0b110
+    }
+    if address.base is .Some(_) && address.index is .Some(_) {
+        // Pairs were handled above: BX/BP and SI/DI are refused, and the
+        // remaining pairs select their rm in the base match.
+    }
+    let plain = address.base is .None && address.index is .None
+    let modrm: emo8067.asm.modrm.Mod = .Memory
+    let bytes: Vec<u8> = []
+    if plain {
+        let displacement = match address.displacement {
+            .Some(d) => d,
+            .None => return .Err(Error.NoAddress),
+        }
+        bytes = displacement_word(displacement)?
+    } else {
+        let d = address.displacement ?? 0
+        if d == 0 {
+            modrm = .Memory
+        } else if d >= -128 && d <= 127 {
+            modrm = .Byte
+            bytes.push(d.to_u8())
+        } else {
+            modrm = .Word
+            let word = displacement_word(d)?
+            for b in word {
+                bytes.push(b)
+            }
+        }
+    }
+    .Ok((modrm, rm, bytes))
+}
+
+/// The two bytes of a word displacement, little endian.
+priv fn displacement_word(value: i64) -> Result<Vec<u8>, Error> {
+    if value < -32768 || value > 0xFFFF {
+        return .Err(Error.DisplacementTooBig { value: value })
+    }
+    let word = value.to_u16()
+    .Ok([(word & 0x00FF).to_u8(), (word >> 8u16).to_u8()])
+}

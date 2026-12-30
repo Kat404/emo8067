@@ -1,0 +1,383 @@
+namespace emo8067.gui.app
+
+@derive(Eq, Show)
+priv enum GuiLoad {
+    Bad { message: str }
+}
+
+priv fn gui_app_of(source: str, name: str) -> Result<App, GuiLoad> needs { std.sys.Fs } {
+    let path = "/gui-${name}.asm"
+    let written: Result<(), GuiLoad> = try {
+        std.sys.write_text(path, source)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(.Bad { message: "write failed" })
+    }
+    match written {
+        .Ok(_) => {}
+        .Err(error) => return .Err(error)
+    }
+    match App.new(.Some(path)) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn gui_empty() -> Result<App, GuiLoad> needs { std.sys.Fs } {
+    match App.new(.None) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn gui_app_with_code() -> Result<App, GuiLoad> needs { std.sys.Fs } {
+    let app = gui_empty()?
+    assert app.debugger.cpu.mem.load_at(0x0100u32, [0xB8u8, 0x34u8, 0x12u8, 0x90u8]).is_ok()
+    app.debugger.cpu.regs.ip = 0x0100
+    .Ok(app)
+}
+
+priv fn gui_here(app: App) -> emo8067.gui.ui.Here {
+    emo8067.gui.ui.Here { segment: app.panels.registers.cs, offset: app.panels.registers.ip }
+}
+
+priv fn gui_snapshot_is_fresh(app: App) -> bool {
+    let panels = app.debugger.panels_with(app.debugger.ui.disassembly_len)
+    if app.panels != panels { return false }
+    let rows = emo8067.gui.ui.listing(panels, gui_here(app))
+    app.rows == rows
+}
+
+const GUI_DATA: u16 = 0x0040
+const GUI_BUFFER: u16 = 0x001E
+const GUI_TAIL: u16 = 0x001C
+
+test "gui app listing anchored on the instruction pointer" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_of("org 100h\nmov ax, 1234h\nhlt\n", "anchor")?
+        assert app.rows.len() > 0
+        assert app.rows[0].address == "0000:0100"
+        assert app.rows[0].here
+        let expected = emo8067.gui.ui.listing(app.panels, emo8067.gui.ui.Here { segment: 0u16, offset: 0x0100u16 })
+        assert app.rows == expected
+    }
+}
+
+test "gui app empty machine opens a window state" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.debugger.name == "no program"
+        assert app.debugger.cpu.regs.ip == 0
+        assert app.debugger.cpu.mem.read_u8(0, 0) == 0
+        let expected = emo8067.gui.ui.listing(app.panels, emo8067.gui.ui.Here { segment: 0u16, offset: 0u16 })
+        assert app.rows == expected
+    }
+}
+
+test "gui app refuses a program that does not assemble" {
+    provide { std.sys.MemFs } {
+        match gui_app_of("nosuchinstruction ax\n", "broken") {
+            .Err(error) => match error {
+                .Bad { message } => {
+                    assert std.text.contains(message, "/gui-broken.asm")
+                    assert std.text.contains(message, "unknown instruction")
+                }
+            }
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "gui app refuses a program that does not load with its file" {
+    provide { std.sys.MemFs } {
+        match gui_app_of("#load_segment=FFFF#\n#load_offset=000F#\nmov ax, 1234h\n", "too-big") {
+            .Err(error) => match error {
+                .Bad { message } => {
+                    assert std.text.contains(message, "/gui-too-big.asm")
+                    assert std.text.contains(message, "does not fit")
+                }
+            }
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "gui app step reaches the controller and refreshes panels and rows" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_with_code()?
+        let _ = app.step()
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        assert app.debugger.steps == 1
+        assert app.panels == app.debugger.panels_with(app.debugger.ui.disassembly_len)
+        assert app.rows[0].address == "0000:0103"
+        assert gui_snapshot_is_fresh(app)
+        app.step_back()
+        assert app.debugger.steps == 0
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        assert gui_snapshot_is_fresh(app)
+        app.step_over()
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        assert gui_snapshot_is_fresh(app)
+        app.toggle_breakpoint()
+        assert app.debugger.breakpoints.breakpoints().len() == 1
+        assert gui_snapshot_is_fresh(app)
+        app.toggle_watchpoint()
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        assert gui_snapshot_is_fresh(app)
+        app.run_to_the_next_breakpoint()
+        assert gui_snapshot_is_fresh(app)
+    }
+}
+
+test "gui app controller and gui fields never share a name" {
+    let gui: [str; 5] = ["debugger", "panels", "rows", "edit_target", "screen_open"]
+    let controller: [str; 11] = [
+        "cpu", "name", "program", "breakpoints", "executed", "last_ran",
+        "steps", "console", "ui", "finished", "status"
+    ]
+    assert gui.len() == 5 && controller.len() == 11
+    let i: u64 = 0
+    while i < gui.len() {
+        let j: u64 = 0
+        while j < controller.len() {
+            assert gui[i] != controller[j]
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+test "gui app function keys reach the one controller" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_with_code()?
+        app.key(.F { n: 8u8 })
+        assert app.debugger.steps == 1
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        app.key(.F { n: 6u8 })
+        assert app.debugger.steps == 0
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        app.key(.F { n: 9u8 })
+        assert app.debugger.breakpoints.breakpoints().len() == 1
+        app.key(.F { n: 7u8 })
+        assert app.debugger.steps == 1
+        app.key(.F { n: 5u8 })
+        assert app.debugger.finished
+    }
+}
+
+test "gui app console runs through the controller" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        app.debugger.console.text = "r AX"
+        app.run_console()
+        assert app.debugger.console.output.len() == 2
+        assert app.debugger.console.output[1] == "AX 0000"
+        assert app.debugger.console.text.len() == 0
+        assert gui_snapshot_is_fresh(app)
+    }
+}
+
+test "gui app edit targets and prompts" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_with_code()?
+        assert EditTarget.name(.Register) == "register"
+        assert EditTarget.name(.Flag) == "flag"
+        assert EditTarget.name(.Byte) == "byte"
+        assert EditTarget.name(.Condition) == "condition"
+        // Register edit through the controller
+        app.edit_target = .Register
+        app.open_edit()
+        assert app.prompt_is_up()
+        app.event_text("beefh", false)
+        match app.debugger.ui.edit {
+            .Some(edit) => assert emo8067.debug.panels.Edit.text(edit) == "beefh"
+            .None => assert false
+        }
+        app.commit_edit()
+        assert app.debugger.cpu.regs.word(.Ax) == 0xBEEF
+        assert !app.prompt_is_up()
+        assert gui_snapshot_is_fresh(app)
+        // Goto
+        app.open_goto()
+        app.event_text("0100", false)
+        app.commit_goto()
+        assert !app.prompt_is_up()
+        assert app.debugger.ui.memory_at == 0x0100
+        assert gui_snapshot_is_fresh(app)
+        // Cancel
+        app.open_goto()
+        app.cancel()
+        assert !app.prompt_is_up()
+        assert app.debugger.status is .None
+    }
+}
+
+test "gui app condition prompt is bound and watchpoint has no condition" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_with_code()?
+        assert app.debugger.breakpoints.add(0x0000, 0x0100, .None).is_ok()
+        app.edit_target = .Condition
+        app.open_edit()
+        assert app.prompt_is_up()
+        app.event_text("AX == 0", false)
+        app.commit_edit()
+        assert !app.prompt_is_up()
+        let list = app.debugger.breakpoints.breakpoints()
+        assert list.len() == 1
+        match list[0].condition {
+            .Some(text) => assert text == "AX == 0"
+            .None => assert false
+        }
+        // Watchpoint condition is refused in the model's own words
+        let second = gui_empty()?
+        second.debugger.breakpoints.watch(0x0000, 0x0200, .Write)
+        second.edit_target = .Condition
+        second.open_edit()
+        assert !second.prompt_is_up()
+        match second.debugger.status {
+            .Some(text) => assert std.text.contains(text, "no breakpoint there")
+            .None => assert false
+        }
+    }
+}
+
+test "gui app special keys carry set 1 scan codes through the BIOS door" {
+    provide { std.sys.MemFs } {
+        let keys: [ui.KeyIn; 14] = [
+            .Enter, .Escape, .Backspace, .Tab, .Up, .Down, .Left, .Right,
+            .Home, .End, .PageUp, .PageDown, .Insert, .Delete
+        ]
+        assert keys.len() == 14
+        let scans: [u8; 14] = [0x1Cu8, 0x01u8, 0x0Eu8, 0x0Fu8, 0x48u8, 0x50u8, 0x4Bu8, 0x4Du8, 0x47u8, 0x4Fu8, 0x49u8, 0x51u8, 0x52u8, 0x53u8]
+        let ascii: [u8; 14] = [13u8, 27u8, 8u8, 9u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        let i: u64 = 0
+        while i < keys.len() {
+            let app = gui_empty()?
+            app.key(keys[i])
+            assert app.debugger.cpu.keys_waiting() == 1
+            assert app.debugger.cpu.mem.read_u8(GUI_DATA, GUI_BUFFER) == ascii[i]
+            assert app.debugger.cpu.mem.read_u8(GUI_DATA, GUI_BUFFER + 1u16) == scans[i]
+            i += 1u64
+        }
+    }
+}
+
+test "gui app function key scan codes are set 1" {
+    let keys: [ui.KeyIn; 6] = [
+        .F { n: 1u8 }, .F { n: 4u8 }, .F { n: 10u8 }, .F { n: 11u8 }, .F { n: 12u8 }, .F { n: 13u8 }
+    ]
+    let scans: [u8; 5] = [0x3Bu8, 0x3Eu8, 0x44u8, 0x57u8, 0x58u8]
+    let i: u64 = 0
+    while i < 5u64 {
+        match key_of(keys[i]) {
+            .Some(pair) => {
+                assert pair.0 == scans[i]
+                assert pair.1 == 0u8
+            }
+            .None => assert false
+        }
+        i += 1u64
+    }
+    assert key_of(keys[5]) is .None
+    assert function_scan_code(0u8) == 0u8
+}
+
+test "gui app guest characters carry the set 1 code of their key" {
+    provide { std.sys.MemFs } {
+        let characters: [u32; 10] = ['a', 'A', '1', '!', '?', ' ', 'z', 'Z', '@', '~']
+        assert characters.len() == 10
+        let scans: [u8; 10] = [0x1Eu8, 0x1Eu8, 0x02u8, 0x02u8, 0x35u8, 0x39u8, 0x2Cu8, 0x2Cu8, 0x03u8, 0x29u8]
+        let i: u64 = 0
+        while i < characters.len() {
+            let app = gui_empty()?
+            app.event_text(std.text.from_scalar(characters[i]), false)
+            assert app.debugger.cpu.keys_waiting() == 1
+            assert app.debugger.cpu.mem.read_u8(GUI_DATA, GUI_BUFFER) == characters[i].to_u8()
+            assert app.debugger.cpu.mem.read_u8(GUI_DATA, GUI_BUFFER + 1u16) == scans[i]
+            i += 1u64
+        }
+    }
+}
+
+test "gui app guest key refreshes the snapshot" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        app.debugger.cpu.regs.set_segment(.Ds, GUI_DATA)
+        app.debugger.ui.memory_at = GUI_BUFFER
+        app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: "001E" })
+        app.commit_goto()
+        assert gui_snapshot_is_fresh(app)
+        app.event_key(.Enter, false)
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert gui_snapshot_is_fresh(app)
+        app.event_text("a", false)
+        assert app.debugger.cpu.keys_waiting() == 2
+        assert gui_snapshot_is_fresh(app)
+    }
+}
+
+test "gui app debugger letters act and shifted letters reach the guest" {
+    provide { std.sys.MemFs } {
+        let app = gui_app_with_code()?
+        app.event_text("w", false)
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        app.event_text("W", false)
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        assert app.debugger.cpu.keys_waiting() == 1
+        app.event_text("x", false)
+        assert !app.screen_open
+        app.event_text("e", false)
+        assert app.prompt_is_up()
+        app.event_text("g", false)
+        assert app.debugger.ui.edit is .Some(_)
+        assert app.debugger.cpu.keys_waiting() == 1
+    }
+}
+
+test "gui app prompt opened in a batch keeps non-function keys from the guest" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        app.event_text("g", false)
+        assert app.debugger.ui.goto is .Some(_)
+        app.event_key(.Left, false)
+        assert app.debugger.cpu.keys_waiting() == 0
+        app.event_key(.F { n: 8u8 }, false)
+        assert app.debugger.steps == 1
+    }
+}
+
+test "gui app typing flag keeps letters and keys out of the debugger and guest" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        app.event_text("w", true)
+        assert app.debugger.breakpoints.watchpoints().len() == 0
+        assert app.debugger.cpu.keys_waiting() == 0
+        app.event_key(.F { n: 8u8 }, true)
+        assert app.debugger.steps == 1
+        app.event_key(.Left, true)
+        assert app.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "gui app prompt character appends and edit target names are listed" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert ALL_TARGETS.len() == 4
+        app.open_goto()
+        app.key(.Char { ch: '0' })
+        app.key(.Char { ch: '1' })
+        match app.debugger.ui.goto {
+            .Some(goto) => assert goto.text == "01"
+            .None => assert false
+        }
+        app.prompt_character('A')
+        match app.debugger.ui.goto {
+            .Some(goto) => assert goto.text == "01A"
+            .None => assert false
+        }
+        app.toggle_screen()
+        assert !app.screen_open
+        app.toggle_screen()
+        assert app.screen_open
+    }
+}

@@ -1,0 +1,151 @@
+namespace emo8067.asm
+
+/// What went wrong with a literal.
+@derive(Eq, Show)
+pub enum Error {
+    NotANumber { text: str }
+    TooBig { text: str, value: i64 }
+    NeedsZeroPrefix { text: str }
+}
+
+/// Read a numeric literal.
+pub fn parse(text: str) -> Result<i64, Error> {
+    let trimmed = text.trim()
+    let bad = Error.NotANumber { text: trimmed.clone() }
+    let cleaned = trimmed.replace("_", "")
+    let body = cleaned
+
+    // A character: 'H'. A longer run between quotes is not a number.
+    if body.len() >= 3 && body.starts_with("'") && body.ends_with("'") {
+        let inner = body[1..body.len() - 1]
+        if std.text.char_count(inner) != 1 {
+            return .Err(bad)
+        }
+        let decoded = std.text.decode_char(inner, 0)
+        let c: u32 = decoded.c
+        return .Ok(c.to_i64())
+    }
+
+    // MASM's radix: base$digits, e.g. 16$FF.
+    let pair: Option<std.text.Pair> = try {
+        Option.Some(body.split_once("$")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    if pair is .Some(p) {
+        let base_text = p.before.trim()
+        let digits = p.after.trim()
+        if digits.is_empty() {
+            return .Err(bad)
+        }
+        let base = try {
+            std.num.parse_u32(base_text)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        if base < 2 || base > 36 {
+            return .Err(bad)
+        }
+        let parsed = try {
+            std.num.parse_i64_radix(digits, base.to_u8())?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // 0x spelling.
+    if body.starts_with("0x") || body.starts_with("0X") {
+        let hex = body[2..]
+        let parsed = try {
+            std.num.parse_i64_radix(hex, 16u8)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // &HFF or ^HFF.
+    if body.starts_with("&") || body.starts_with("^") {
+        let rest = body[1..]
+        if !(rest.starts_with("H") || rest.starts_with("h")) {
+            return .Err(bad)
+        }
+        let hex = rest[1..]
+        let parsed = try {
+            std.num.parse_i64_radix(hex, 16u8)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // 1234h or 1234H.
+    if body.ends_with("h") || body.ends_with("H") {
+        let hex = body[..body.len() - 1]
+        if hex.len() > 0 {
+            let first = hex.byte(0)
+            if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
+                return .Err(Error.NeedsZeroPrefix { text: trimmed })
+            }
+        }
+        let parsed = try {
+            std.num.parse_i64_radix(hex, 16u8)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // Octal: 10o.
+    if body.ends_with("o") || body.ends_with("O") {
+        let digits = body[..body.len() - 1]
+        let parsed = try {
+            std.num.parse_i64_radix(digits, 8u8)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // Binary: 11101100b.
+    if body.ends_with("b") || body.ends_with("B") {
+        let bits = body[..body.len() - 1]
+        let parsed = try {
+            std.num.parse_i64_radix(bits, 2u8)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // Negative decimal.
+    if body.starts_with("-") {
+        let rest = body[1..]
+        let parsed = try {
+            std.num.parse_i64(rest)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(0i64 - parsed)
+    }
+
+    let parsed = try {
+        std.num.parse_i64(body)?
+    } catch {
+        _ => return .Err(bad)
+    }
+    .Ok(parsed)
+}
+
+/// Read a literal that has to fit in sixteen bits.
+pub fn parse_word(text: str) -> Result<u16, Error> {
+    let value = match parse(text) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    if value < 0 || value > 0xFFFF {
+        return .Err(Error.TooBig { text: text.clone(), value: value })
+    }
+    .Ok(value.to_u16())
+}

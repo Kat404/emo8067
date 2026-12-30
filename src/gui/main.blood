@@ -1,0 +1,60 @@
+namespace emo8067.gui
+
+/// The window declaration for the runner.
+pub fn runner_shell(_state: emo8067.gui.app.App, mut sh: ui.app.Shell<ui.app.Main, emo8067.gui.app.Msg>) {
+    sh.window(ui.app.MAIN, "emo8067", 960.0, 640.0)
+}
+
+/// The draw callback for the runner.
+pub fn runner_draw(_id: ui.app.Main, state: emo8067.gui.app.App, mut v: ui.View<emo8067.gui.app.Msg>) {
+    emo8067.gui.ui.draw(state, mut v)
+}
+
+/// The windowed debugger, run.
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let raw_args = std.os.args()
+        let path: Option<str> = if raw_args.len() > 0 { .Some(raw_args[0].clone()) } else { .None }
+        let app = match emo8067.gui.app.App.new(path) {
+            .Ok(a) => a
+            .Err(message) => {
+                std.sys.Stdio.eprintln("emo8067-gui: ${message}")
+                return 2u8
+            }
+        }
+        let r = ui.app.Runner.open<ui.app.Main, emo8067.gui.app.Msg>()
+        defer r.close()
+        let state = move app
+        let alive = true
+        while alive {
+            // The framebuffer is uploaded as the window's image, one guest
+            // pixel to a point, whenever the guest's graphics page is shown.
+            if state.screen_open {
+                match state.panels.screen.graphics {
+                    .Some(graphics) => {
+                        match r.find_slot(ui.app.MAIN) {
+                            .Some(ix) => {
+                                let leased = r.take_slot(ix)
+                                if move leased is .Some(lw) {
+                                    let rgba = emo8067.gui.ui.screen_rgba(state.panels.screen)
+                                    let id = lw.sh.replace_image(state.screen_image, rgba.view_of(), graphics.width, graphics.height)
+                                    if id != state.screen_image {
+                                        state.screen_image = id
+                                        r.restore_slot(ix, move lw)
+                                        r.invalidate(ui.app.MAIN)
+                                    } else {
+                                        r.restore_slot(ix, move lw)
+                                    }
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            alive = r.next(mut state, runner_shell, runner_draw, emo8067.gui.ui.app_update)
+        }
+        0u8
+    }
+}

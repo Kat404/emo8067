@@ -1,0 +1,282 @@
+namespace emo8067.core
+
+/// The kind of device attached to a port.
+@derive(Copy, Eq, Show)
+pub enum PortKind {
+    TrafficLights
+    StepperMotor
+    RobotCommand
+    RobotData
+    RobotStatus
+    Counter
+}
+
+/// The traffic lights: twelve lamps on word port 4.
+@derive(Copy, Eq, Show, Default)
+pub struct TrafficLights {
+    priv lit: u16
+}
+
+pub fn TrafficLights.new() -> TrafficLights {
+    TrafficLights { lit: 0 }
+}
+
+pub fn TrafficLights.port(_t: TrafficLights) -> u16 {
+    4
+}
+
+pub fn TrafficLights.lamps() -> u64 {
+    12
+}
+
+pub fn TrafficLights.lit(t: TrafficLights) -> u16 {
+    t.lit & 0x0FFF
+}
+
+pub fn TrafficLights.colours(t: TrafficLights) -> [u16; 3] {
+    [
+        t.lit & 0x000F,
+        (t.lit >> 4u16) & 0x000F,
+        (t.lit >> 8u16) & 0x000F,
+    ]
+}
+
+pub fn TrafficLights.read_word(t: TrafficLights) -> u16 {
+    t.lit
+}
+
+pub fn TrafficLights.write_word(mut t: TrafficLights, value: u16) {
+    t.lit = value & 0x0FFF
+}
+
+/// The stepper motor: three magnets on bits 0 to 2 of port 7.
+@derive(Copy, Eq, Show, Default)
+pub struct StepperMotor {
+    priv phase: u8
+}
+
+pub fn StepperMotor.new() -> StepperMotor {
+    StepperMotor { phase: 0 }
+}
+
+pub fn StepperMotor.port(_s: StepperMotor) -> u16 {
+    7
+}
+
+pub fn StepperMotor.phase(s: StepperMotor) -> u8 {
+    s.phase & 0x07
+}
+
+pub fn StepperMotor.ready(s: StepperMotor) -> bool {
+    (s.phase & 0x80) != 0
+}
+
+pub fn StepperMotor.read(s: StepperMotor) -> u8 {
+    s.phase
+}
+
+pub fn StepperMotor.write(mut s: StepperMotor, value: u8) {
+    s.phase = (value & 0x07) | 0x80
+}
+
+priv const ROBOT_DATA_WALL: u8 = 255
+pub const ROBOT_DATA_NOTHING: u8 = 0
+priv const ROBOT_DATA_LAMP_ON: u8 = 7
+priv const ROBOT_DATA_LAMP_OFF: u8 = 8
+
+pub const ROBOT_STATUS_NEW_DATA: u8 = 1 << 0
+pub const ROBOT_STATUS_BUSY: u8 = 1 << 1
+pub const ROBOT_STATUS_ERROR: u8 = 1 << 2
+
+/// The robot: command port 9, data port 10, status port 11.
+pub struct Robot {
+    priv data: u8
+    priv status: u8
+    priv x: i16
+    priv y: i16
+    priv facing: u8
+    priv lamps: Vec<(i16, i16)>
+}
+
+pub fn Robot.new() -> Robot {
+    Robot {
+        data: 0
+        status: 0
+        x: 0
+        y: 0
+        facing: 0
+        lamps: []
+    }
+}
+
+pub fn Robot.position(r: Robot) -> (i16, i16) {
+    (r.x, r.y)
+}
+
+pub fn Robot.facing(r: Robot) -> u8 {
+    r.facing
+}
+
+pub fn Robot.data(r: Robot) -> u8 {
+    r.data
+}
+
+pub fn Robot.status(r: Robot) -> u8 {
+    r.status
+}
+
+pub fn Robot.lamps(r: Robot) -> [(i16, i16)] {
+    r.lamps.view_of()
+}
+
+pub fn Robot.lamp_count(r: Robot) -> u64 {
+    r.lamps.len()
+}
+
+pub fn Robot.command(mut r: Robot, value: u8) {
+    r.status &= ~ROBOT_STATUS_NEW_DATA
+    r.status &= ~ROBOT_STATUS_ERROR
+    if value == 0 {
+        return
+    } else if value == 1 {
+        if r.facing == 0 {
+            r.y -= 1
+        } else if r.facing == 1 {
+            r.x += 1
+        } else if r.facing == 2 {
+            r.y += 1
+        } else {
+            r.x -= 1
+        }
+    } else if value == 2 {
+        r.facing = (r.facing + 3) % 4
+    } else if value == 3 {
+        r.facing = (r.facing + 1) % 4
+    } else if value == 4 {
+        r.data = ROBOT_DATA_NOTHING
+        r.status |= ROBOT_STATUS_NEW_DATA
+    } else if value == 5 {
+        let lamp = (r.x, r.y)
+        if !r.lamps.contains(lamp) {
+            r.lamps.push(lamp)
+        }
+    } else if value == 6 {
+        let lamp = (r.x, r.y)
+        r.lamps.retain { l => l != lamp }
+    } else {
+        r.status |= ROBOT_STATUS_ERROR
+    }
+}
+
+/// The I/O bus: devices by port, and an empty port reads as all ones.
+pub struct DeviceBus {
+    priv ports: Map<u16, PortKind>
+    priv traffic: TrafficLights
+    priv stepper: StepperMotor
+    /// The robot state; public so a test or front end can inspect it without
+    /// a reference-counted handle.
+    pub robot: Robot
+    priv counters: Map<u16, u32>
+}
+
+pub fn DeviceBus.new() -> DeviceBus {
+    DeviceBus {
+        ports: Map.new()
+        traffic: TrafficLights.new()
+        stepper: StepperMotor.new()
+        robot: Robot.new()
+        counters: Map.new()
+    }
+}
+
+pub fn empty_bus() -> DeviceBus {
+    DeviceBus.new()
+}
+
+pub fn DeviceBus.add_traffic_lights(mut b: DeviceBus) {
+    b.ports.insert(4, .TrafficLights)
+}
+
+pub fn DeviceBus.add_stepper_motor(mut b: DeviceBus) {
+    b.ports.insert(7, .StepperMotor)
+}
+
+pub fn DeviceBus.attach_robot(mut b: DeviceBus) {
+    b.ports.insert(9, .RobotCommand)
+    b.ports.insert(10, .RobotData)
+    b.ports.insert(11, .RobotStatus)
+}
+
+/// A simple counter port used by the transport and core tests: read returns
+/// the low byte of the count, write stores value + 1.
+pub fn DeviceBus.add_counter(mut b: DeviceBus, port: u16, initial: u32) {
+    b.ports.insert(port, .Counter)
+    b.counters.insert(port, initial)
+}
+
+pub fn DeviceBus.counter(b: DeviceBus, port: u16) -> u32 {
+    b.counters.lookup(port) ?? 0
+}
+
+pub fn DeviceBus.has(b: DeviceBus, port: u16) -> bool {
+    b.ports.contains(port)
+}
+
+pub fn DeviceBus.len(b: DeviceBus) -> u64 {
+    b.ports.len()
+}
+
+pub fn DeviceBus.is_empty(b: DeviceBus) -> bool {
+    b.ports.is_empty()
+}
+
+pub fn DeviceBus.read(mut b: DeviceBus, port: u16) -> u8 {
+    match b.ports.lookup(port) {
+        .Some(.StepperMotor) => b.stepper.read()
+        .Some(.RobotData) => b.robot.data
+        .Some(.RobotStatus) => b.robot.status
+        .Some(.Counter) => (b.counters.lookup(port) ?? 0).to_u8()
+        _ => 0xFF,
+    }
+}
+
+pub fn DeviceBus.write(mut b: DeviceBus, port: u16, value: u8) {
+    match b.ports.lookup(port) {
+        .Some(.StepperMotor) => b.stepper.write(value)
+        .Some(.RobotCommand) => b.robot.command(value)
+        .Some(.Counter) => b.counters.insert(port, value.to_u32() + 1)
+        _ => {}
+    }
+}
+
+pub fn DeviceBus.read_word(mut b: DeviceBus, port: u16) -> u16 {
+    match b.ports.lookup(port) {
+        .Some(.TrafficLights) => b.traffic.read_word()
+        _ => {
+            let low = b.read(port)
+            let high = b.read(port)
+            low.to_u16() | (high.to_u16() << 8u16)
+        }
+    }
+}
+
+pub fn DeviceBus.write_word(mut b: DeviceBus, port: u16, value: u16) {
+    match b.ports.lookup(port) {
+        .Some(.TrafficLights) => b.traffic.write_word(value)
+        _ => {
+            b.write(port, (value & 0x00FF).to_u8())
+            b.write(port, (value >> 8u16).to_u8())
+        }
+    }
+}
+
+/// The flat 64 KiB port space: byte N is port N.
+pub fn DeviceBus.port_space(mut b: DeviceBus) -> Vec<u8> {
+    let space = Vec.filled<u8>(0x10000, 0xFF)
+    let port = 0u32
+    while port <= 0xFFFF {
+        space[port.to_u64()] = b.read(port.to_u16())
+        port += 1u32
+    }
+    space
+}

@@ -1,0 +1,276 @@
+namespace emo8067.gui.ui
+
+const SC_PAGE: u16 = 0xB800
+const SC_GRAPHICS: u16 = 0xA000
+const SC_DATA: u16 = 0x0040
+const SC_MODE: u16 = 0x0049
+const SC_CURSORS: u16 = 0x0050
+const SC_WIDTH: u64 = 320
+const SC_HEIGHT: u64 = 200
+
+@derive(Eq, Show)
+priv enum ScLoad {
+    Bad { message: str }
+}
+
+priv fn sc_empty_app() -> Result<emo8067.gui.app.App, ScLoad> needs { std.sys.Fs } {
+    match emo8067.gui.app.App.new(.None) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn sc_app_of(source: str, name: str) -> Result<emo8067.gui.app.App, ScLoad> needs { std.sys.Fs } {
+    let path = "/sc-${name}.asm"
+    let written: Result<(), ScLoad> = try {
+        std.sys.write_text(path, source)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(.Bad { message: "write failed" })
+    }
+    match written {
+        .Ok(_) => {}
+        .Err(error) => return .Err(error)
+    }
+    match emo8067.gui.app.App.new(.Some(path)) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn sc_scene() -> ui.Scene<emo8067.gui.app.Msg> {
+    let w = ui.Scene.open<emo8067.gui.app.Msg>(512u64, 960.0, 640.0)
+    w.prefer(.Instant)
+    w
+}
+
+priv fn sc_painted(w: ui.Scene<emo8067.gui.app.Msg>) -> str {
+    std.text.from_utf8_lossy(w.slab.v.decl.bytes.view_of())
+}
+
+test "gui screen graphics is framebuffer size and DAC colours" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SC_DATA, SC_MODE, 0x13)
+    // Eight published DAC spots: (index, r, g, b, column, row)
+    let spots: [(u8, u8, u8, u8, u16, u16); 8] = [
+        (0x00u8, 0x00u8, 0x00u8, 0x00u8, 0u16, 0u16)
+        (0x01u8, 0x00u8, 0x00u8, 0xAAu8, 1u16, 0u16)
+        (0x04u8, 0xAAu8, 0x00u8, 0x00u8, 2u16, 0u16)
+        (0x0Au8, 0x55u8, 0xFFu8, 0x55u8, 3u16, 0u16)
+        (0x0Eu8, 0xFFu8, 0xFFu8, 0x55u8, 4u16, 0u16)
+        (0x1Fu8, 0xFFu8, 0xFFu8, 0xFFu8, 5u16, 0u16)
+        (0x40u8, 0xFFu8, 0x7Du8, 0x7Du8, 0u16, 1u16)
+        (0xFFu8, 0x00u8, 0x00u8, 0x00u8, 319u16, 199u16)
+    ]
+    assert spots.len() == 8
+    let i: u64 = 0
+    while i < spots.len() {
+        let spot = spots[i]
+        let offset = (spot.5 * 320u16 + spot.4)
+        cpu.mem.write_u8(SC_GRAPHICS, offset, spot.0)
+        i += 1u64
+    }
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let view = panels.screen
+    match screen(view) {
+        .Graphics { width, height, pixels } => {
+            assert width == SC_WIDTH && height == SC_HEIGHT
+            assert pixels.len() == 64000u64
+            let j: u64 = 0
+            while j < spots.len() {
+                let spot = spots[j]
+                let at = spot.5.to_u64() * SC_WIDTH + spot.4.to_u64()
+                assert pixels[at] == ui.Color.srgb(spot.1, spot.2, spot.3, 1.0)
+                j += 1u64
+            }
+            // The DAC's own red, not the Windows cube's.
+            assert pixels[2u64] == ui.Color.srgb(0xAAu8, 0x00u8, 0x00u8, 1.0)
+            assert pixels[2u64] != ui.Color.srgb(0x99u8, 0x00u8, 0x00u8, 1.0)
+        }
+        .Text { .. } => assert false
+    }
+}
+
+test "gui screen rgba is the framebuffer straight alpha bytes" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SC_DATA, SC_MODE, 0x13)
+    cpu.mem.write_u8(SC_GRAPHICS, 0, 0x0A)
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let view = panels.screen
+    let bytes = screen_rgba(view)
+    assert bytes.len() == 64000u64 * 4u64
+    assert bytes[0] == 0x55u8 && bytes[1] == 0xFFu8 && bytes[2] == 0x55u8 && bytes[3] == 0xFFu8
+    assert bytes[4] == 0x00u8 && bytes[5] == 0x00u8 && bytes[6] == 0x00u8 && bytes[7] == 0xFFu8
+}
+
+test "gui screen text page cells carry DAC colours and cursor" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SC_PAGE, 0x0000, 0x41)
+    cpu.mem.write_u8(SC_PAGE, 0x0001, 0x16)
+    cpu.mem.write_u16(SC_DATA, SC_CURSORS, (3u16 << 8u16) | 7u16)
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let view = panels.screen
+    match screen(view) {
+        .Text { columns, rows, cells } => {
+            assert columns == 80u64 && rows == 25u64
+            assert cells.len() == 2000u64
+            assert cells[0].character == 0x41u8
+            assert cells[0].foreground == ui.Color.srgb(0xAAu8, 0x55u8, 0x00u8, 1.0)
+            assert cells[0].background == ui.Color.srgb(0x00u8, 0x00u8, 0xAAu8, 1.0)
+            assert cells[3u64 * 80u64 + 7u64].cursor
+            assert !cells[0].cursor
+            let mut_count = 0u64
+            let i: u64 = 0
+            while i < cells.len() {
+                if cells[i].cursor { mut_count += 1u64 }
+                i += 1u64
+            }
+            assert mut_count == 1u64
+        }
+        .Graphics { .. } => assert false
+    }
+}
+
+test "gui screen attribute byte bits are the cell colours" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SC_PAGE, 0x0000, 0x41)
+    cpu.mem.write_u8(SC_PAGE, 0x0001, 0x9A)
+    let panels = emo8067.debug.panels.Panels.of(cpu, emo8067.debug.panels.Ui.default())
+    let view = panels.screen
+    let cells = text_cells(view)
+    assert cells.len() == 2000u64
+    assert cells[0].foreground == ui.Color.srgb(0x00u8, 0xAAu8, 0x00u8, 1.0)
+    assert cells[0].background == ui.Color.srgb(0x55u8, 0x55u8, 0xFFu8, 1.0)
+}
+
+test "gui screen palette is the core VGA DAC" {
+    assert emo8067.core.VGA_DAC.len() == 256u64
+    let i: u64 = 0
+    while i < 16u64 {
+        let (r, g, b) = emo8067.core.VGA_DAC[i]
+        assert emo8067.gui.theme.pixel(i.to_u8()) == ui.Color.srgb(r, g, b, 1.0)
+        i += 1u64
+    }
+    assert emo8067.gui.theme.pixel(0u8) == ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    assert emo8067.gui.theme.pixel(0xFFu8) == ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let (r, g, b) = emo8067.core.VGA_DAC[16u64]
+    assert r == 0u8 && g == 0u8 && b == 0u8
+    let (r2, g2, b2) = emo8067.core.VGA_DAC[31u64]
+    assert r2 == 0xFFu8 && g2 == 0xFFu8 && b2 == 0xFFu8
+    // The sixteen guest colours are distinct and the bright half is not a shade.
+    let a: u64 = 0
+    while a < 16u64 {
+        let b: u64 = a + 1u64
+        while b < 16u64 {
+            assert emo8067.gui.theme.pixel(a.to_u8()) != emo8067.gui.theme.pixel(b.to_u8())
+            b += 1u64
+        }
+        a += 1u64
+    }
+    assert emo8067.gui.theme.pixel(8u8) != emo8067.gui.theme.pixel(7u8)
+    assert emo8067.gui.theme.pixel(8u8) != emo8067.gui.theme.pixel(0u8)
+}
+
+test "gui screen text page follows the active page" {
+    let cpu = emo8067.core.Cpu.new()
+    // Page 2: the character is at B800:2000, char 'Z' with attribute 0x07.
+    cpu.mem.write_u8(SC_PAGE, 0x2000, 0x5A)
+    cpu.mem.write_u8(SC_PAGE, 0x2001, 0x07)
+    let ui_state = emo8067.debug.panels.Ui { screen_page: 2u8, ..emo8067.debug.panels.Ui.default() }
+    let panels = emo8067.debug.panels.Panels.of(cpu, ui_state)
+    let view = panels.screen
+    match screen(view) {
+        .Text { columns, rows: _, cells } => {
+            assert columns == 80u64
+            assert cells[0].character == 0x5Au8
+        }
+        .Graphics { .. } => assert false
+    }
+}
+
+test "gui screen headless text page paints and toggles" {
+    provide { std.sys.MemFs } {
+        let app = sc_empty_app()?
+        app.debugger.cpu.mem.write_u8(SC_PAGE, 0x0000, 0x5A)
+        app.debugger.cpu.mem.write_u8(SC_PAGE, 0x0001, 0x16)
+        app.refresh()
+        assert app.screen_open
+        let w = sc_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let text = sc_painted(w)
+        assert std.text.contains(text, "guest screen")
+        assert std.text.contains(text, "Z")
+        // The screen button closes it, and the guest screen disappears.
+        let screen_id = ui.key("root").child("header").child("header-top").child("screen")
+        w.input_with(mut app, .Activate { id: screen_id }, draw, update)
+        assert !app.screen_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let closed_text = sc_painted(w)
+        assert !std.text.contains(closed_text, "guest screen")
+    }
+}
+
+test "gui screen headless x key toggles the guest screen" {
+    provide { std.sys.MemFs } {
+        let app = sc_empty_app()?
+        let w = sc_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert app.screen_open
+        w.input_with(mut app, .Key { key: .Char { ch: 'x' }, mods: ui.Mods {} }, draw, update)
+        assert !app.screen_open
+        w.input_with(mut app, .Key { key: .Char { ch: 'x' }, mods: ui.Mods {} }, draw, update)
+        assert app.screen_open
+    }
+}
+
+test "gui screen headless graphics page declares the framebuffer image" {
+    provide { std.sys.MemFs } {
+        let app = sc_empty_app()?
+        app.debugger.cpu.mem.write_u8(SC_DATA, SC_MODE, 0x13)
+        app.debugger.cpu.mem.write_u8(SC_GRAPHICS, 0, 0x0A)
+        app.refresh()
+        let w = sc_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let text = sc_painted(w)
+        assert std.text.contains(text, "guest screen")
+        assert w.slab.v.decl.images.len() == 1u64
+        let image = w.slab.v.decl.images[0u64]
+        assert image.image == app.screen_image
+        let node = image.node.to_u64()
+        assert w.slab.laid.target[node].w == 320.0
+        assert w.slab.laid.target[node].h == 200.0
+    }
+}
+
+test "gui screen app panels follow the active page" {
+    provide { std.sys.MemFs } {
+        let app = sc_app_of(
+            "org 100h\nmov al, 2\nmov ah, 5\nint 10h\nmov ah, 9\nmov al, 5Ah\nmov bh, 2\nmov cx, 1\nint 10h\nhlt\n",
+            "page",
+        )?
+        let step: u64 = 0
+        while step < 10u64 {
+            let _ = app.step()
+            step += 1u64
+        }
+        assert app.panels.screen.page == 2u8
+        let view = app.panels.screen
+        match screen(view) {
+            .Text { columns, rows: _, cells } => {
+                assert columns == 80u64
+                let seen = false
+                let i: u64 = 0
+                while i < cells.len() {
+                    if cells[i].character == 0x5Au8 { seen = true }
+                    i += 1u64
+                }
+                assert seen
+            }
+            .Graphics { .. } => assert false
+        }
+        assert app.debugger.panels_with(app.debugger.ui.disassembly_len).screen.page == 2u8
+    }
+}

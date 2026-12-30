@@ -1,0 +1,70 @@
+namespace emo8067.asm.assemble
+
+priv fn asm_bytes(text: str) -> Vec<u8> {
+    match assemble(text) {
+        .Ok(bytes) => bytes,
+        .Err(_) => {
+            assert false
+            []
+        }
+    }
+}
+
+test "assemble register against register" {
+    let bytes = asm_bytes("MOV AX, BX")
+    assert bytes.len() == 2 && bytes[0] == 0x89 && bytes[1] == 0xD8
+}
+
+test "assemble glued segment override keeps its prefix" {
+    let bytes = asm_bytes("cs:mov ax,1")
+    assert bytes.len() == 4 && bytes[0] == 0x2E && bytes[1] == 0xB8 && bytes[2] == 0x01 && bytes[3] == 0x00
+    let bytes = asm_bytes("ds:mov ax,1")
+    assert bytes.len() == 4 && bytes[0] == 0x3E && bytes[1] == 0xB8 && bytes[2] == 0x01 && bytes[3] == 0x00
+}
+
+test "assemble immediate against accumulator" {
+    let bytes = asm_bytes("ADD AL, 5")
+    assert bytes.len() == 2 && bytes[0] == 0x04 && bytes[1] == 0x05
+    let bytes = asm_bytes("MOV AX, 1234h")
+    assert bytes.len() == 3 && bytes[0] == 0xB8 && bytes[1] == 0x34 && bytes[2] == 0x12
+}
+
+test "assemble group form takes digit from operation" {
+    let bytes = asm_bytes("ADD BL, 1")
+    assert bytes.len() == 3 && bytes[0] == 0x80 && bytes[1] == 0xC3 && bytes[2] == 0x01
+    let bytes = asm_bytes("AND BL, 1")
+    assert bytes.len() == 3 && bytes[0] == 0x80 && bytes[1] == 0xE3 && bytes[2] == 0x01
+}
+
+test "assemble memory operand brings displacement" {
+    let bytes = asm_bytes("MOV [BX+SI], CL")
+    assert bytes.len() == 2 && bytes[0] == 0x88 && bytes[1] == 0x08
+    let bytes = asm_bytes("MOV [BX+4], BX")
+    assert bytes.len() == 3 && bytes[0] == 0x89 && bytes[1] == 0x5F && bytes[2] == 0x04
+    let bytes = asm_bytes("MOV [1234h], AX")
+    assert bytes.len() == 4 && bytes[0] == 0x89 && bytes[1] == 0x06 && bytes[2] == 0x34 && bytes[3] == 0x12
+}
+
+test "assemble unknown instruction is refused" {
+    assert match assemble("FROB [BX]") {
+        .Err(_) => true,
+        .Ok(_) => false,
+    }
+}
+
+test "assemble reference with immediate keeps reference" {
+    let bytes = asm_bytes("MOV WORD PTR [BX], 1234h")
+    assert bytes.len() == 4 && bytes[0] == 0xC7 && bytes[1] == 0x07 && bytes[2] == 0x34 && bytes[3] == 0x12
+}
+
+test "assemble group picks opcode the operation uses" {
+    let bytes = asm_bytes("ADD BX, 1")
+    assert bytes.len() == 4 && bytes[0] == 0x81 && bytes[1] == 0xC3 && bytes[2] == 0x01 && bytes[3] == 0x00
+}
+
+test "assemble prefix comes before opcode" {
+    let bytes = asm_bytes("rep movsb")
+    assert bytes.len() == 2 && bytes[0] == 0xF3 && bytes[1] == 0xA4
+    let bytes = asm_bytes("lock inc ax")
+    assert bytes.len() == 2 && bytes[0] == 0xF0 && bytes[1] == 0x40
+}

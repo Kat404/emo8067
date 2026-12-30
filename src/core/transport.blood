@@ -1,0 +1,247 @@
+namespace emo8067.core
+
+/// A read: the port, and nothing else.
+pub const READ: u8 = 0
+/// A write: the port, and the byte to write to it.
+pub const WRITE: u8 = 1
+/// The whole port space, the way the reference's file showed it.
+pub const SPACE: u8 = 2
+
+/// One message on the wire.
+@derive(Eq, Show)
+pub enum Frame {
+    Read(u16)
+    Write(u16, u8)
+    Value(u8)
+    Space(Vec<u8>)
+}
+
+/// The bytes of a request.
+pub fn Frame.encode_request(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match f {
+        .Read(port) => {
+            out.push(READ)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+        }
+        .Write(port, value) => {
+            out.push(WRITE)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+            out.push(value)
+        }
+        .Value(_) => out.push(READ)
+        .Space(_) => out.push(SPACE)
+    }
+    out
+}
+
+/// The bytes of a reply.
+pub fn Frame.encode_reply(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match f {
+        .Value(value) => out.push(value)
+        .Space(space) => {
+            out.push(SPACE)
+            out.push_bytes(space)
+        }
+        .Read(port) => {
+            out.push(READ)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+        }
+        .Write(port, value) => {
+            out.push(WRITE)
+            out.push((port & 0x00FF).to_u8())
+            out.push((port >> 8u16).to_u8())
+            out.push(value)
+        }
+    }
+    out
+}
+
+/// Read one request out of a buffer, and say how many bytes it used.
+pub fn decode_request(buf: [u8]) -> Option<(Frame, u64)> {
+    if buf.len() == 0 {
+        return .None
+    }
+    let kind = buf[0]
+    if kind == READ {
+        if buf.len() < 3 {
+            return .None
+        }
+        let port = buf[1].to_u16() | (buf[2].to_u16() << 8u16)
+        return .Some((Frame.Read(port), 3))
+    }
+    if kind == WRITE {
+        if buf.len() < 4 {
+            return .None
+        }
+        let port = buf[1].to_u16() | (buf[2].to_u16() << 8u16)
+        return .Some((Frame.Write(port, buf[3]), 4))
+    }
+    if kind == SPACE {
+        return .Some((Frame.Space([]), 1))
+    }
+    .None
+}
+
+/// Read one reply out of a buffer: a single byte.
+pub fn decode_reply(buf: [u8]) -> Option<(Frame, u64)> {
+    if buf.len() == 0 {
+        return .None
+    }
+    .Some((Frame.Value(buf[0]), 1))
+}
+
+/// Apply a request to a bus, and say what to answer.
+pub fn serve(mut bus: DeviceBus, request: Frame) -> Frame {
+    match request {
+        .Read(port) => Frame.Value(bus.read(port))
+        .Write(port, value) => {
+            bus.write(port, value)
+            Frame.Value(bus.read(port))
+        }
+        .Value(value) => Frame.Value(value)
+        .Space(_) => Frame.Space(bus.port_space())
+    }
+}
+
+/// A Unix-socket device server: it listens on a path and serves the bus.
+pub struct DeviceServer {
+    priv listener: i32
+    priv path: str
+    priv clients: Vec<(i32, std.bytes.Bytes)>
+}
+
+priv fn unix_accept(raw: i32) -> Option<std.os.Fd> needs { std.sys.Unix } {
+    let listener = std.os.from_raw(raw)
+    let outcome: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Unix.accept(listener)?)
+    } catch {
+        err => .Err(err)
+    }
+    let _ = std.os.into_raw(move listener)
+    match outcome {
+        .Ok(fd) => .Some(fd)
+        .Err(_) => .None
+    }
+}
+
+priv fn unix_recv(raw: i32, mut chunk: std.bytes.Bytes) -> (bool, u64) needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let outcome: Result<u64, std.sys.IoError> = try {
+        .Ok(std.sys.Net.recv_upto(fd, mut chunk, 256)?)
+    } catch {
+        err => .Err(err)
+    }
+    let _ = std.os.into_raw(move fd)
+    match outcome {
+        .Ok(n) => (true, n)
+        .Err(err) => {
+            match err.kind {
+                .WouldBlock => (true, 0)
+                _ => (false, 0),
+            }
+        }
+    }
+}
+
+priv fn unix_send(raw: i32, bytes: [u8]) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let outcome: bool = try {
+        std.sys.Net.send(fd, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    outcome
+}
+
+/// Listen on a path. A stale socket file is removed first.
+pub fn DeviceServer.bind(path: str) -> DeviceServer needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let _ = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let listener = std.sys.Unix.listen(path, 8)?
+    let nonblocking: Result<(), std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        .Ok(())
+    } catch {
+        err => .Err(err)
+    }
+    let raw = std.os.into_raw(move listener)
+    match nonblocking {
+        .Ok(_) => {}
+        .Err(err) => fail err,
+    }
+    DeviceServer {
+        listener: raw
+        path: path.clone()
+        clients: []
+    }
+}
+
+pub fn DeviceServer.path(server: DeviceServer) -> str {
+    server.path.clone()
+}
+
+/// Close the listener and every client.
+pub fn DeviceServer.close(move server: DeviceServer) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(std.os.from_raw(server.listener))
+    for client in server.clients {
+        std.sys.Net.close_quiet(std.os.from_raw(client.0))
+    }
+}
+
+/// Answer whatever connected devices have sent, without waiting.
+pub fn DeviceServer.poll(mut server: DeviceServer, mut bus: DeviceBus) -> () needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+    loop {
+        match unix_accept(server.listener) {
+            .Some(client) => {
+                let nonblocking: Result<(), std.sys.IoError> = try {
+                    std.sys.Net.set_nonblocking(client, true)?
+                    .Ok(())
+                } catch {
+                    err => .Err(err)
+                }
+                let raw = std.os.into_raw(move client)
+                match nonblocking {
+                    .Ok(_) => {}
+                    .Err(err) => fail err,
+                }
+                server.clients.push((raw, std.bytes.Bytes.with_capacity(256)))
+            }
+            .None => break,
+        }
+    }
+    let i = 0u64
+    while i < server.clients.len() {
+        let raw = server.clients[i].0
+        loop {
+            let chunk = std.bytes.Bytes.with_capacity(256)
+            let pair = unix_recv(raw, mut chunk)
+            if !pair.0 || pair.1 == 0 {
+                break
+            }
+            server.clients[i].1.push_bytes(chunk.view_of())
+        }
+        loop {
+            let decoded = decode_request(server.clients[i].1.view_of())
+            match decoded {
+                .Some(pair) => {
+                    server.clients[i].1.consume(pair.1)
+                    let answer = serve(mut bus, pair.0)
+                    let _ = unix_send(raw, answer.encode_reply())
+                }
+                .None => break,
+            }
+        }
+        i += 1u64
+    }
+}

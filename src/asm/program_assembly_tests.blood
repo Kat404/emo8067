@@ -1,0 +1,539 @@
+namespace emo8067.asm.program
+
+priv fn asm_assembly_ok(source: str) -> Program {
+    match assemble_program(source) {
+        .Ok(program) => program
+        .Err(_) => {
+            assert false
+            Program.empty()
+        }
+    }
+}
+
+priv fn asm_assembly_bytes(source: str) -> Vec<u8> {
+    let program = asm_assembly_ok(source)
+    program.bytes
+}
+
+priv fn asm_assembly_err(source: str) -> Error {
+    match assemble_program(source) {
+        .Ok(_) => {
+            assert false
+            Error.Empty
+        }
+        .Err(error) => error
+    }
+}
+
+priv fn asm_assembly_same(got: Vec<u8>, want: [u8]) -> bool {
+    if got.len() != want.len() {
+        return false
+    }
+    let i = 0u64
+    while i < got.len() {
+        if got[i] != want[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn asm_assembly_address(program: Program, name: str) -> u16 {
+    for pair in program.names {
+        if pair.0 == name {
+            return pair.1
+        }
+    }
+    assert false
+    0u16
+}
+
+priv fn asm_assembly_binf_values(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("MEM=") {
+            let pair = trimmed.split_once(";") ?? std.text.Pair { before: trimmed.clone(), after: "" }
+            out.push(pair.before.trim())
+        }
+    }
+    out
+}
+
+priv fn asm_assembly_long_conditional(jump: str, nops: u64) -> Program {
+    let source = "org 0\n${jump} there\n"
+    let i = 0u64
+    while i < nops {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("there:\nnop\n")
+    asm_assembly_ok(source)
+}
+
+test "program assembly simple instructions and prefixes" {
+    assert asm_assembly_same(asm_assembly_bytes("nop\n"), [0x90])
+    let program = asm_assembly_ok("org 100h\nmov ax,1234h\n")
+    assert program.origin == 0x100
+    assert asm_assembly_same(program.bytes, [0xB8, 0x34, 0x12])
+    assert program.lines.len() == 1
+    assert program.lines[0].number == 2
+    assert program.lines[0].address == 0x100
+    assert program.lines[0].length == 3
+    assert program.lines[0].text == "mov ax,1234h"
+
+    assert asm_assembly_same(asm_assembly_bytes("pusha\npopa\n"), [
+        0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
+        0x5F, 0x5E, 0x5D, 0x58, 0x5B, 0x5A, 0x59, 0x58,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("rep movsb\n"), [0xF3, 0xA4])
+    assert asm_assembly_same(asm_assembly_bytes("repne scasb\n"), [0xF2, 0xAE])
+    assert asm_assembly_same(asm_assembly_bytes("lock inc ax\n"), [0xF0, 0x40])
+    assert asm_assembly_same(asm_assembly_bytes("cs: rep movsb\n"), [0x2E, 0xF3, 0xA4])
+    assert asm_assembly_same(asm_assembly_bytes(".cs: mov ax, [si]\n"), [0x2E, 0x8B, 0x04])
+}
+
+test "program assembly labels constants and expressions" {
+    let program = asm_assembly_ok("org 100h\nmov ax, 1\nhere:\nnop\n")
+    assert asm_assembly_same(program.bytes, [0xB8, 0x01, 0x00, 0x90])
+    assert program.names.len() == 1
+    assert program.names[0].0 == "here"
+    assert program.names[0].1 == 0x103
+
+    assert asm_assembly_same(asm_assembly_bytes("SIZE EQU 4\nmov cx, SIZE\n"), [0xB9, 0x04, 0x00])
+    let program = asm_assembly_ok(
+        "org 100h\nmsg db 'hello'\nmsg_end:\nmov cx, offset msg_end - offset msg\n",
+    )
+    assert asm_assembly_same(program.bytes, [
+        0x68, 0x65, 0x6C, 0x6C, 0x6F, 0xB9, 0x05, 0x00,
+    ])
+    assert asm_assembly_same(
+        asm_assembly_bytes("org 100h\nfilename db 'ab'\nmov dx, offset filename+2\n"),
+        [0x61, 0x62, 0xBA, 0x02, 0x01],
+    )
+    let program = asm_assembly_ok(
+        "org 0\nx1 db 1,2,3,4\nsize = ($ - x1) / 2\nmov ax, size\n",
+    )
+    assert asm_assembly_same(program.bytes, [0x01, 0x02, 0x03, 0x04, 0xB8, 0x02, 0x00])
+    assert program.names.len() == 1
+    assert program.names[0].0 == "x1"
+    assert program.names[0].1 == 0
+}
+
+test "program assembly data directives strings and dup" {
+    assert asm_assembly_same(asm_assembly_bytes("dw 1234h\ndd 1\n"), [
+        0x34, 0x12, 0x01, 0x00, 0x00, 0x00,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("db 'H', 0\n"), [0x48, 0x00])
+    assert asm_assembly_same(asm_assembly_bytes("db 'abc'\n"), [0x61, 0x62, 0x63])
+    assert asm_assembly_same(asm_assembly_bytes("db 3 dup(0)\n"), [0x00, 0x00, 0x00])
+    assert asm_assembly_same(asm_assembly_bytes("db 3 dup(4)\n"), [0x04, 0x04, 0x04])
+    assert asm_assembly_same(asm_assembly_bytes("len equ 4\ndb len dup(1)\n"), [
+        0x01, 0x01, 0x01, 0x01,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("new_line equ 0Dh,0Ah\ndb new_line\n"), [
+        0x0D, 0x0A,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("db 2 dup('ab')\n"), [
+        0x61, 0x62, 0x61, 0x62,
+    ])
+}
+
+test "program assembly operand resolution registers memory and labels" {
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\ntemp1 dw 0\nmov cs:temp1, si\n"), [
+        0x00, 0x00, 0x2E, 0x89, 0x36, 0x00, 0x01,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmake_minus db 0\nmov cs:make_minus, 0\n"), [
+        0x00, 0x2E, 0xC6, 0x06, 0x00, 0x01, 0x00,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmov cs:[bx],ax\n"), [
+        0x2E, 0x89, 0x07,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmov ds:[bx],ax\n"), [
+        0x3E, 0x89, 0x07,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmov es:[bx],ax\n"), [
+        0x26, 0x89, 0x07,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmov ss:[bx],ax\n"), [
+        0x36, 0x89, 0x07,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nlock mov cs:[bx],ax\n"), [
+        0xF0, 0x2E, 0x89, 0x07,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\ncall far es:[bx]\n"), [
+        0x26, 0xFF, 0x1F,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nstart: mov ax, 1\n"), [
+        0xB8, 0x01, 0x00,
+    ])
+    let program = asm_assembly_ok("org 100h\nstr1 db 'abc'\n")
+    assert asm_assembly_same(program.bytes, [0x61, 0x62, 0x63])
+    assert program.names[0].0 == "str1"
+    assert program.names[0].1 == 0x100
+}
+
+test "program assembly label first and ignored directives" {
+    assert asm_assembly_same(
+        asm_assembly_bytes(
+            "name \"a-program\"\nsegment code\nassume cs:code\nstart:\nmov ax, 0\nend\n",
+        ),
+        [0xB8, 0x00, 0x00],
+    )
+    let program = asm_assembly_ok(
+        "name \"a-program\"\nsegment code\nassume cs:code\nstart:\nmov ax, 0\nend\n",
+    )
+    assert program.names.len() == 1
+    assert program.names[0].0 == "start"
+    assert program.names[0].1 == 0
+}
+
+test "program assembly macros expansion and recursion refusal" {
+    assert asm_assembly_same(
+        asm_assembly_bytes("MACRO twice value\nmov ax, value\nadd ax, value\nENDM\ntwice 5\n"),
+        [0xB8, 0x05, 0x00, 0x05, 0x05, 0x00],
+    )
+    assert asm_assembly_same(
+        asm_assembly_bytes(
+            "MACRO inner value\nmov ax, value\nENDM\nMACRO outer value\ninner value\nadd ax, 1\nENDM\nouter 7\n",
+        ),
+        [0xB8, 0x07, 0x00, 0x05, 0x01, 0x00],
+    )
+    assert asm_assembly_same(
+        asm_assembly_bytes("PRINT MACRO sdat\ns_dcl DB sdat, 0\nENDM\nPRINT 'hi'\n"),
+        [0x68, 0x69, 0x00],
+    )
+    let expanded = asm_assembly_ok("MACRO twice value\nmov ax, value\nadd ax, value\nENDM\nnop\ntwice 5\n")
+    assert expanded.lines.len() == 3
+    assert expanded.lines[0].number == 5
+    assert expanded.lines[0].text == "nop"
+    assert expanded.lines[1].number == 6
+    assert expanded.lines[1].text == "mov ax, 5"
+    assert expanded.lines[2].number == 6
+    assert expanded.lines[2].text == "add ax, 5"
+
+    let local_program = asm_assembly_ok(
+        "START_M MACRO\nLOCAL done\ndone:\njmp done\nENDM\nSTART_M\nSTART_M\n",
+    )
+    assert local_program.names.len() == 2
+    assert local_program.names[0].0 != local_program.names[1].0
+    assert local_program.names[0].0.contains("$")
+    assert local_program.names[1].0.contains("$")
+
+    let unused = asm_assembly_ok("unused MACRO\n#make_com#\n#mem=1000,00#\n#ax=1234#\nENDM\nnop\n")
+    assert unused.output is .None
+    assert unused.memory.len() == 0
+    assert unused.initial.len() == 0
+    assert asm_assembly_same(unused.bytes, [0x90])
+    let called = asm_assembly_ok("emit MACRO\n#make_bin#\n#ax=1234#\nENDM\nemit\nnop\n")
+    assert called.output == .Some(Output.Bin)
+    assert called.initial.len() == 2
+    assert called.initial[0] == (Register.Al, 0x34)
+    assert called.initial[1] == (Register.Ah, 0x12)
+
+    match asm_assembly_err("MACRO loop\nloop\nENDM\nloop\n") {
+        .RecursiveMacro { message } => assert message.starts_with("recursive MACRO definition is over")
+        _ => assert false
+    }
+}
+
+test "program assembly jump short near far and backward rewrites" {
+    assert asm_assembly_same(asm_assembly_bytes("org 0\nje there\nnop\nthere:\nnop\n"), [
+        0x74, 0x01, 0x90, 0x90,
+    ])
+    assert asm_assembly_same(asm_assembly_bytes("org 100h\nmov ax, 1\nhere:\njmp here\n"), [
+        0xB8, 0x01, 0x00, 0xE9, 0xFD, 0xFF,
+    ])
+    let forward = asm_assembly_ok("org 0\njmp later\nnop\nlater:\nnop\n")
+    assert asm_assembly_same(forward.bytes, [0xE9, 0x01, 0x00, 0x90, 0x90])
+    assert asm_assembly_address(forward, "later") == 4
+
+    let in_reach = asm_assembly_ok("org 100h\njne far\nfar:\nret\n")
+    assert in_reach.bytes.len() == 3
+    assert in_reach.bytes[0] == 0x75 && in_reach.bytes[1] == 0x00
+
+    let far_je = asm_assembly_long_conditional("je", 128)
+    assert asm_assembly_address(far_je, "there") == 133
+    assert far_je.bytes.len() == 134
+    assert far_je.bytes[0] == 0x75 && far_je.bytes[1] == 0x03
+    assert far_je.bytes[2] == 0xE9 && far_je.bytes[3] == 0x80 && far_je.bytes[4] == 0x00
+    assert far_je.bytes[5] == 0x90 && far_je.bytes[132] == 0x90
+}
+
+test "program assembly jump far jcxz and jump count walk" {
+    let far_jcxz = asm_assembly_long_conditional("jcxz", 128)
+    assert asm_assembly_address(far_jcxz, "there") == 135
+    assert far_jcxz.bytes.len() == 136
+    assert far_jcxz.bytes[0] == 0x09 && far_jcxz.bytes[1] == 0xC9
+    assert far_jcxz.bytes[2] == 0x75 && far_jcxz.bytes[3] == 0x03
+    assert far_jcxz.bytes[4] == 0xE9 && far_jcxz.bytes[5] == 0x80 && far_jcxz.bytes[6] == 0x00
+
+    let far_jne = asm_assembly_long_conditional("jne", 200)
+    assert far_jne.bytes[0] == 0x74 && far_jne.bytes[1] == 0x03
+    assert far_jne.bytes[2] == 0xE9
+    assert asm_assembly_address(far_jne, "there") == 205
+
+    let source = "org 0\nje there\nafter:\n"
+    let i = 0u64
+    while i < 200 {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("there:\nnop\n")
+    let counted = asm_assembly_ok(source)
+    assert asm_assembly_address(counted, "after") == 5
+    assert asm_assembly_address(counted, "there") == 205
+
+    let source = "org 0\n"
+    let i = 0u64
+    while i < 127 {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("je there\n")
+    let i = 0u64
+    while i < 127 {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("there:\nnop\n")
+    let unknown_target = asm_assembly_ok(source)
+    assert asm_assembly_address(unknown_target, "there") == 256
+    assert unknown_target.bytes[127] == 0x74 && unknown_target.bytes[128] == 0x7F
+
+    let source = "org 0\nrep je there\nnop\nthere:\nnop\n"
+    assert asm_assembly_same(asm_assembly_bytes(source), [0xF3, 0x74, 0x01, 0x90, 0x90])
+}
+
+test "program assembly build directives and binf" {
+    let bin = asm_assembly_ok(
+        "#make_bin#\n#load_segment=1234#\n#load_offset=0100#\n#al=12#\n#cs=1234#\n#ip=0100#\n#ss=3000#\n#sp=ffff#\nnop\n",
+    )
+    assert bin.output == .Some(Output.Bin)
+    assert asm_assembly_same(bin.bytes, [0x90])
+    let values = asm_assembly_binf_values(bin.binf() ?? "")
+    assert values.len() == 19
+    assert values[0] == "1234"
+    assert values[1] == "0100"
+    assert values[2] == "12"
+    assert values[15] == "1234"
+    assert values[16] == "0100"
+    assert values[18] == "FFFF"
+
+    let boot = asm_assembly_ok("org 7c00h\n#make_boot#\nnop\n")
+    assert boot.output == .Some(Output.Boot)
+    let values = asm_assembly_binf_values(boot.binf() ?? "")
+    assert values[0] == "0000"
+    assert values[1] == "7C00"
+    assert values[15] == "0000"
+    assert values[16] == "7C00"
+
+    let exe = asm_assembly_ok("#make_exe#\n#ss=1000#\nnop\n")
+    assert exe.output == .Some(Output.Exe)
+    assert exe.binf() is .None
+    let com = asm_assembly_ok("org 100h\n#make_com#\nnop\n")
+    assert com.output == .Some(Output.Com)
+    assert com.binf() is .None
+    assert asm_assembly_ok("#make_bin#\n#make_com#\nnop\n").output == .Some(Output.Bin)
+
+    let mem = asm_assembly_ok("#MEM=1000,01ABCDEF0122-0200,1233#\nnop\n")
+    assert mem.memory.len() == 2
+    assert mem.memory[0].target == MemoryTarget.Physical(0x1000)
+    assert asm_assembly_same(mem.memory[0].bytes, [0x01, 0xAB, 0xCD, 0xEF, 0x01, 0x22])
+    assert mem.memory[1].target == MemoryTarget.Physical(0x0200)
+    assert asm_assembly_same(mem.memory[1].bytes, [0x12, 0x33])
+    assert (mem.binf() ?? "").contains("MEM=1000,01ABCDEF0122-0200,1233")
+
+    let logical = asm_assembly_ok("#mem=0100:FFFE, 00 FF-0100:FF00,F4#\nnop\n")
+    assert logical.memory[0].target == MemoryTarget.Logical { segment: 0x0100, offset: 0xFFFE }
+    assert logical.memory[0].target.physical() == 0x10FFE
+    assert asm_assembly_same(logical.memory[0].bytes, [0x00, 0xFF])
+    assert (logical.binf() ?? "").contains("MEM=0100:FFFE,00FF-0100:FF00,F4")
+
+    let accepted = asm_assembly_ok("#fasm#\n#masm#\n#start=robot.exe#\n#AX=1234h#\n#bX=5678#\nnop\n")
+    assert accepted.output is .None
+    assert accepted.initial.len() == 4
+    assert accepted.initial[0] == (Register.Al, 0x34)
+    assert accepted.initial[1] == (Register.Ah, 0x12)
+    assert accepted.initial[2] == (Register.Bl, 0x78)
+    assert accepted.initial[3] == (Register.Bh, 0x56)
+    assert accepted.binf() is .Some(_)
+}
+
+test "program assembly build aborts and directive errors" {
+    match asm_assembly_err("#make_com#\nnop\n") {
+        .Build { message } => assert message == "COM file not built, aborted - ORG 100h not found!"
+        _ => assert false
+    }
+    match asm_assembly_err("org 100h\nstack segment\nstack ends\n#make_com#\nnop\n") {
+        .Build { message } => assert message == "Cannot generate a COM file. Remove the stack segment."
+        _ => assert false
+    }
+    match asm_assembly_err("#make_boot#\nnop\n") {
+        .Build { message } => assert message == "boot record file not built, aborted - \"org 7c00h\" not found!"
+        _ => assert false
+    }
+    match asm_assembly_err("org 100h\n#make_exe#\nnop\n") {
+        .Build { message } => assert message == "EXE file not built, aborted - ORG 100h found!"
+        _ => assert false
+    }
+    match asm_assembly_err("nop\n#bogus=1#\n") {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .Directive { message } => assert message.starts_with("wrong assembler directive:")
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    match asm_assembly_err("nop\n#mem=1000,0#\n") {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .Directive { .. } => {}
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    match asm_assembly_err("#cs=zzzz#\nnop\n") {
+        .AtLine { line, error } => {
+            assert line == 1
+            match error {
+                .BadInitialiser { name, message } => {
+                    assert name == "cs"
+                    assert message == "cannot convert to 16 bit value: zzzz"
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "program assembly refusals name their line" {
+    match asm_assembly_err("nop\nbogus\n") {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .UnknownInstruction { name } => assert name == "bogus"
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    match asm_assembly_err("nop\nmov ax, missing\n") {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .UnknownName { name } => assert name == "missing"
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    let source = "org 0\nloop there\n"
+    let i = 0u64
+    while i < 200 {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("there:\nnop\n")
+    match asm_assembly_err(source) {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .JumpOutOfRange { message } => {
+                    assert message == "conditional jump is out of range: allowed values are from -128 to 127"
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    let source = "org 0\nloope there\n"
+    let i = 0u64
+    while i < 200 {
+        source.push("nop\n")
+        i += 1u64
+    }
+    source.push("there:\nnop\n")
+    match asm_assembly_err(source) {
+        .AtLine { line, error } => {
+            assert line == 2
+            match error {
+                .JumpOutOfRange { message } => {
+                    assert message == "conditional jump is out of range: allowed values are from -128 to 127"
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "program assembly source map and include splicing" {
+    let program = asm_assembly_ok(
+        "org 100h\n; a comment is not a line of the program\nmov ax, 1\nhere:\nnop\ndb 'H', 0\n",
+    )
+    assert program.lines.len() == 3
+    assert program.lines[0].number == 3
+    assert program.lines[0].address == 0x100
+    assert program.lines[0].length == 3
+    assert program.lines[0].text == "mov ax, 1"
+    assert program.lines[1].number == 5
+    assert program.lines[1].address == 0x103
+    assert program.lines[1].length == 1
+    assert program.lines[1].text == "nop"
+    assert program.lines[2].number == 6
+    assert program.lines[2].address == 0x104
+    assert program.lines[2].length == 2
+    assert program.lines[2].text == "db 'H', 0"
+
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/lib.inc", "PUTC MACRO char\n  mov al, char\nPUTC ENDM\n")?
+        std.sys.write_text("/main.asm", "include \"lib.inc\"\nPUTC 'A'\n")?
+        let included = assemble_file("/main.asm", [])?
+        assert asm_assembly_same(included.bytes, [0xB0, 0x41])
+        let spliced = splice_includes("/main.asm", [])?
+        assert spliced.contains("PUTC MACRO char")
+
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/part.inc", "nop\n")?
+        std.sys.write_text("/main2.asm", "include \"part.inc\"\n")?
+        let from_path = assemble_file("/main2.asm", ["/library"])?
+        assert asm_assembly_same(from_path.bytes, [0x90])
+
+        std.sys.write_text("/missing.asm", "include \"nope.inc\"\n")?
+        match assemble_file("/missing.asm", []) {
+            .Err(error) => {
+                match error {
+                    .Include { message } => assert message == "file not found: nope.inc"
+                    _ => assert false
+                }
+            }
+            .Ok(_) => assert false
+        }
+        match assemble_file("/absent.asm", []) {
+            .Err(error) => {
+                match error {
+                    .Include { message } => assert message == "file not found: /absent.asm"
+                    _ => assert false
+                }
+            }
+            .Ok(_) => assert false
+        }
+        std.sys.write_text("/self.asm", "include \"self.asm\"\n")?
+        match assemble_file("/self.asm", []) {
+            .Err(error) => {
+                match error {
+                    .Include { message } => assert message == "recursive include file?"
+                    _ => assert false
+                }
+            }
+            .Ok(_) => assert false
+        }
+    }
+}

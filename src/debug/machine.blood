@@ -1,0 +1,145 @@
+namespace emo8067.debug.machine
+
+/// Implement Context directly for Cpu so expressions read live registers and memory.
+impl emo8067.debug.expr.Context for emo8067.core.Cpu {
+    fn register(cpu: emo8067.core.Cpu, name: str) -> Option<i32> {
+        if name == "AX" {
+            .Some(cpu.regs.word(.Ax).to_i32())
+        } else if name == "BX" {
+            .Some(cpu.regs.word(.Bx).to_i32())
+        } else if name == "CX" {
+            .Some(cpu.regs.word(.Cx).to_i32())
+        } else if name == "DX" {
+            .Some(cpu.regs.word(.Dx).to_i32())
+        } else if name == "SP" {
+            .Some(cpu.regs.word(.Sp).to_i32())
+        } else if name == "BP" {
+            .Some(cpu.regs.word(.Bp).to_i32())
+        } else if name == "SI" {
+            .Some(cpu.regs.word(.Si).to_i32())
+        } else if name == "DI" {
+            .Some(cpu.regs.word(.Di).to_i32())
+        } else if name == "CS" {
+            .Some(cpu.regs.segment(.Cs).to_i32())
+        } else if name == "DS" {
+            .Some(cpu.regs.segment(.Ds).to_i32())
+        } else if name == "ES" {
+            .Some(cpu.regs.segment(.Es).to_i32())
+        } else if name == "SS" {
+            .Some(cpu.regs.segment(.Ss).to_i32())
+        } else if name == "IP" {
+            .Some(cpu.regs.ip.to_i32())
+        } else if name == "AL" {
+            .Some(cpu.regs.byte(.Al).to_i32())
+        } else if name == "AH" {
+            .Some(cpu.regs.byte(.Ah).to_i32())
+        } else if name == "BL" {
+            .Some(cpu.regs.byte(.Bl).to_i32())
+        } else if name == "BH" {
+            .Some(cpu.regs.byte(.Bh).to_i32())
+        } else if name == "CL" {
+            .Some(cpu.regs.byte(.Cl).to_i32())
+        } else if name == "CH" {
+            .Some(cpu.regs.byte(.Ch).to_i32())
+        } else if name == "DL" {
+            .Some(cpu.regs.byte(.Dl).to_i32())
+        } else if name == "DH" {
+            .Some(cpu.regs.byte(.Dh).to_i32())
+        } else {
+            .None
+        }
+    }
+
+    fn word(cpu: emo8067.core.Cpu, segment: u16, offset: u16) -> Option<i32> {
+        .Some(cpu.mem.read_u16(segment, offset).to_i32())
+    }
+}
+
+priv fn declared(program: emo8067.asm.program.Program, register: emo8067.asm.program.Register) -> Option<u16> {
+    let i = program.initial.len()
+    while i > 0 {
+        i -= 1u64
+        if program.initial[i].0 == register {
+            return .Some(program.initial[i].1)
+        }
+    }
+    .None
+}
+
+/// Load a program into a machine, the way the reference's own model does.
+pub fn load(program: emo8067.asm.program.Program) -> Result<emo8067.core.Cpu, str> {
+    let load_segment = match declared(program, .LoadSegment) {
+        .Some(v) => v
+        .None => match declared(program, .Cs) {
+            .Some(v) => v
+            .None => 0x0000
+        }
+    }
+    let load_offset = match declared(program, .LoadOffset) {
+        .Some(v) => v
+        .None => match declared(program, .Ip) {
+            .Some(v) => v
+            .None => program.origin
+        }
+    }
+    let cs = match declared(program, .Cs) {
+        .Some(v) => v
+        .None => load_segment
+    }
+    let ip = match declared(program, .Ip) {
+        .Some(v) => v
+        .None => load_offset
+    }
+    let ss = match declared(program, .Ss) {
+        .Some(v) => v
+        .None => load_segment
+    }
+    let sp = match declared(program, .Sp) {
+        .Some(v) => v
+        .None => 0xFFFE
+    }
+    let ds = match declared(program, .Ds) {
+        .Some(v) => v
+        .None => load_segment
+    }
+    let es = match declared(program, .Es) {
+        .Some(v) => v
+        .None => ds
+    }
+
+    let cpu = emo8067.core.Cpu.new()
+    let physical = load_segment.to_u32() * 16u32 + load_offset.to_u32()
+    match cpu.mem.load_at(physical, program.bytes.view_of()) {
+        .Ok(_) => {}
+        .Err(offset) => return .Err("the image does not fit: 0x${std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(offset.to_u64(), 1))}")
+    }
+    cpu.regs.set_segment(.Cs, cs)
+    cpu.regs.ip = ip
+    cpu.regs.set_segment(.Ss, ss)
+    cpu.regs.set_segment(.Ds, ds)
+    cpu.regs.set_segment(.Es, es)
+    cpu.regs.set_word(.Sp, sp)
+
+    let i: u64 = 0
+    while i < program.initial.len() {
+        let reg = program.initial[i].0
+        let val = program.initial[i].1
+        let byte = (val & 0x00FF).to_u8()
+        match reg {
+            .Al => cpu.regs.set_byte(.Al, byte)
+            .Ah => cpu.regs.set_byte(.Ah, byte)
+            .Bl => cpu.regs.set_byte(.Bl, byte)
+            .Bh => cpu.regs.set_byte(.Bh, byte)
+            .Cl => cpu.regs.set_byte(.Cl, byte)
+            .Ch => cpu.regs.set_byte(.Ch, byte)
+            .Dl => cpu.regs.set_byte(.Dl, byte)
+            .Dh => cpu.regs.set_byte(.Dh, byte)
+            .Si => cpu.regs.set_word(.Si, val)
+            .Di => cpu.regs.set_word(.Di, val)
+            .Bp => cpu.regs.set_word(.Bp, val)
+            _ => {}
+        }
+        i += 1u64
+    }
+    .Ok(cpu)
+}

@@ -1,0 +1,222 @@
+namespace emo8067.core
+
+/// An 8-bit register, numbered as the instruction encoding numbers them.
+/// `AH`, `CH`, `DH` and `BH` have no ModR/M `reg` encoding.
+@derive(Copy, Eq, Show)
+pub enum Reg8 {
+    Al
+    Cl
+    Dl
+    Bl
+    Ah
+    Ch
+    Dh
+    Bh
+}
+
+pub fn Reg8.from_bits(bits: u8) -> Reg8 {
+    match bits & 0b111 {
+        0 => .Al
+        1 => .Cl
+        2 => .Dl
+        3 => .Bl
+        4 => .Ah
+        5 => .Ch
+        6 => .Dh
+        _ => .Bh
+    }
+}
+
+/// The register's encoding number, replacing Rust's `as u8`.
+pub fn Reg8.code(r: Reg8) -> u8 {
+    match r {
+        .Al => 0
+        .Cl => 1
+        .Dl => 2
+        .Bl => 3
+        .Ah => 4
+        .Ch => 5
+        .Dh => 6
+        .Bh => 7
+    }
+}
+
+/// Whether the 8086 can encode this register in a ModR/M `reg` field.
+pub fn Reg8.encodable(r: Reg8) -> bool {
+    match r {
+        .Al | .Cl | .Dl | .Bl => true
+        .Ah | .Ch | .Dh | .Bh => false
+    }
+}
+
+/// Lowercase assembly name.
+pub fn Reg8.name(r: Reg8) -> str {
+    match r {
+        .Al => "al"
+        .Cl => "cl"
+        .Dl => "dl"
+        .Bl => "bl"
+        .Ah => "ah"
+        .Ch => "ch"
+        .Dh => "dh"
+        .Bh => "bh"
+    }
+}
+
+/// A 16-bit general register, in the 8086's Table 4-9 encoding order:
+/// `AX CX DX BX SP BP SI DI`.
+@derive(Copy, Eq, Show)
+pub enum Reg16 {
+    Ax
+    Cx
+    Dx
+    Bx
+    Sp
+    Bp
+    Si
+    Di
+}
+
+pub fn Reg16.from_bits(bits: u8) -> Reg16 {
+    match bits & 0b111 {
+        0 => .Ax
+        1 => .Cx
+        2 => .Dx
+        3 => .Bx
+        4 => .Sp
+        5 => .Bp
+        6 => .Si
+        _ => .Di
+    }
+}
+
+/// The register's encoding/discriminant number, replacing Rust's `as u8`.
+pub fn Reg16.code(r: Reg16) -> u8 {
+    match r {
+        .Ax => 0
+        .Cx => 1
+        .Dx => 2
+        .Bx => 3
+        .Sp => 4
+        .Bp => 5
+        .Si => 6
+        .Di => 7
+    }
+}
+
+/// Lowercase assembly name.
+pub fn Reg16.name(r: Reg16) -> str {
+    match r {
+        .Ax => "ax"
+        .Cx => "cx"
+        .Dx => "dx"
+        .Bx => "bx"
+        .Sp => "sp"
+        .Bp => "bp"
+        .Si => "si"
+        .Di => "di"
+    }
+}
+
+/// A segment register.
+@derive(Copy, Eq, Show)
+pub enum Seg {
+    Es
+    Cs
+    Ss
+    Ds
+}
+
+pub fn Seg.from_bits(bits: u8) -> Seg {
+    match bits & 0b11 {
+        0 => .Es
+        1 => .Cs
+        2 => .Ss
+        _ => .Ds
+    }
+}
+
+pub fn Seg.code(s: Seg) -> u8 {
+    match s {
+        .Es => 0
+        .Cs => 1
+        .Ss => 2
+        .Ds => 3
+    }
+}
+
+/// Lowercase assembly name.
+pub fn Seg.name(s: Seg) -> str {
+    match s {
+        .Es => "es"
+        .Cs => "cs"
+        .Ss => "ss"
+        .Ds => "ds"
+    }
+}
+
+/// The complete register file.
+@derive(Copy)
+pub struct Registers {
+    /// The eight 16-bit general registers, indexed by `Reg16`.
+    pub words: [u16; 8]
+    /// The four segment registers, indexed by `Seg`.
+    pub segments: [u16; 4]
+    /// `CS:IP`, the instruction pointer.
+    pub ip: u16
+    /// FLAGS.
+    pub flags: Flags
+}
+
+pub fn Registers.new() -> Registers {
+    Registers {
+        words: [0; 8],
+        segments: [0; 4],
+        ip: 0,
+        flags: Flags.new(),
+    }
+}
+
+pub fn Registers.word(r: Registers, reg: Reg16) -> u16 {
+    r.words[reg.code().to_u64()]
+}
+
+pub fn Registers.set_word(mut r: Registers, reg: Reg16, value: u16) {
+    r.words[reg.code().to_u64()] = value
+}
+
+/// Read an 8-bit register, folding `reg + 4` into the high half.
+pub fn Registers.byte(r: Registers, reg: Reg8) -> u8 {
+    match reg {
+        .Al => (r.words[0] & 0x00FF).to_u8()
+        .Cl => (r.words[1] & 0x00FF).to_u8()
+        .Dl => (r.words[2] & 0x00FF).to_u8()
+        .Bl => (r.words[3] & 0x00FF).to_u8()
+        .Ah => (r.words[0] >> 8).to_u8()
+        .Ch => (r.words[1] >> 8).to_u8()
+        .Dh => (r.words[2] >> 8).to_u8()
+        .Bh => (r.words[3] >> 8).to_u8()
+    }
+}
+
+/// Write an 8-bit register into either half of its parent word.
+pub fn Registers.set_byte(mut r: Registers, reg: Reg8, value: u8) {
+    match reg {
+        .Al => r.words[0] = (r.words[0] & 0xFF00) | value.to_u16()
+        .Cl => r.words[1] = (r.words[1] & 0xFF00) | value.to_u16()
+        .Dl => r.words[2] = (r.words[2] & 0xFF00) | value.to_u16()
+        .Bl => r.words[3] = (r.words[3] & 0xFF00) | value.to_u16()
+        .Ah => r.words[0] = (r.words[0] & 0x00FF) | (value.to_u16() << 8u16)
+        .Ch => r.words[1] = (r.words[1] & 0x00FF) | (value.to_u16() << 8u16)
+        .Dh => r.words[2] = (r.words[2] & 0x00FF) | (value.to_u16() << 8u16)
+        .Bh => r.words[3] = (r.words[3] & 0x00FF) | (value.to_u16() << 8u16)
+    }
+}
+
+pub fn Registers.segment(r: Registers, seg: Seg) -> u16 {
+    r.segments[seg.code().to_u64()]
+}
+
+pub fn Registers.set_segment(mut r: Registers, seg: Seg, value: u16) {
+    r.segments[seg.code().to_u64()] = value
+}

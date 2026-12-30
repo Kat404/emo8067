@@ -1,0 +1,118 @@
+namespace emo8067.asm.x87
+
+/// What the x87 decoder found for one byte.
+@derive(Eq, Show)
+pub enum Operation {
+    Named(str)
+    UnknownF
+    Unknown
+}
+
+/// What the operation works on.
+@derive(Copy, Eq, Show)
+pub enum Target {
+    None
+    Stack(u8)
+    Memory
+}
+
+priv const REAL: [str; 8] = [
+    "FADD", "FMUL", "FCOM", "FCOMP", "FSUB", "FSUBR", "FDIV", "FDIVR",
+]
+priv const INTEGER: [str; 8] = [
+    "FIADD", "FIMUL", "FICOM", "FICOMP", "FISUB", "FISUBR", "FIDIV", "FIDIVR",
+]
+priv const POP: [str; 8] = [
+    "FADDP", "FMULP", "FICOM", "FCOMPP", "FSUBRP", "FSUBP", "FDIVRP", "FDIVP",
+]
+priv const CONTROL: [str; 8] = [
+    "FNENI", "FDISI", "FCLEX", "FINIT", "FSETPM", "FNSTSW AX", "", "",
+]
+priv const STATUS: [str; 8] = [
+    "FCHS", "FABS", "FTST", "FXAM", "FSTP1", "FLD1", "FLDL2T", "FLDL2E",
+]
+priv const CONSTANTS: [str; 8] = [
+    "FLDLG2", "FLDLN2", "FLDPI", "FLDZ", "FLDST0", "FLDST1", "F2XM1", "FYL2X",
+]
+priv const ENVIRONMENT: [str; 8] = [
+    "FLD", "", "FST", "FSTP", "FLDENV", "FLDCW", "FNSTENV", "FNSTCW",
+]
+priv const STORE: [str; 8] = [
+    "FLD", "", "FST", "FSTP", "FRSTOR", "FLDENV", "FNSAVE", "FNSTSW",
+]
+priv const INTEGER_STORE: [str; 8] = [
+    "FILD", "FIST", "FISTP", "", "FBLD", "FBSTP", "FISTP", "FISTP",
+]
+
+/// The operation the bytes name, and what it works on.
+pub fn decode(opcode: u8, modrm: u8) -> (Operation, Target) {
+    let mod_ = modrm >> 6u8
+    let reg = (modrm >> 3u8) & 0b111
+    let rm = modrm & 0b111
+    if opcode == 0xD9 {
+        if mod_ == 0b11 {
+            if reg == 0b000 {
+                return (Operation.Named("FLD"), Target.Stack(rm))
+            } else if reg == 0b001 {
+                return (Operation.Named("FXCH"), Target.Stack(rm))
+            } else if reg == 0b010 {
+                if rm == 0 {
+                    return (Operation.Named("FNOP"), Target.None)
+                }
+                return (Operation.UnknownF, Target.None)
+            } else if reg == 0b011 || reg == 0b101 {
+                return (Operation.Unknown, Target.Stack(rm))
+            } else if reg == 0b100 {
+                return (block(CONTROL, rm), Target.None)
+            } else if reg == 0b110 {
+                return (block(STATUS, rm), Target.None)
+            } else {
+                return (block(CONSTANTS, rm), Target.None)
+            }
+        }
+        return (group(ENVIRONMENT, reg), Target.Memory)
+    }
+    if opcode == 0xD8 || opcode == 0xDC {
+        return (group(REAL, reg), if mod_ == 0b11 { Target.Stack(rm) } else { Target.Memory })
+    }
+    if opcode == 0xDA {
+        if mod_ == 0b11 && rm == 0b001 {
+            if reg == 0b101 {
+                return (Operation.Named("FUCOMPP"), Target.Stack(0))
+            }
+            return (Operation.UnknownF, Target.Stack(0))
+        }
+        return (group(INTEGER, reg), if mod_ == 0b11 { Target.Stack(rm) } else { Target.Memory })
+    }
+    if opcode == 0xDE {
+        if mod_ == 0b11 && rm == 0b001 {
+            return (group(POP, reg), Target.Stack(0))
+        }
+        return (group(INTEGER, reg), if mod_ == 0b11 { Target.Stack(rm) } else { Target.Memory })
+    }
+    if opcode == 0xDB || opcode == 0xDF {
+        return (group(INTEGER_STORE, reg), if mod_ == 0b11 { Target.Stack(rm) } else { Target.Memory })
+    }
+    if opcode == 0xDD {
+        return (group(STORE, reg), if mod_ == 0b11 { Target.Stack(rm) } else { Target.Memory })
+    }
+    (Operation.Unknown, Target.None)
+}
+
+priv fn group(table: [str; 8], reg: u8) -> Operation {
+    let value = table[reg.to_u64()]
+    if value.is_empty() {
+        Operation.UnknownF
+    } else {
+        Operation.Named(value.clone())
+    }
+}
+
+priv fn block(table: [str; 8], rm: u8) -> Operation {
+    let value = table[rm.to_u64()]
+    if value.is_empty() {
+        Operation.UnknownF
+    } else {
+        Operation.Named(value.clone())
+    }
+}

@@ -1,0 +1,56 @@
+namespace emo8067.debug.source
+
+/// The source panel: the program's own lines, and the one the machine is
+/// stopped at.
+@derive(Eq, Show)
+pub struct SourceView {
+    pub lines: Vec<emo8067.asm.program.SourceLine>
+    pub current: Option<u64>
+}
+
+/// The view of the program's source, with the machine's place in it.
+pub fn SourceView.of(program: emo8067.asm.program.Program, cpu: emo8067.core.Cpu, count: u64) -> SourceView {
+    let total = program.lines.len()
+    let shown = if count < total { count } else { total }
+    if shown == 0 {
+        return SourceView { lines: [], current: .None }
+    }
+    let ip = cpu.regs.ip
+    let stopped: Option<u64> = .None
+    let i: u64 = 0
+    while i < total {
+        if holds(program.lines[i], ip) {
+            stopped = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+    let start: u64 = match stopped {
+        .Some(at) => {
+            let half = shown / 2u64
+            let raw = if at > half { at - half } else { 0u64 }
+            let limit = total - shown
+            if raw < limit { raw } else { limit }
+        }
+        .None => 0u64
+    }
+    let lines: Vec<emo8067.asm.program.SourceLine> = []
+    let j: u64 = 0
+    while j < shown {
+        lines.push(program.lines[start + j].clone())
+        j += 1u64
+    }
+    let current: Option<u64> = match stopped {
+        .Some(at) => .Some(at - start)
+        .None => .None
+    }
+    SourceView { lines: lines, current: current }
+}
+
+/// Whether the machine's instruction pointer is inside a line's bytes.
+priv fn holds(line: emo8067.asm.program.SourceLine, ip: u16) -> bool {
+    let start = line.address.to_u64()
+    let end = start + line.length
+    let at = ip.to_u64()
+    at >= start && at < end
+}

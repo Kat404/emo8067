@@ -1,0 +1,240 @@
+namespace emo8067.asm.macros
+
+/// A macro: its name, its parameters, and its body.
+@derive(Eq, Show)
+pub struct Macro {
+    /// The name the source calls it by.
+    pub name: str
+    /// The names of its parameters.
+    pub parameters: Vec<str>
+    /// The names local to one expansion, declared with `LOCAL`.
+    pub locals: Vec<str>
+    /// Its body, as the source wrote it.
+    pub body: Vec<str>
+}
+
+/// How deep a macro may nest before the assembler gives up.
+pub const MAX_DEPTH: u64 = 64
+
+/// The macros a source defines.
+pub fn read(source: str) -> Vec<Macro> {
+    let macros: Vec<Macro> = []
+    let name: Option<str> = .None
+    let parameters: Vec<str> = []
+    let locals: Vec<str> = []
+    let body: Vec<str> = []
+    let lines = source.lines()
+    for raw in lines {
+        let line = raw.trim()
+        if line.starts_with(";") {
+            continue
+        }
+        if line.starts_with("#") {
+            if name is .Some(_) {
+                body.push(raw.clone())
+            }
+            continue
+        }
+        if name is .Some(current) {
+            if is_endm(line) {
+                macros.push(Macro {
+                    name: current.clone()
+                    parameters: parameters.clone()
+                    locals: locals.clone()
+                    body: body.clone()
+                })
+                name = .None
+                parameters.clear()
+                locals.clear()
+                body.clear()
+            } else {
+                let local_rest = strip_local(line)
+                if local_rest is .Some(rest) {
+                    locals.clear()
+                    for piece in rest.split(",") {
+                        let trimmed = piece.trim()
+                        if !trimmed.is_empty() {
+                            locals.push(trimmed.clone())
+                        }
+                    }
+                } else {
+                    body.push(raw.clone())
+                }
+            }
+            continue
+        }
+        let words = line.split_whitespace()
+        let at = 0u64
+        let found = false
+        let i = 0u64
+        while i < words.len() {
+            if std.text.eq_ignore_ascii_case(words[i], "MACRO") {
+                at = i
+                found = true
+                break
+            }
+            i += 1u64
+        }
+        if !found {
+            continue
+        }
+        let name_from: u64 = 0
+        let params_from: u64 = 0
+        if at == 0 {
+            name_from = 1
+            params_from = 2
+        } else {
+            name_from = 0
+            params_from = at + 1
+        }
+        if name_from >= words.len() || (at == 0 && words.len() < 2) {
+            continue
+        }
+        let first = words[name_from].clone()
+        name = .Some(first)
+        locals.clear()
+        parameters.clear()
+        if params_from < words.len() {
+            let tail = words.slice(params_from, words.len())
+            let joined = std.text.join(tail, " ")
+            for piece in joined.split(",") {
+                let trimmed = piece.trim()
+                if !trimmed.is_empty() {
+                    parameters.push(trimmed.clone())
+                }
+            }
+        }
+        body.clear()
+    }
+    macros
+}
+
+/// The names a `LOCAL` line declares, if the line is one.
+priv fn strip_local(line: str) -> Option<str> {
+    let words = line.split_whitespace()
+    if words.is_empty() {
+        return .None
+    }
+    if !std.text.eq_ignore_ascii_case(words[0], "LOCAL") {
+        return .None
+    }
+    let start = line.find("LOCAL") ?? 0
+    let rest = line[start + 5..].trim()
+    .Some(rest.clone())
+}
+
+/// Whether the line ends a macro.
+priv fn is_endm(line: str) -> bool {
+    let words = line.split_whitespace()
+    if words.is_empty() {
+        return false
+    }
+    std.text.eq_ignore_ascii_case(words[words.len() - 1], "ENDM")
+}
+
+/// The body of a macro with the arguments in place of the parameters.
+pub fn expand(mac: Macro, arguments: Vec<str>, id: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in mac.body {
+        let current = line.clone()
+        let i = 0u64
+        while i < mac.parameters.len() && i < arguments.len() {
+            current = replace_word(current, mac.parameters[i], arguments[i])
+            i += 1u64
+        }
+        for local in mac.locals {
+            let value = "${local}$$${id}"
+            current = replace_word(current, local, value)
+        }
+        out.push(current)
+    }
+    out
+}
+
+/// Replace a whole word in a line, and not part of a longer name.
+priv fn replace_word(line: str, name: str, value: str) -> str {
+    let out = ""
+    let rest = line
+    loop {
+        let found: Option<u64> = try {
+            .Some(rest.find(name)?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        if found is .Some(at) {
+            let before = rest[..at]
+            let after = rest[at + name.len()..]
+            if is_boundary_before(before) && is_boundary_after(after) {
+                out.push(before)
+                out.push(value)
+            } else {
+                out.push(rest[..at + name.len()])
+            }
+            rest = rest[at + name.len()..]
+        } else {
+            break
+        }
+    }
+    out.push(rest)
+    out
+}
+
+priv fn word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+priv fn is_boundary_before(edge: str) -> bool {
+    if edge.len() == 0 {
+        true
+    } else {
+        !word_byte(edge.byte(edge.len() - 1))
+    }
+}
+
+priv fn is_boundary_after(edge: str) -> bool {
+    if edge.len() == 0 {
+        true
+    } else {
+        !word_byte(edge.byte(0))
+    }
+}
+
+/// The source with the macro definitions taken out, keeping line numbers.
+pub fn strip(source: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let inside = false
+    let lines = source.lines()
+    let i = 0u64
+    while i < lines.len() {
+        let raw = lines[i].clone()
+        let line = raw.trim()
+        if inside {
+            if is_endm(line) {
+                inside = false
+            }
+            i += 1u64
+            continue
+        }
+        if line.starts_with(";") || line.starts_with("#") {
+            out.push((i + 1u64, raw.clone()))
+            i += 1u64
+            continue
+        }
+        let words = line.split_whitespace()
+        let has_macro = for word in words {
+            if std.text.eq_ignore_ascii_case(word, "MACRO") {
+                break true
+            }
+        } else {
+            false
+        }
+        if has_macro {
+            inside = true
+            i += 1u64
+            continue
+        }
+        out.push((i + 1u64, raw.clone()))
+        i += 1u64
+    }
+    out
+}

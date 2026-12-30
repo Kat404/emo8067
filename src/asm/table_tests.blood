@@ -1,0 +1,45 @@
+namespace emo8067.asm
+
+test "table covers every opcode and every column" {
+    let all = forms()
+    assert all.len() == 256
+    for opcode in 0..=255u8 {
+        assert forms_of(opcode).len() == 1
+    }
+}
+
+test "table cell is a mnemonic and an operand form" {
+    let add = forms_of(0x00)[0]
+    assert add.opcode == 0x00
+    assert add.column == 0
+    assert add.mnemonic == "ADD"
+    assert add.operands == "r/m8,r8"
+    assert add.is_instruction()
+}
+
+test "table next opcode of a row is the next cell" {
+    let row = forms_of(0x01)[0]
+    assert row.opcode == 0x01
+    assert row.mnemonic == "ADD"
+    assert row.operands == "r/m16,r16"
+}
+
+test "table group cell is not an instruction" {
+    let group = forms_of(0x80)[0]
+    assert group.mnemonic == "Group"
+    assert !group.is_instruction()
+    let test_cell = forms_of(0x84)[0]
+    assert test_cell.mnemonic == "TEST"
+    assert test_cell.is_instruction()
+}
+
+test "table documented forms are where they are" {
+    assert forms_of(0x90)[0].mnemonic == "XCHG"
+    assert forms_of(0x90)[0].operands == "AX,AX"
+    assert forms_of(0xB8)[0].operands == "AX,i16"
+    assert forms_of(0xE8)[0].operands == "near"
+    assert forms_of(0x9A)[0].operands == "far"
+    assert forms_of(0xA0)[0].operands == "AL,m8"
+    assert forms_of(0x06)[0].mnemonic == "PUSH"
+    assert forms_of(0x06)[0].operands == "ES"
+}

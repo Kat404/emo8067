@@ -1,0 +1,40 @@
+namespace emo8067.core
+
+/// A small counted loop: mov ax,0; mov cx,100; add ax,7; dec cx; jnz; hlt.
+const BENCH_ALU: [u8; 13] = [
+    0xB8u8, 0x00u8, 0x00u8,
+    0xB9u8, 0x64u8, 0x00u8,
+    0x05u8, 0x07u8, 0x00u8,
+    0x49u8,
+    0x75u8, 0xFAu8,
+    0xF4u8,
+]
+
+/// One iteration runs the counted loop on a fresh machine.
+pub fn bench_step_alu(mut b: std.perf.Bencher) -> u64 {
+    let checksum: u64 = 0u64
+    while b.step() {
+        let cpu = Cpu.new()
+        let i: u64 = 0
+        while i < 13u64 {
+            cpu.mem.write_u8(0x1000u16, i.to_u16(), BENCH_ALU[i])
+            i += 1u64
+        }
+        cpu.regs.set_segment(.Cs, 0x1000u16)
+        cpu.regs.ip = 0u16
+        cpu.regs.set_segment(.Ss, 0x2000u16)
+        cpu.regs.set_word(.Sp, 0xFFFEu16)
+        let running = true
+        while running {
+            match cpu.step() {
+                .Ok(_) => {}
+                .Err(_) => break,
+            }
+            if cpu.halted {
+                break
+            }
+        }
+        checksum = checksum ^ cpu.regs.word(.Ax).to_u64()
+    }
+    checksum
+}

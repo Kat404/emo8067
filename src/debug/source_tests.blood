@@ -1,0 +1,70 @@
+namespace emo8067.debug.source
+
+priv fn sample_program() -> emo8067.asm.program.Program {
+    let src = "org 100h\nmov ax, 1\nnop\nmov bx, 2\nnop\nmov cx, 3\nnop\nmov dx, 4\n"
+    match emo8067.asm.program.assemble_program(src) {
+        .Ok(p) => p
+        .Err(e) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+}
+
+priv fn stopped_at(address: u16) -> emo8067.core.Cpu {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.regs.ip = address
+    cpu
+}
+
+test "source view finds the line the machine is stopped at" {
+    let program = sample_program()
+    let cpu = stopped_at(0x108)
+    let view = SourceView.of(program, cpu, 3)
+
+    assert view.current == .Some(1u64)
+    assert view.lines.len() == 3
+    assert view.lines[0].number == 5
+    assert view.lines[1].number == 6
+    assert view.lines[2].number == 7
+    assert view.lines[1].text == "mov cx, 3"
+}
+
+test "source strip follows the machine down the program" {
+    let program = sample_program()
+    let cpu = stopped_at(0x10C)
+    let view = SourceView.of(program, cpu, 3)
+
+    assert view.current == .Some(2u64)
+    assert view.lines.len() == 3
+    assert view.lines[0].number == 6
+    assert view.lines[1].number == 7
+    assert view.lines[2].number == 8
+}
+
+test "source view shows the first lines when not in any line" {
+    let program = sample_program()
+    let cpu = stopped_at(0x200)
+    let view = SourceView.of(program, cpu, 3)
+
+    assert view.current == .None
+    assert view.lines.len() == 3
+    assert view.lines[0].number == 2
+    assert view.lines[1].number == 3
+    assert view.lines[2].number == 4
+}
+
+test "source view with no source has no strip" {
+    let program = match emo8067.asm.program.assemble_program("org 100h\n") {
+        .Ok(p) => p
+        .Err(e) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = stopped_at(0x100)
+    let view = SourceView.of(program, cpu, 3)
+
+    assert view.lines.len() == 0
+    assert view.current == .None
+}

@@ -1,0 +1,53 @@
+namespace emo8067.asm
+
+priv fn lit_ok(text: str) -> i64 {
+    match parse(text) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert false
+            0
+        }
+    }
+}
+
+test "literals parse the four ways of writing a number" {
+    assert lit_ok("&HFF") == 0xFF
+    assert lit_ok("&hff") == 0xFF
+    assert lit_ok("1234h") == 0x1234
+    assert lit_ok("16$$FF") == 0xFF
+    assert lit_ok("8$$17") == 15
+    assert lit_ok("1234") == 1234
+    assert lit_ok("0xFF") == 0xFF
+    assert lit_ok("11101100b") == 0xEC
+    assert lit_ok("10o") == 8
+    assert lit_ok("-5") == -5
+    assert lit_ok("'A'") == 65
+}
+
+test "literals demand a zero prefix for hex letter starts" {
+    assert match parse("FFh") {
+        .Err(.NeedsZeroPrefix { .. }) => true,
+        _ => false,
+    }
+    assert lit_ok("0FFh") == 0xFF
+    assert lit_ok("1234h") == 0x1234
+}
+
+test "literals refuse values too big and non numbers" {
+    assert match parse_word("10000h") {
+        .Err(.TooBig { value, .. }) => value == 0x10000,
+        _ => false,
+    }
+    assert match parse_word("0FFFFh") {
+        .Ok(0xFFFF) => true,
+        _ => false,
+    }
+    assert match parse("AX") {
+        .Err(.NotANumber { .. }) => true,
+        _ => false,
+    }
+    assert match parse("") {
+        .Err(.NotANumber { .. }) => true,
+        _ => false,
+    }
+}

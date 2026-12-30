@@ -1,0 +1,501 @@
+namespace emo8067.asm.assemble
+
+/// What went wrong.
+@derive(Eq, Show)
+pub enum Error {
+    Empty
+    UnknownInstruction { name: str }
+    BadOperand { text: str }
+    Type { message: str }
+    OutOfRange { message: str }
+}
+
+/// Assemble one line of source.
+pub fn assemble(source: str) -> Result<Vec<u8>, Error> {
+    let parsed = match emo8067.asm.line.parse(source) {
+        .Ok(l) => l,
+        .Err(_) => return .Err(Error.Empty),
+    }
+    let operands: Vec<emo8067.asm.operands.Operand> = []
+    for text in parsed.operands {
+        match operand(text) {
+            .Ok(op) => operands.push(move op),
+            .Err(e) => return .Err(e),
+        }
+    }
+    assemble_parts(parsed, operands, 0)
+}
+
+/// The bytes that come before the instruction.
+pub fn prefixes_of(l: emo8067.asm.line.Line, operands: Vec<emo8067.asm.operands.Operand>) -> Vec<u8> {
+    let bytes = l.prefix_bytes()
+    match segment_override(operands) {
+        .Some(seg) => bytes.push(seg),
+        .None => {}
+    }
+    bytes
+}
+
+priv fn segment_override(operands: Vec<emo8067.asm.operands.Operand>) -> Option<u8> {
+    for op in operands {
+        match op {
+            .Memory(memory) => {
+                match memory.segment {
+                    .Some(name) => {
+                        let prefix = emo8067.asm.line.Prefix.Segment(name.clone())
+                        match prefix.opcode() {
+                            .Some(opcode) => return .Some(opcode),
+                            .None => {}
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Assemble a line that has already been taken apart.
+pub fn assemble_parts(
+    l: emo8067.asm.line.Line,
+    operands: Vec<emo8067.asm.operands.Operand>,
+    address: u16,
+) -> Result<Vec<u8>, Error> {
+    assemble_parts_at(l, operands, address, true)
+}
+
+/// The same, with the range of a short jump's displacement left unchecked.
+pub fn assemble_parts_at(
+    l: emo8067.asm.line.Line,
+    operands: Vec<emo8067.asm.operands.Operand>,
+    address: u16,
+    check_range: bool,
+) -> Result<Vec<u8>, Error> {
+    let prefixes = prefixes_of(l, operands)
+    let bytes = assemble_inner(l, operands, address.wrapping_add(prefixes.len().to_u16()), check_range)?
+    let out: Vec<u8> = []
+    for b in prefixes {
+        out.push(b)
+    }
+    for b in bytes {
+        out.push(b)
+    }
+    .Ok(out)
+}
+
+priv fn assemble_inner(
+    l: emo8067.asm.line.Line,
+    operands: Vec<emo8067.asm.operands.Operand>,
+    address: u16,
+    check_range: bool,
+) -> Result<Vec<u8>, Error> {
+    if std.text.eq_ignore_ascii_case(l.mnemonic, "NOP") && operands.len() == 0 {
+        return .Ok([0x90])
+    }
+    match emo8067.asm.checks.check_pair(operands) {
+        .Ok(_) => {}
+        .Err(message) => return .Err(Error.Type { message: message.clone() }),
+    }
+    let options = options_for(l.mnemonic)
+    let complaint: Option<str> = .None
+    let exact: Option<str> = .None
+    let chosen: Option<u64> = .None
+    let i = 0u64
+    while i < options.len() {
+        let takes = options[i].1
+        if qualifier_allows(l.qualifier, takes) {
+            match emo8067.asm.checks.check(takes, operands) {
+                .Ok(_) => {
+                    if form_takes(takes, operands) {
+                        chosen = .Some(i)
+                        break
+                    }
+                }
+                .Err(message) => {
+                    if complaint is .None {
+                        complaint = .Some(message.clone())
+                    }
+                    if exact is .None && form_takes(takes, operands) {
+                        exact = .Some(message.clone())
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    let picked = match chosen {
+        .Some(index) => index,
+        .None => {
+            match exact {
+                .Some(message) => return .Err(Error.Type { message: message }),
+                .None => match complaint {
+                    .Some(message) => return .Err(Error.Type { message: message }),
+                    .None => return .Err(Error.UnknownInstruction { name: l.mnemonic.clone() }),
+                }
+            }
+        }
+    }
+    let opcode = options[picked].0
+    let form = options[picked].2
+    match emo8067.asm.operands.encode_at(opcode, l.mnemonic, form, operands, address, check_range) {
+        .Ok(bytes) => .Ok(bytes),
+        .Err(err) => match err {
+            .Type { form, position } => {
+                .Err(Error.BadOperand { text: "${form}, operand ${position}" })
+            }
+            .OutOfRange { message } => .Err(Error.OutOfRange { message: message.clone() }),
+            _ => .Err(Error.BadOperand { text: std.text.join(l.operands, ", ") }),
+        },
+    }
+}
+
+/// The forms an instruction's name can mean.
+pub fn options_for_pub(mnemonic: str) -> Vec<(u8, str, str)> {
+    options_for(mnemonic)
+}
+
+priv fn options_for(mnemonic: str) -> Vec<(u8, str, str)> {
+    let options: Vec<(u8, str, str)> = []
+    for cell in emo8067.asm.forms() {
+        if cell.opcode >= 0x60 && cell.opcode <= 0x6F {
+            continue
+        }
+        let far_return = std.text.eq_ignore_ascii_case(mnemonic, "RETF")
+            && std.text.eq_ignore_ascii_case(cell.mnemonic, "RET")
+            && cell.operands.contains("(inter)")
+        let alias_match = match alias_of(mnemonic) {
+            .Some(alias) => alias == cell.mnemonic
+            .None => false,
+        }
+        if names_match(cell.mnemonic, mnemonic)
+            || alias_match
+            || string_alias(cell, mnemonic)
+            || far_return
+        {
+            options.push((cell.opcode, cell.operands.clone(), cell.operands.clone()))
+        }
+    }
+    for group in emo8067.asm.groups.forms() {
+        let matched = for name in group.names() {
+            if std.text.eq_ignore_ascii_case(name, mnemonic) {
+                break true
+            }
+        } else {
+            false
+        }
+        if matched {
+            options.push((group.opcode, group.operands(), group.text.clone()))
+        }
+    }
+    options
+}
+
+priv fn qualifier_allows(qualifier: Option<str>, form: str) -> bool {
+    let q = match qualifier {
+        .Some(v) => v,
+        .None => return true,
+    }
+    let upper = std.text.ascii_upper_str(q)
+    if upper == "FAR" {
+        form.contains("(inter)") || std.text.eq_ignore_ascii_case(form, "far")
+    } else if upper == "NEAR" {
+        form.contains("(intra)") || std.text.eq_ignore_ascii_case(form, "near")
+    } else if upper == "SHORT" {
+        std.text.ascii_upper_str(form).contains("SHORT")
+    } else {
+        true
+    }
+}
+
+priv fn alias_of(mnemonic: str) -> Option<str> {
+    let upper = std.text.ascii_upper_str(mnemonic)
+    if upper == "JZ" {
+        .Some("JE/JZ")
+    } else if upper == "JNZ" {
+        .Some("JNE/JNZ")
+    } else if upper == "JNAE" {
+        .Some("JB/JNAE")
+    } else if upper == "JNB" || upper == "JAE" {
+        .Some("JNB/JAE")
+    } else if upper == "JC" {
+        .Some("JB/JNAE")
+    } else if upper == "JNC" {
+        .Some("JNB/JAE")
+    } else if upper == "JNBE" || upper == "JA" {
+        .Some("JNBE/JA")
+    } else if upper == "JNA" || upper == "JBE" {
+        .Some("JBE/JNA")
+    } else if upper == "JNG" || upper == "JLE" {
+        .Some("JLE/JNG")
+    } else if upper == "JNGE" || upper == "JL" {
+        .Some("JL/JNGE")
+    } else if upper == "JGE" || upper == "JNL" {
+        .Some("JNL/JGE")
+    } else if upper == "JG" || upper == "JNLE" {
+        .Some("JNLE/JG")
+    } else if upper == "JPE" {
+        .Some("JP/JPE")
+    } else if upper == "JPO" {
+        .Some("JNP/JPO")
+    } else if upper == "LOOPNZ" {
+        .Some("LOOPNE/LOOPNZ")
+    } else if upper == "LOOPZ" {
+        .Some("LOOPE/LOOPZ")
+    } else {
+        .None
+    }
+}
+
+priv fn string_alias(cell: emo8067.asm.Form, mnemonic: str) -> bool {
+    let upper = std.text.ascii_upper_str(mnemonic)
+    if upper == "XLATB" {
+        return std.text.eq_ignore_ascii_case(cell.mnemonic, "XLAT")
+    }
+    let stem: str = ""
+    let width: str = ""
+    if upper.ends_with("B") {
+        stem = upper[..upper.len() - 1]
+        width = "b"
+    } else if upper.ends_with("W") {
+        stem = upper[..upper.len() - 1]
+        width = "w"
+    } else {
+        return false
+    }
+    std.text.eq_ignore_ascii_case(cell.mnemonic, stem)
+        && std.text.eq_ignore_ascii_case(cell.operands, width)
+}
+
+priv fn names_match(cell: str, mnemonic: str) -> bool {
+    for part in cell.split("/") {
+        if std.text.eq_ignore_ascii_case(part.trim(), mnemonic) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn form_takes(form: str, operands: Vec<emo8067.asm.operands.Operand>) -> bool {
+    if form.is_empty() {
+        return operands.len() == 0
+    }
+    let parts: Vec<str> = []
+    for raw in form.split(",") {
+        let part = raw.trim()
+        if part != "(intra)" && part != "(inter)" && part != "b" && part != "w" {
+            parts.push(part.clone())
+        }
+    }
+    if parts.len() != operands.len() {
+        return false
+    }
+    let i = 0u64
+    while i < parts.len() {
+        if !part_takes(parts[i], operands[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Whether one part of a form takes one operand.
+pub fn part_takes(part: str, operand: emo8067.asm.operands.Operand) -> bool {
+    if is_register(part) {
+        return match operand {
+            .Register(name) => name == part,
+            _ => false,
+        }
+    }
+    let is_segment = match operand {
+        .Register(name) => name == "CS" || name == "DS" || name == "ES" || name == "SS",
+        _ => false,
+    }
+    let is_byte = match operand {
+        .Register(name) => is_byte_register(name),
+        _ => false,
+    }
+    let is_rm_byte = is_byte
+    let is_word = match operand {
+        .Register(name) => is_word_register(name),
+        _ => false,
+    }
+    if part == "r/m8" {
+        match operand {
+            .Register(_) => is_rm_byte,
+            .Memory(memory) => memory.width != .Some(.Word),
+            _ => false,
+        }
+    } else if part == "r/m16" {
+        match operand {
+            .Register(_) => is_word,
+            .Memory(memory) => memory.width != .Some(.Byte),
+            _ => false,
+        }
+    } else if part == "m8" {
+        match operand {
+            .Memory(memory) => memory.width != .Some(.Word),
+            _ => false,
+        }
+    } else if part == "m16" {
+        match operand {
+            .Memory(memory) => memory.width != .Some(.Byte),
+            _ => false,
+        }
+    } else if part == "r8" {
+        is_byte
+    } else if part == "r16" {
+        is_word
+    } else if part == "MEM16" {
+        match operand {
+            .Register(_) => is_word,
+            .Memory(memory) => memory.width != .Some(.Byte),
+            _ => false,
+        }
+    } else if part == "i8" || part == "i16" || part == "1" {
+        match operand {
+            .Immediate(_) => true,
+            _ => false,
+        }
+    } else if part == "3" {
+        match operand {
+            .Immediate(value) => value == 3,
+            _ => false,
+        }
+    } else if part == "short" || part == "near" || part == "short (intra)" {
+        match operand {
+            .Relative(_) | .Immediate(_) | .Name(_) => true,
+            _ => false,
+        }
+    } else if part == "far" {
+        match operand {
+            .Far(_, _) => true,
+            _ => false,
+        }
+    } else if part == "r16/m16 (intra)" || part == "r/m16 (intra)" {
+        match operand {
+            .Register(_) => is_word,
+            .Memory(memory) => memory.width != .Some(.Byte),
+            _ => false,
+        }
+    } else if part == "m16 (inter)" {
+        match operand {
+            .Memory(memory) => memory.width != .Some(.Byte),
+            _ => false,
+        }
+    } else if part == "sreg" {
+        is_segment
+    } else if part == "(intra)" || part == "(inter)" {
+        false
+    } else {
+        true
+    }
+}
+
+priv fn is_byte_register(name: str) -> bool {
+    name == "AL" || name == "CL" || name == "DL" || name == "BL"
+        || name == "AH" || name == "CH" || name == "DH" || name == "BH"
+}
+
+priv fn is_word_register(name: str) -> bool {
+    name == "AX" || name == "CX" || name == "DX" || name == "BX"
+        || name == "SP" || name == "BP" || name == "SI" || name == "DI"
+}
+
+/// One operand, as the source wrote it.
+pub fn operand(text: str) -> Result<emo8067.asm.operands.Operand, Error> {
+    let trimmed = text.trim()
+    let upper = std.text.ascii_upper_str(trimmed)
+    if trimmed.contains("[") || upper.contains("PTR") || has_segment(trimmed) {
+        let reference = match emo8067.asm.addressing.parse(trimmed) {
+            .Ok(r) => r,
+            .Err(_) => return .Err(Error.BadOperand { text: trimmed.clone() }),
+        }
+        let base: Option<str> = match reference.address.base {
+            .Some(reg) => .Some(reg.name().clone()),
+            .None => .None,
+        }
+        let index: Option<str> = match reference.address.index {
+            .Some(reg) => .Some(reg.name().clone()),
+            .None => .None,
+        }
+        let memory = emo8067.asm.operands.Memory {
+            segment: reference.segment
+            label: reference.address.label
+            base: base
+            index: index
+            displacement: reference.address.displacement
+            width: reference.width
+        }
+        return .Ok(emo8067.asm.operands.Operand.Memory(memory))
+    }
+    if is_register(upper) {
+        return .Ok(emo8067.asm.operands.Operand.Register(upper))
+    }
+    if !upper.is_empty() && name_chars(upper) {
+        let literal_ok = match emo8067.asm.parse(trimmed) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+        if !literal_ok {
+            return .Ok(emo8067.asm.operands.Operand.Name(trimmed.clone()))
+        }
+    }
+    match emo8067.asm.parse(trimmed) {
+        .Ok(value) => .Ok(emo8067.asm.operands.Operand.Immediate(value)),
+        .Err(_) => .Ok(emo8067.asm.operands.Operand.Relative(0)),
+    }
+}
+
+priv fn name_chars(s: str) -> bool {
+    if s.len() == 0 {
+        return false
+    }
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        let alnum = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !alnum && b != '_' && b != '$' && b != '@' && b != '.' {
+            return false
+        }
+        i += 1u64
+    }
+    // all digits is not a name
+    let j = 0u64
+    while j < s.len() {
+        let b = s.byte(j)
+        if b < '0' || b > '9' {
+            return true
+        }
+        j += 1u64
+    }
+    false
+}
+
+/// Whether a word is a name rather than a number.
+priv fn is_name(text: str) -> bool {
+    match emo8067.asm.parse(text) {
+        .Ok(_) => false,
+        .Err(_) => true,
+    }
+}
+
+/// Whether a reference names a segment: `CS:temp1`.
+pub fn has_segment(text: str) -> bool {
+    let upper = std.text.ascii_upper_str(text.trim())
+    upper.starts_with("CS:") || upper.starts_with("DS:") || upper.starts_with("ES:")
+        || upper.starts_with("SS:") || upper.starts_with(".CS:") || upper.starts_with(".DS:")
+        || upper.starts_with(".ES:") || upper.starts_with(".SS:")
+}
+
+/// Whether a word names a register.
+priv fn is_register(word: str) -> bool {
+    word == "AL" || word == "CL" || word == "DL" || word == "BL"
+        || word == "AH" || word == "CH" || word == "DH" || word == "BH"
+        || word == "AX" || word == "CX" || word == "DX" || word == "BX"
+        || word == "SP" || word == "BP" || word == "SI" || word == "DI"
+        || word == "CS" || word == "DS" || word == "ES" || word == "SS"
+        || word == "IP"
+}

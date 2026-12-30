@@ -1,0 +1,337 @@
+namespace emo8067.asm.line
+
+/// A prefix that came before the instruction.
+@derive(Eq, Show)
+pub enum Prefix {
+    RepeatEqual
+    RepeatNotEqual
+    Lock
+    Segment(str)
+}
+
+/// The byte the prefix is written as, out of the guide's own map.
+pub fn Prefix.opcode(p: Prefix) -> Option<u8> {
+    let all = emo8067.asm.forms()
+    match p {
+        .RepeatEqual => find_mnemonic(all, "REP/REPE/REPZ")
+        .RepeatNotEqual => find_mnemonic(all, "REPNE/REPNZ")
+        .Lock => {
+            let best: Option<u8> = .None
+            for form in all {
+                if form.mnemonic == "LOCK" {
+                    match best {
+                        .None => best = .Some(form.opcode),
+                        .Some(old) => if form.opcode < old { best = .Some(form.opcode) },
+                    }
+                }
+            }
+            best
+        }
+        .Segment(name) => {
+            let upper = std.text.ascii_upper_str(name)
+            let cell = "${upper}:"
+            let best: Option<u8> = .None
+            for form in all {
+                if form.mnemonic == "SEG" && form.operands == cell {
+                    best = .Some(form.opcode)
+                    break
+                }
+            }
+            best
+        }
+    }
+}
+
+priv fn find_mnemonic(all: Vec<emo8067.asm.Form>, mnemonic: str) -> Option<u8> {
+    for form in all {
+        if form.mnemonic == mnemonic {
+            return .Some(form.opcode)
+        }
+    }
+    .None
+}
+
+/// What went wrong.
+@derive(Eq, Show)
+pub enum Error {
+    Empty
+    UnknownPrefix { word: str }
+}
+
+/// One source line.
+@derive(Eq, Show)
+pub struct Line {
+    pub prefixes: Vec<Prefix>
+    pub label: Option<str>
+    pub mnemonic: str
+    pub operands: Vec<str>
+    pub qualifier: Option<str>
+}
+
+/// The bytes the prefixes are written as, out of the guide's own map.
+pub fn Line.prefix_bytes(l: Line) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for prefix in l.prefixes {
+        match prefix.opcode() {
+            .Some(op) => out.push(op),
+            .None => {}
+        }
+    }
+    out
+}
+
+/// Take a line apart.
+pub fn parse(line: str) -> Result<Line, Error> {
+    let trimmed = line.trim()
+    let code = if trimmed.contains(";") {
+        let pair = trimmed.split_once(";") ?? std.text.Pair { before: trimmed.clone(), after: "" }
+        pair.before.trim()
+    } else {
+        trimmed
+    }
+    if code.is_empty() {
+        return .Err(Error.Empty)
+    }
+    let parts = split_operands(code)
+    let head = if parts.len() > 0 { parts[0].clone() } else { "" }
+    let words = head.split_whitespace()
+    let prefixes: Vec<Prefix> = []
+    let index = 0u64
+    while index < words.len() {
+        let word = words[index].clone()
+        let glued: Option<str> = .None
+        let colon: Option<std.text.Pair> = try {
+            .Some(word.split_once(":")?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        let head_word = if colon is .Some(pair) {
+            let left = pair.before
+            let right = pair.after
+            if !right.is_empty() && is_prefix(left) {
+                glued = .Some(right)
+                left
+            } else {
+                word.clone()
+            }
+        } else {
+            word.clone()
+        }
+        let bare = trim_colons(head_word)
+        let upper = std.text.ascii_upper_str(bare)
+        let segment = if upper.starts_with(".") { upper[1..].clone() } else { upper.clone() }
+        let prefix: Option<Prefix> = if upper == "REP" || upper == "REPE" || upper == "REPZ" {
+            .Some(Prefix.RepeatEqual)
+        } else if upper == "REPNE" || upper == "REPNZ" {
+            .Some(Prefix.RepeatNotEqual)
+        } else if upper == "LOCK" {
+            .Some(Prefix.Lock)
+        } else if upper == "CS" || upper == "DS" || upper == "ES" || upper == "SS"
+            || upper == ".CS" || upper == ".DS" || upper == ".ES" || upper == ".SS"
+        {
+            .Some(Prefix.Segment(segment.clone()))
+        } else {
+            .None
+        }
+        match prefix {
+            .None => break,
+            .Some(p) => {
+                prefixes.push(p)
+                match glued {
+                    .Some(tail) => {
+                        words[index] = tail
+                        continue
+                    }
+                    .None => index += 1u64,
+                }
+            }
+        }
+    }
+
+    let label: Option<str> = .None
+    if index < words.len() {
+        let word = words[index].clone()
+        if word.ends_with(":") {
+            let name = word[..word.len() - 1]
+            if !name.is_empty() {
+                label = .Some(name.clone())
+                index += 1u64
+            }
+        } else if word.contains(":") {
+            let pair = word.split_once(":") ?? std.text.Pair { before: word.clone(), after: "" }
+            if !pair.before.is_empty() && !pair.after.is_empty() {
+                let operands: Vec<str> = []
+                let tail_words = words.slice(index + 1u64, words.len())
+                let first_operand = std.text.join(tail_words, " ").trim()
+                if !first_operand.is_empty() {
+                    operands.push(first_operand.clone())
+                }
+                if parts.len() > 1 {
+                    let rest = parts.slice(1, parts.len())
+                    for operand in rest {
+                        operands.push(operand.clone())
+                    }
+                }
+                let qualified = take_qualifier(move operands)
+                return .Ok(Line {
+                    prefixes: prefixes
+                    label: .Some(pair.before.clone())
+                    mnemonic: pair.after.clone()
+                    operands: qualified.1
+                    qualifier: qualified.0
+                })
+            }
+        }
+    }
+
+    if index >= words.len() {
+        return .Ok(Line {
+            prefixes: prefixes
+            label: label
+            mnemonic: ""
+            operands: []
+            qualifier: .None
+        })
+    }
+    let mnemonic_word = words[index].clone()
+    let operands: Vec<str> = []
+    let tail_words = words.slice(index + 1u64, words.len())
+    let first_operand = std.text.join(tail_words, " ").trim()
+    if !first_operand.is_empty() {
+        operands.push(first_operand.clone())
+    }
+    if parts.len() > 1 {
+        let rest = parts.slice(1, parts.len())
+        for operand in rest {
+            operands.push(operand.clone())
+        }
+    }
+    let qualified = take_qualifier(move operands)
+    .Ok(Line {
+        prefixes: prefixes
+        label: label
+        mnemonic: mnemonic_word
+        operands: qualified.1
+        qualifier: qualified.0
+    })
+}
+
+priv fn trim_colons(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == ':' {
+        end -= 1
+    }
+    s[..end].clone()
+}
+
+/// Whether a word is one of the prefixes, written before the colon.
+priv fn is_prefix(word: str) -> bool {
+    let upper = std.text.ascii_upper_str(trim_colons(word))
+    let bare = if upper.starts_with(".") { upper[1..].clone() } else { upper.clone() }
+    bare == "CS" || bare == "DS" || bare == "ES" || bare == "SS"
+        || bare == "REP" || bare == "REPE" || bare == "REPZ"
+        || bare == "REPNE" || bare == "REPNZ" || bare == "LOCK"
+}
+
+/// Take the qualifier off the first operand.
+priv fn take_qualifier(move operands: Vec<str>) -> (Option<str>, Vec<str>) {
+    if operands.len() == 0 {
+        return (.None, operands)
+    }
+    let first = operands[0].clone()
+    let trimmed = first.trim_start()
+    let split = split_first_word(trimmed)
+    match split {
+        .None => return (.None, operands),
+        .Some(pair) => {
+            let upper = std.text.ascii_upper_str(pair.0)
+            if !(upper == "FAR" || upper == "NEAR" || upper == "SHORT") {
+                return (.None, operands)
+            }
+            let rest = pair.1.trim()
+            let out: Vec<str> = []
+            if rest.is_empty() {
+                let i = 1u64
+                while i < operands.len() {
+                    out.push(operands[i].clone())
+                    i += 1u64
+                }
+            } else {
+                out.push(rest.clone())
+                let i = 1u64
+                while i < operands.len() {
+                    out.push(operands[i].clone())
+                    i += 1u64
+                }
+            }
+            (.Some(upper), out)
+        }
+    }
+}
+
+priv fn split_first_word(s: str) -> Option<(str, str)> {
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+            if i == 0 {
+                return .None
+            }
+            return .Some((s[..i].clone(), s[i..].clone()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Split a line on the commas not inside brackets or quotes.
+priv fn split_operands(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = std.bytes.Bytes.with_capacity(32)
+    let depth = 0i32
+    let quote = 0u8
+    let i = 0u64
+    while i < code.len() {
+        let c = code.byte(i)
+        if quote != 0 {
+            current.push_byte(c)
+            if c == quote {
+                quote = 0
+            }
+            i += 1u64
+            continue
+        }
+        if c == '\'' || c == '"' {
+            quote = c
+            current.push_byte(c)
+        } else if c == '[' || c == '(' {
+            depth += 1
+            current.push_byte(c)
+        } else if c == ']' || c == ')' {
+            depth -= 1
+            current.push_byte(c)
+        } else if c == ',' && depth == 0 {
+            let text = finish_piece(current.view_of())
+            let trimmed = text.trim()
+            if !trimmed.is_empty() {
+                out.push(trimmed.clone())
+            }
+            current.clear()
+        } else {
+            current.push_byte(c)
+        }
+        i += 1u64
+    }
+    if current.len() > 0 {
+        let text = finish_piece(current.view_of())
+        let trimmed = text.trim()
+        if !trimmed.is_empty() {
+            out.push(trimmed.clone())
+        }
+    }
+    out
+}
+
+priv fn finish_piece(bytes: [u8]) -> str {
+    std.text.from_utf8_slice(bytes) ?? ""
+}

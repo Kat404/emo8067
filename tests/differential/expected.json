@@ -1,0 +1,575 @@
+{
+  "cases": {
+    "asm oracle arith.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "9751393477dd694a716becfcc65ca52436782caa7cca9c6ed1f66c3f74b95aff"
+    },
+    "asm oracle bad_directive.asm": {
+      "rc": 1,
+      "stderr": "bd0cf0bd19c948cd70640eda1b43093d2e5784e63725375585ceabbab805a119",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "asm oracle bad_instruction.asm": {
+      "rc": 1,
+      "stderr": "b819f324141bf2d3c5fe093c5bbdaaed8efb29c035cf3c6706f9d3d5057b6d40",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "asm oracle binf.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "207d73941047ea4bdf624e5dc1bf6c1cde00100b9afb6e67de809d6d5eb0059c"
+    },
+    "asm oracle bios_graphics.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "bd97bb9c3ae439da9f09c03f345bbeeec4dadd3277c60b663c5e48fa08212f82"
+    },
+    "asm oracle bios_text.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "095560c128105c35ef693c5404bec1791c8c0aa3b6044a5fbad10fb0051f1c35"
+    },
+    "asm oracle fault.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "1b58218187d1cac29bcbdfb51ee27c696fb0abb1e71503d201afb452b58bbdb5"
+    },
+    "asm oracle include.asm": {
+      "rc": 1,
+      "stderr": "e8957122e2a104636bc2de83805d71269458f5bf507fabff7a478d146dd29894",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "asm oracle jumps.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "e2bdde79312bf4c43fa9124936e3a66c6e27049f84e513475a2a926a15349f81"
+    },
+    "asm oracle keys.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b4d0de9d881d87e18370f3f8f8291384c69ecd2bb1266df226dacf2d03ef85b7"
+    },
+    "asm oracle reverse_pair.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "532a793d8d95d1c2260653f946a329f28309a5ed84bb5b95dc4e67ea642feb49"
+    },
+    "asm oracle shifts.asm": {
+      "rc": 1,
+      "stderr": "0ef5f737c317c792101f36a26aee467bfd81ae6c635cda13ef68fba3fa31f2ee",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "asm oracle strings.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f1ec2b8a294dd68770ec56e84cf0b0d4bc277eec93bc92067a55d89fa4c79e4e"
+    },
+    "cli (no args)": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "cdfc5609ed050cc9d2837615bcd1eae04359c3f8b27644c1051239eaf02d9c4e"
+    },
+    "cli --help": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "cdfc5609ed050cc9d2837615bcd1eae04359c3f8b27644c1051239eaf02d9c4e"
+    },
+    "cli bogus": {
+      "rc": 2,
+      "stderr": "f5b9bcf68b320be2a7718582251831743943b28289a159baa9d212483f12a591",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm": {
+      "rc": 2,
+      "stderr": "f936039e61a8fe9cb235ad819b5c0da1f51a815d0daca858100530104113b5bf",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm arith.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "c2044e75098a8e81426ff80068dadbef80408b5b19688e0867b5cd53611c2634"
+    },
+    "cli disasm bad_directive.asm": {
+      "rc": 2,
+      "stderr": "06bbb0a0b2be07fb55cc6e1ac09c9bf292dbca282c8eb722491a4ecf3939bcb8",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm bad_instruction.asm": {
+      "rc": 2,
+      "stderr": "763dc88db38e6477adb93e10c1babfa0682a70562e8d00e3ce59eef918fb4cb9",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm binf.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f90eacbee6c32b72c238910cae9598b811302788b017530a89ce23d6033bc70c"
+    },
+    "cli disasm bios_graphics.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b9dcda287711617b4275bbec94e565c04624a456ad2220a07859137514f4826a"
+    },
+    "cli disasm bios_text.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f79e086b27e2158c43b3540cfb46e140e7f14705574b205d130e9d2f0c673404"
+    },
+    "cli disasm fault.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "c1c4c568a6fc9dfa366894cd1dfbad6b5643126ffa22e652b49129b02bbe283b"
+    },
+    "cli disasm include.asm": {
+      "rc": 2,
+      "stderr": "697481ad33f048eb7830c19e12a5b7c5c2521157184fd1f3afdb3e454b27c976",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm jumps.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b70ac5c5ef6cc6526e5dfc44e4e89ff045a1802b23ee3a78100f900663dab29c"
+    },
+    "cli disasm keys.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "d0676f616d75144356e1771aaf6711da892e49ae7605aaccda612e81db666440"
+    },
+    "cli disasm missing.asm": {
+      "rc": 2,
+      "stderr": "bba5d5164e244ae5e71f6e161e1821348e5176610ce057fb092882c453ce133c",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm reverse_pair.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "9d7b9760c40973896882c06c67f250d228a7f5444ac0c2397259fcf2c45f0f93"
+    },
+    "cli disasm shifts.asm": {
+      "rc": 2,
+      "stderr": "5cbc9858998602883c76ece5272e3f188b6ce84ba06619db427f657e55fcbe2a",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm strings.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b2103ad97eb790cca0e4927de45dfd9a71b5acaa9aafdaa9de3cde8f8726e970"
+    },
+    "cli disasm tests/differential/arith.asm --at 0000:0000": {
+      "rc": 2,
+      "stderr": "3cfdced311cecbbc0485d44edaee9e1bdbf05edb736b96c4b1d8aeecfb7b5900",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm tests/differential/arith.asm --at 0100:0100": {
+      "rc": 2,
+      "stderr": "de7c4298ce7c0f0bf126749af9805824a7b8f58d78c572584918d1cf9a4d2328",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli disasm tests/differential/arith.asm --count 3": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "2b426ba3ae8e72877ac243a6f13dfbcf7591ccfa0a1ab77c3a9ce8cb96d4aa3a"
+    },
+    "cli run": {
+      "rc": 2,
+      "stderr": "f936039e61a8fe9cb235ad819b5c0da1f51a815d0daca858100530104113b5bf",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run --bogus": {
+      "rc": 2,
+      "stderr": "c5216b7e1d067127f2b53dd7a60f3fee6ccf6fd87d2258534af964e4a5f52230",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run arith.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "3fac014eb7bd508422c983ca4534076df600bc2feccf7aed74ce0c81c735191d"
+    },
+    "cli run bad_directive.asm": {
+      "rc": 2,
+      "stderr": "06bbb0a0b2be07fb55cc6e1ac09c9bf292dbca282c8eb722491a4ecf3939bcb8",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run bad_instruction.asm": {
+      "rc": 2,
+      "stderr": "763dc88db38e6477adb93e10c1babfa0682a70562e8d00e3ce59eef918fb4cb9",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run binf.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "de51ddcfc814ef105de9550a8ce3621774b1db7d5b751a9cb19697a712a4ca74"
+    },
+    "cli run bios_graphics.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "a57d6bcca27243af4d0da51f48150897cb7879577d63c8c4e31136557297d274"
+    },
+    "cli run bios_text.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b6a359579a62d3dd9fa537382438d82c6491ae09b995f615f84b78fb936e5256"
+    },
+    "cli run fault.asm": {
+      "rc": 1,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "d5b9f6ca1ffb2eada7d5082e41adae274cad0061eb43f20f41ad103652c3dcf8"
+    },
+    "cli run include.asm": {
+      "rc": 2,
+      "stderr": "697481ad33f048eb7830c19e12a5b7c5c2521157184fd1f3afdb3e454b27c976",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run jumps.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "23a7c8bfb18e36e0aa43ad96d3d9acc37c9b244b4e94d82448b1a8347acdc37d"
+    },
+    "cli run keys.asm": {
+      "rc": 3,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b870e0a1d3cd0b9689093ae761c9d8da1e4a0363729360ff65e0e7074e0ad172"
+    },
+    "cli run missing.asm": {
+      "rc": 2,
+      "stderr": "bba5d5164e244ae5e71f6e161e1821348e5176610ce057fb092882c453ce133c",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run reverse_pair.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f14d67b412ecacbd437c316f7a0f620adbf73a677a720a8c4535e7edfc205fe8"
+    },
+    "cli run shifts.asm": {
+      "rc": 2,
+      "stderr": "5cbc9858998602883c76ece5272e3f188b6ce84ba06619db427f657e55fcbe2a",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run strings.asm": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b1a0388ebb33702c527a8ad8eb6da710d07d16f476f95618d200fa76c25bdde4"
+    },
+    "cli run tests/differential/arith.asm --dump 0000": {
+      "rc": 2,
+      "stderr": "46a96767d269059d147096ac5d13b70c2c44f941fff5ad5425a85c688bca1df6",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run tests/differential/arith.asm --dump bad": {
+      "rc": 2,
+      "stderr": "46a96767d269059d147096ac5d13b70c2c44f941fff5ad5425a85c688bca1df6",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run tests/differential/arith.asm --include tests/differential/inc --dump 0000:0100 --max 10": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "31afcd43505a5780abdd186847339d47c659d1241b309ae825f7b292874c6014"
+    },
+    "cli run tests/differential/arith.asm --include tests/differential/inc --trace --max 20": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f51069f74a09682448faa056abec7ed31ad1599ea5800b750f570759d88dc194"
+    },
+    "cli run tests/differential/arith.asm --load zz": {
+      "rc": 2,
+      "stderr": "280baee564bfcb4b67007b2318a53c737c83ecbb55d22a67cc34d3779c2cbfbc",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run tests/differential/arith.asm --max nope": {
+      "rc": 2,
+      "stderr": "a23bddac7db52aa0b879b812a0fc20fea8f5f29c6bea4bac1cd250118806b88c",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run tests/differential/arith.asm --org 1:2:3": {
+      "rc": 2,
+      "stderr": "aa1d806a3a9630f5f2db35505174deae2729f54cac3e76eaf72459198f565100",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cli run tests/differential/arith.asm --ss 2000 --sp fffe --ds 2000 --org 1000:0000 --load 0100:0000 --max 10": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "b650e8c9b42211518c1ab575241c55ee357221e62e640495a145b48e62c1e455"
+    },
+    "cli run tests/differential/keys.asm --include tests/differential/inc --keys  --max 5": {
+      "rc": 3,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "c676bb11eba7394a8905b566279f6b01e94015c470a550fcb951d0a630a90edd"
+    },
+    "cli run tests/differential/keys.asm --include tests/differential/inc --keys y --golden --max 100": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "c577270c0c1bd4728e7085223a2ddecf5152177e360534fed651714e3627c343"
+    },
+    "gui screen arith.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen arith.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen bad_directive.asm steps=0": {
+      "rc": 2,
+      "stderr": "1a317f36fe7bb4c9dd0dd55074a0f6d71e9046ff0013e96358e87300cd2f24f8",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen bad_directive.asm steps=200": {
+      "rc": 2,
+      "stderr": "1a317f36fe7bb4c9dd0dd55074a0f6d71e9046ff0013e96358e87300cd2f24f8",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen bad_instruction.asm steps=0": {
+      "rc": 2,
+      "stderr": "aacd23672a89304cd94cff46dd8588f1263bf6f7f76091c23ba62a322679a2d7",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen bad_instruction.asm steps=200": {
+      "rc": 2,
+      "stderr": "aacd23672a89304cd94cff46dd8588f1263bf6f7f76091c23ba62a322679a2d7",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen binf.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen binf.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen bios_graphics.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen bios_graphics.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "cf0f9b7f01521246f3b0192e3db43f8b9b975ae490c07d3d2dc3d30b14fc5996"
+    },
+    "gui screen bios_text.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen bios_text.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "22ddaac5123d164ac61e3c4661a912a2135f0f71f3a07266fb65b52419a92b1b"
+    },
+    "gui screen fault.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen fault.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen include.asm steps=0": {
+      "rc": 2,
+      "stderr": "fe2c181fd25fef987e590110f5a9f8ce329b439eab21fe7d8b9a1d3cb260e42a",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen include.asm steps=200": {
+      "rc": 2,
+      "stderr": "fe2c181fd25fef987e590110f5a9f8ce329b439eab21fe7d8b9a1d3cb260e42a",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen jumps.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen jumps.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen keys.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen keys.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen reverse_pair.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen reverse_pair.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen shifts.asm steps=0": {
+      "rc": 2,
+      "stderr": "be4c0c33efd5d39f820f028a6bf861d985267912f7061dbe87982380b5d27da6",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen shifts.asm steps=200": {
+      "rc": 2,
+      "stderr": "be4c0c33efd5d39f820f028a6bf861d985267912f7061dbe87982380b5d27da6",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gui screen strings.asm steps=0": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "81bf90d6f85f780f19ef7c3a075bb100698baba9a246cebdc6ad9d3b81e4e2ca"
+    },
+    "gui screen strings.asm steps=200": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "ebf4fe4717fed69332347221956bf5d0f1d6827fbb906deb4547e038c10d7f6f"
+    },
+    "tui screenshot (empty) 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f759a4bf41955180e5b7fd10cac3199f4cb44355fc2cd1ff97098187991f03a3"
+    },
+    "tui screenshot (empty) 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "5e3958e31d095ee452fd53c6c13ab67aef6eee8e6f30f7bd07d078eeff676de3"
+    },
+    "tui screenshot arith.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "ca50114b753fb9633dd6a5ed1b15e8c57bf4792d9c05b7430d519663a41cb759"
+    },
+    "tui screenshot arith.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "29ac123b81c85daf4fce1c2b3f9b9756739cd0fa5d5880b5c837a0b71165957d"
+    },
+    "tui screenshot bad_directive.asm 120x30": {
+      "rc": 2,
+      "stderr": "fec8ca8e1b63a3a1730b5dc999b5b3db758d1bedd9b7f2248fa2cba33c9ea1ff",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot bad_directive.asm 80x24": {
+      "rc": 2,
+      "stderr": "fec8ca8e1b63a3a1730b5dc999b5b3db758d1bedd9b7f2248fa2cba33c9ea1ff",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot bad_instruction.asm 120x30": {
+      "rc": 2,
+      "stderr": "6baaf2d13bb7eeb69140886e6d8abfb90867335ad703cf72aca057ced7bbdaf7",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot bad_instruction.asm 80x24": {
+      "rc": 2,
+      "stderr": "6baaf2d13bb7eeb69140886e6d8abfb90867335ad703cf72aca057ced7bbdaf7",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot binf.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f0d86a7582890227433f0a6ed189d5c82919d5cecd16780ca482c3a7ca64b2f9"
+    },
+    "tui screenshot binf.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "d48e07e63ba9fb7c0a744b2e00c5b8c0b45b1a0b70af0b9ea86807567795ce92"
+    },
+    "tui screenshot bios_graphics.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "71994f2f5c26d0c7a227f2bedf1b247b3252e6ed4141acedf3f49932475e65e7"
+    },
+    "tui screenshot bios_graphics.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "743c7ba6ad5bd84be594418e2b0dd4bf8764b50121c59205b3fc1cbbf8192dc8"
+    },
+    "tui screenshot bios_text.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "d8b7e9a6ac0ae7cd254504f413b5f96c5dba5c2ba0fc0d3a813127bfd6afc34c"
+    },
+    "tui screenshot bios_text.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "39243a43aab83504cdc661f7daecc0f17f6918b085043d9b12f0ba7821d17955"
+    },
+    "tui screenshot fault.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "719f0ee318e0f6d2b91ed1843fc6409f1c49c3d490ef8c680aaf26088e316393"
+    },
+    "tui screenshot fault.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "f4c2e89381ade762844d9e0e6f7a995a065ac8ceb05d846faf021478c5c1ee8f"
+    },
+    "tui screenshot include.asm 120x30": {
+      "rc": 2,
+      "stderr": "7f6dc58eba5ff101579d7124ce45c5ac4e3496a98244ab14662b0db6d9e6e242",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot include.asm 80x24": {
+      "rc": 2,
+      "stderr": "7f6dc58eba5ff101579d7124ce45c5ac4e3496a98244ab14662b0db6d9e6e242",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot jumps.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "5c6a9ad73d04c7f0d81a4ac750cf2170424b88dab358a2c15e6099d0d8d6a6b0"
+    },
+    "tui screenshot jumps.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "c5b8a7f036ac7b6e0577b63d9f44704ed30aa02c74fef0b57b27d7d19afb931c"
+    },
+    "tui screenshot keys.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "193fc4e47a6346b7bb27bf0bb3f208adda30c20157ca829cec70abc988ef0476"
+    },
+    "tui screenshot keys.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "7b818d17eb27db649591064107839f4993b74714a57352227db3077666af3cee"
+    },
+    "tui screenshot reverse_pair.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "e6a8382b937dcf33f6ccd047cb82d18abc2219df858d420dfa1bbc9106b3b02b"
+    },
+    "tui screenshot reverse_pair.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "4608b141049205ddce9dae327847012d27fb1da49259f7c16510000fe63414a4"
+    },
+    "tui screenshot shifts.asm 120x30": {
+      "rc": 2,
+      "stderr": "1a45d93d474f775d377685e4a5380950a0e87088b14df4788ffa1f340723256b",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot shifts.asm 80x24": {
+      "rc": 2,
+      "stderr": "1a45d93d474f775d377685e4a5380950a0e87088b14df4788ffa1f340723256b",
+      "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tui screenshot strings.asm 120x30": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "ce15225d288a6bfedab272b372686ede517193c060fea0e2235007786ed2dc8a"
+    },
+    "tui screenshot strings.asm 80x24": {
+      "rc": 0,
+      "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "397088602c45351ee247fe11c474ddce4d7bb49c56d6d1cdd727e64100e97c1b"
+    }
+  },
+  "provenance": "Captured from the Rust oracle at e994bcc before the Blood cutover (T16); the corpus is authored by tests/differential/*.asm. The paths were re-based for the src/ layout move (only path-bearing error hashes updated)."
+}

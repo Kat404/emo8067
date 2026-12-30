@@ -1,0 +1,646 @@
+namespace emo8067.tui.app
+
+/// Which pane has the cursor.
+@derive(Copy, Eq, Show)
+pub enum Focus {
+    Disassembly
+    Registers
+    Memory
+    Flags
+}
+
+/// A message: the TUI emits none, but the runtime's view is typed.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Noop
+}
+
+/// The bytes a row of the memory window holds.
+const ROW: i64 = 16
+
+/// The bytes a page of the memory window holds.
+const PAGE: i64 = 0x100
+
+/// The flags the panel shows on a row.
+pub const FLAGS_COLUMNS: u64 = 3
+
+/// The keys the help must name.
+priv const BOUND_KEYS: [str; 28] = [
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "Tab",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "b",
+    ":",
+    "e",
+    "g",
+    "w",
+    "x",
+    "↑",
+    "↓",
+    "←",
+    "→",
+    "PgUp",
+    "PgDn",
+    "Enter",
+    "Backspace",
+    "Esc",
+    "?",
+    "q",
+]
+
+/// The function keys the set names: F1 through F12.
+const FUNCTION_KEYS: u8 = 12
+
+/// The function keys the machine runs: F5 through F8.
+const RUN_FIRST: u8 = 5
+const RUN_LAST: u8 = 8
+
+/// What the TUI knows: the shared debugger, its focus, its windows and the keymap.
+pub struct App {
+    pub debugger: emo8067.debug.debugger.Debugger
+    pub focus: Focus
+    pub stack_open: bool
+    pub conditions_open: bool
+    pub console_open: bool
+    pub screen_open: bool
+    pub help: bool
+    pub quit: bool
+}
+
+/// The TUI, with a program loaded.
+pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
+    let app = App {
+        debugger: emo8067.debug.debugger.Debugger.new()
+        focus: .Disassembly
+        stack_open: false
+        conditions_open: false
+        console_open: false
+        screen_open: false
+        help: false
+        quit: false
+    }
+    match path {
+        .Some(file_path) => {
+            let program = match emo8067.asm.program.assemble_file(file_path, []) {
+                .Ok(p) => p
+                .Err(error) => return .Err("${file_path}: ${emo8067.asm.program.Error.text(error)}")
+            }
+            let name = match std.path.file_name_view(file_path) {
+                .Some(v) => std.text.concat(v, "")
+                .None => file_path.clone()
+            }
+            app.debugger.name = name
+            match app.debugger.load(move program) {
+                .Ok(_) => {}
+                .Err(message) => return .Err(message)
+            }
+            .Ok(app)
+        }
+        .None => .Ok(app)
+    }
+}
+
+/// The panels of the shared debugger.
+pub fn panels(app: App) -> emo8067.debug.panels.Panels {
+    app.debugger.panels()
+}
+
+/// The source strip's view of the shared debugger.
+pub fn source_view(app: App, count: u64) -> emo8067.debug.source.SourceView {
+    app.debugger.source_view(count)
+}
+
+/// What a key does.
+pub fn App.key(mut app: App, key: tui.KeyEvent) {
+    if key.kind != terminal.KEY_PRESS {
+        return
+    }
+    if app.help {
+        if key.code == '?' || key.code == terminal.KEY_ESCAPE {
+            app.help = false
+        }
+        return
+    }
+    if app.debugger.ui.edit is .Some(_) {
+        app.edit_key(key)
+        return
+    }
+    if app.debugger.ui.goto is .Some(_) {
+        app.goto_key(key)
+        return
+    }
+    if app.console_open {
+        app.console_key(key)
+        return
+    }
+    let takeover = app.screen_open
+    let quitting = if key.code == 'q' && !takeover {
+        true
+    } else if key.code == 'c' && (key.mods & terminal.MOD_CTRL) != 0u8 {
+        true
+    } else {
+        false
+    }
+    let f = function_of(key.code)
+    if key.code == 'q' && !takeover {
+        app.quit = true
+    } else if key.code == '?' {
+        app.help = true
+    } else if key.code == 'c' && (key.mods & terminal.MOD_CTRL) != 0u8 {
+        app.quit = true
+    } else if key.code == '1' {
+        app.take_listing()
+    } else if key.code == '2' {
+        app.focus = .Registers
+    } else if key.code == '3' {
+        app.focus = .Memory
+    } else if key.code == '4' {
+        app.focus = .Flags
+    } else if key.code == '5' {
+        app.toggle_stack()
+    } else if key.code == 'b' {
+        app.toggle_conditions()
+    } else if key.code == ':' && !takeover {
+        app.toggle_console()
+    } else if key.code == 'x' {
+        app.toggle_screen()
+    } else if key.code == 'e' {
+        app.open_edit()
+    } else if key.code == 'g' {
+        app.open_goto()
+    } else if key.code == 'w' {
+        app.debugger.toggle_watchpoint()
+    } else if key.code == terminal.KEY_ESCAPE {
+        app.close_window()
+    } else if key.code == terminal.KEY_TAB {
+        app.focus = app.other_focus()
+    } else if key.code == terminal.KEY_F1 + 5u32 {
+        app.debugger.step_back()
+    } else if key.code == terminal.KEY_F1 + 6u32 {
+        app.debugger.step_over()
+    } else if key.code == terminal.KEY_F1 + 7u32 {
+        app.debugger.step()
+    } else if key.code == terminal.KEY_F1 + 4u32 {
+        app.debugger.run_to_the_next_breakpoint()
+    } else if key.code == terminal.KEY_F1 + 8u32 {
+        if !app.window_open() {
+            app.debugger.toggle_breakpoint()
+        }
+    } else if key.code == terminal.KEY_PAGE_UP && app.focus == .Memory {
+        app.move_memory_page(-1i64)
+    } else if key.code == terminal.KEY_PAGE_DOWN && app.focus == .Memory {
+        app.move_memory_page(1i64)
+    } else if key.code == terminal.KEY_UP {
+        app.move_cursor(0i64, -1i64)
+    } else if key.code == terminal.KEY_DOWN {
+        app.move_cursor(0i64, 1i64)
+    } else if key.code == terminal.KEY_LEFT {
+        app.move_cursor(-1i64, 0i64)
+    } else if key.code == terminal.KEY_RIGHT {
+        app.move_cursor(1i64, 0i64)
+    } else if !takeover {
+        app.forward_to_guest(key)
+    }
+    let runs_the_machine = f >= RUN_FIRST && f <= RUN_LAST
+    if takeover && !quitting && !runs_the_machine {
+        app.forward_to_guest(key)
+    }
+    let lines = app.debugger.panels().disassembly.len()
+    if lines == 0 {
+        app.debugger.ui.cursor = 0
+    } else if app.debugger.ui.cursor > lines - 1u64 {
+        app.debugger.ui.cursor = lines - 1u64
+    }
+}
+
+/// Put the key into the guest's keyboard, when the guest is asking for one.
+priv fn App.forward_to_guest(mut app: App, key: tui.KeyEvent) {
+    if !app.debugger.cpu.asking_for_a_key() {
+        return
+    }
+    let mapped = match key_of(key.code) {
+        .Some(pair) => pair
+        .None => return
+    }
+    if !app.debugger.push_key(mapped.0, mapped.1) {
+        app.debugger.status = .Some("the guest's keyboard buffer is full: the key was dropped")
+    }
+}
+
+priv fn App.other_focus(app: App) -> Focus {
+    match app.focus {
+        .Disassembly => .Registers
+        .Registers => .Memory
+        .Memory => .Flags
+        .Flags => .Disassembly
+    }
+}
+
+priv fn App.move_cursor(mut app: App, horizontal: i64, vertical: i64) {
+    if app.conditions_open {
+        app.move_condition_cursor(vertical)
+        return
+    }
+    if app.stack_open {
+        app.move_stack_window(vertical)
+        return
+    }
+    if app.screen_open {
+        return
+    }
+    match app.focus {
+        .Disassembly => app.move_listing_cursor(vertical)
+        .Registers => app.move_register_cursor(horizontal, vertical)
+        .Memory => app.move_memory_cursor(horizontal, vertical)
+        .Flags => app.move_flag_cursor(horizontal, vertical)
+    }
+}
+
+priv fn App.move_condition_cursor(mut app: App, vertical: i64) {
+    let count = app.debugger.breakpoints.listing().len()
+    if count == 0 {
+        app.debugger.ui.condition_cursor = 0
+        return
+    }
+    let at = app.debugger.ui.condition_cursor.to_i64() + vertical
+    app.debugger.ui.condition_cursor = clamp_i64(at, 0i64, count.to_i64() - 1i64).to_u64()
+}
+
+priv fn App.move_stack_window(mut app: App, vertical: i64) {
+    if vertical < 0i64 {
+        app.debugger.ui.stack_scroll = wrap_sub_u16(app.debugger.ui.stack_scroll, 2u16)
+    } else if vertical > 0i64 {
+        app.debugger.ui.stack_scroll = wrap_add_u16(app.debugger.ui.stack_scroll, 2u16)
+    }
+}
+
+@overflow(wrap)
+priv fn wrap_add_u16(a: u16, b: u16) -> u16 {
+    a + b
+}
+
+@overflow(wrap)
+priv fn wrap_sub_u16(a: u16, b: u16) -> u16 {
+    a - b
+}
+
+priv fn App.toggle_stack(mut app: App) {
+    if app.stack_open {
+        app.close_window()
+        return
+    }
+    app.stack_open = true
+    app.conditions_open = false
+    app.console_open = false
+    app.screen_open = false
+    app.debugger.ui.stack_scroll = 0
+}
+
+priv fn App.toggle_conditions(mut app: App) {
+    if app.conditions_open {
+        app.close_window()
+        return
+    }
+    app.conditions_open = true
+    app.stack_open = false
+    app.console_open = false
+    app.screen_open = false
+    app.debugger.ui.condition_cursor = 0
+}
+
+priv fn App.toggle_console(mut app: App) {
+    if app.console_open {
+        app.close_console()
+        return
+    }
+    app.console_open = true
+    app.stack_open = false
+    app.conditions_open = false
+    app.screen_open = false
+}
+
+priv fn App.toggle_screen(mut app: App) {
+    if app.screen_open {
+        app.close_window()
+        return
+    }
+    app.screen_open = true
+    app.stack_open = false
+    app.conditions_open = false
+    app.console_open = false
+}
+
+priv fn App.close_console(mut app: App) {
+    app.console_open = false
+    std.text.clear(mut app.debugger.console.text)
+}
+
+priv fn App.close_window(mut app: App) {
+    app.stack_open = false
+    app.conditions_open = false
+    app.screen_open = false
+    app.close_console()
+}
+
+priv fn App.window_open(app: App) -> bool {
+    app.stack_open || app.conditions_open || app.console_open || app.screen_open
+}
+
+priv fn App.take_listing(mut app: App) {
+    app.focus = .Disassembly
+    app.close_window()
+}
+
+priv fn App.move_listing_cursor(mut app: App, vertical: i64) {
+    if vertical < 0i64 {
+        if app.debugger.ui.cursor > 0 {
+            app.debugger.ui.cursor -= 1u64
+        }
+    } else if vertical > 0i64 {
+        app.debugger.ui.cursor += 1u64
+    }
+}
+
+priv fn App.move_register_cursor(mut app: App, horizontal: i64, vertical: i64) {
+    let last = emo8067.debug.panels.ALL_REGISTERS.len() - 1u64
+    let row = (app.debugger.ui.register_cursor / 2u64).to_i64() + vertical
+    let column = clamp_i64((app.debugger.ui.register_cursor % 2u64).to_i64() + horizontal, 0i64, 1i64)
+    if row < 0i64 {
+        return
+    }
+    app.debugger.ui.register_cursor = min_u64((row * 2i64 + column).to_u64(), last)
+}
+
+priv fn App.move_flag_cursor(mut app: App, horizontal: i64, vertical: i64) {
+    let last = emo8067.debug.panels.ALL_FLAGS.len() - 1u64
+    let columns = FLAGS_COLUMNS.to_i64()
+    let row = (app.debugger.ui.flag_cursor / FLAGS_COLUMNS).to_i64() + vertical
+    let column = clamp_i64(
+        (app.debugger.ui.flag_cursor % FLAGS_COLUMNS).to_i64() + horizontal,
+        0i64,
+        columns - 1i64,
+    )
+    if row < 0i64 {
+        return
+    }
+    app.debugger.ui.flag_cursor = min_u64((row * columns + column).to_u64(), last)
+}
+
+priv fn App.move_memory_cursor(mut app: App, horizontal: i64, vertical: i64) {
+    let at = app.debugger.ui.memory_at.to_i64() + horizontal + vertical * ROW
+    app.debugger.ui.memory_at = clamp_i64(at, 0i64, 0xFFFFi64).to_u16()
+}
+
+priv fn App.move_memory_page(mut app: App, pages: i64) {
+    let at = app.debugger.ui.memory_at.to_i64() + pages * PAGE
+    app.debugger.ui.memory_at = clamp_i64(at, 0i64, 0xFFFFi64).to_u16()
+}
+
+priv fn App.open_edit(mut app: App) {
+    if app.conditions_open {
+        app.open_condition_edit()
+        return
+    }
+    let edit: Option<emo8067.debug.panels.Edit> = match app.focus {
+        .Registers => {
+            let index = app.debugger.ui.register_cursor
+            app.debugger.register_edit(index)
+        }
+        .Flags => {
+            let index = app.debugger.ui.flag_cursor
+            app.debugger.flag_edit(index)
+        }
+        .Memory => .Some(app.debugger.byte_edit())
+        .Disassembly => .None
+    }
+    match edit {
+        .Some(e) => {
+            app.debugger.ui.edit = .Some(e)
+            app.debugger.status = .None
+        }
+        .None => {}
+    }
+}
+
+priv fn App.open_condition_edit(mut app: App) {
+    let index = app.debugger.ui.condition_cursor
+    match app.debugger.condition_edit_at(index) {
+        .Ok(edit) => {
+            app.debugger.ui.edit = .Some(edit)
+            app.debugger.status = .None
+        }
+        .Err(error) => {
+            app.debugger.status = .Some(emo8067.debug.breakpoints.ConditionError.text(error))
+        }
+    }
+}
+
+priv fn App.edit_key(mut app: App, key: tui.KeyEvent) {
+    if key.code == terminal.KEY_ESCAPE {
+        app.debugger.ui.edit = .None
+        app.debugger.status = .None
+        return
+    }
+    if key.code == terminal.KEY_ENTER {
+        app.debugger.commit_edit()
+        return
+    }
+    let edit = match app.debugger.ui.edit {
+        .Some(e) => e.clone()
+        .None => return
+    }
+    if key.code == terminal.KEY_BACKSPACE {
+        let text = text_without_last(edit.text())
+        app.debugger.ui.edit = .Some(with_edit_text(edit, move text))
+    } else if is_text_scalar(key.code) {
+        let text = text_appended(edit.text(), key.code)
+        app.debugger.ui.edit = .Some(with_edit_text(edit, move text))
+    }
+}
+
+priv fn App.open_goto(mut app: App) {
+    if app.focus != .Memory {
+        return
+    }
+    app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: "" })
+    app.debugger.status = .None
+}
+
+priv fn App.goto_key(mut app: App, key: tui.KeyEvent) {
+    if key.code == terminal.KEY_ESCAPE {
+        app.debugger.ui.goto = .None
+        app.debugger.status = .None
+        return
+    }
+    if key.code == terminal.KEY_ENTER {
+        app.debugger.commit_goto()
+        return
+    }
+    let goto = match app.debugger.ui.goto {
+        .Some(g) => g.clone()
+        .None => return
+    }
+    if key.code == terminal.KEY_BACKSPACE {
+        let text = text_without_last(goto.text)
+        app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: text })
+    } else if is_text_scalar(key.code) {
+        let text = text_appended(goto.text, key.code)
+        app.debugger.ui.goto = .Some(emo8067.debug.panels.Goto { text: text })
+    }
+}
+
+priv fn App.console_key(mut app: App, key: tui.KeyEvent) {
+    if key.code == terminal.KEY_ESCAPE {
+        app.close_console()
+        return
+    }
+    if key.code == terminal.KEY_ENTER {
+        let text = app.debugger.console.text.clone()
+        std.text.clear(mut app.debugger.console.text)
+        app.debugger.run_console_command(text)
+        return
+    }
+    if key.code == terminal.KEY_BACKSPACE {
+        let text = text_without_last(app.debugger.console.text)
+        app.debugger.console.text = text
+        return
+    }
+    if key.code == ':' && app.debugger.console.text.len() == 0 {
+        app.close_console()
+        return
+    }
+    if is_text_scalar(key.code) {
+        let text = text_appended(app.debugger.console.text, key.code)
+        app.debugger.console.text = text
+    }
+}
+
+priv fn with_edit_text(edit: emo8067.debug.panels.Edit, move text: str) -> emo8067.debug.panels.Edit {
+    match edit {
+        .Register { register, .. } => .Register { register: register, text: text }
+        .Flag { flag, .. } => .Flag { flag: flag, text: text }
+        .Byte { segment, offset, .. } => .Byte { segment: segment, offset: offset, text: text }
+        .Condition { index, id, segment, offset, .. } => .Condition {
+            index: index
+            id: id
+            segment: segment
+            offset: offset
+            text: text
+        }
+    }
+}
+
+priv fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+priv fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+priv fn text_appended(s: str, code: u32) -> str {
+    let out = s.clone()
+    std.text.push_scalar(mut out, code)
+    out
+}
+
+priv fn text_without_last(s: str) -> str {
+    if s.len() == 0 {
+        return s.clone()
+    }
+    let cut = std.text.char_start_before(s, s.len())
+    s[..cut].clone()
+}
+
+/// A Unicode scalar that a text field takes, rather than a functional key.
+priv fn is_text_scalar(code: u32) -> bool {
+    code >= 32u32 && code != 127u32 && code < 57344u32
+}
+
+priv fn function_of(code: u32) -> u8 {
+    if code >= terminal.KEY_F1 && code < terminal.KEY_F1 + FUNCTION_KEYS.to_u32() {
+        return (code - terminal.KEY_F1 + 1u32).to_u8()
+    }
+    0u8
+}
+
+/// The scan code and the ASCII character of a key.
+pub fn key_of(code: u32) -> Option<(u8, u8)> {
+    if code == terminal.KEY_ENTER {
+        return .Some((emo8067.core.SCAN_ENTER, 0x0Du8))
+    }
+    if code == terminal.KEY_ESCAPE {
+        return .Some((emo8067.core.SCAN_ESCAPE, 0x1Bu8))
+    }
+    if code == terminal.KEY_BACKSPACE {
+        return .Some((emo8067.core.SCAN_BACKSPACE, 0x08u8))
+    }
+    if code == terminal.KEY_TAB {
+        return .Some((emo8067.core.SCAN_TAB, 0x09u8))
+    }
+    if code == terminal.KEY_UP {
+        return .Some((emo8067.core.SCAN_UP, 0u8))
+    }
+    if code == terminal.KEY_DOWN {
+        return .Some((emo8067.core.SCAN_DOWN, 0u8))
+    }
+    if code == terminal.KEY_LEFT {
+        return .Some((emo8067.core.SCAN_LEFT, 0u8))
+    }
+    if code == terminal.KEY_RIGHT {
+        return .Some((emo8067.core.SCAN_RIGHT, 0u8))
+    }
+    if code == terminal.KEY_HOME {
+        return .Some((emo8067.core.SCAN_HOME, 0u8))
+    }
+    if code == terminal.KEY_END {
+        return .Some((emo8067.core.SCAN_END, 0u8))
+    }
+    if code == terminal.KEY_PAGE_UP {
+        return .Some((emo8067.core.SCAN_PAGE_UP, 0u8))
+    }
+    if code == terminal.KEY_PAGE_DOWN {
+        return .Some((emo8067.core.SCAN_PAGE_DOWN, 0u8))
+    }
+    if code == terminal.KEY_INSERT {
+        return .Some((emo8067.core.SCAN_INSERT, 0u8))
+    }
+    if code == terminal.KEY_DELETE {
+        return .Some((emo8067.core.SCAN_DELETE, 0u8))
+    }
+    let f = function_of(code)
+    if f >= 1u8 && f <= FUNCTION_KEYS {
+        return .Some((function_scan_code(f), 0u8))
+    }
+    if code < 128u32 {
+        let ascii = code.to_u8()
+        return .Some((emo8067.core.scan_code(ascii), ascii))
+    }
+    .None
+}
+
+priv fn function_scan_code(number: u8) -> u8 {
+    if number >= 1u8 && number <= 10u8 {
+        emo8067.core.SCAN_FUNCTION_FIRST + number - 1u8
+    } else if number == 11u8 {
+        0x57u8
+    } else if number == 12u8 {
+        0x58u8
+    } else {
+        0u8
+    }
+}

@@ -1,0 +1,348 @@
+namespace emo8067.debug.panels
+
+const SB_PAGE: u16 = 0xB800
+const SB_GRAPHICS: u16 = 0xA000
+const SB_PAGE_PHYSICAL: u32 = 0xB8000
+const SB_CELLS: u64 = 80u64 * 25u64
+const SB_CODE: u16 = 0x1000
+
+priv fn sb_bios(ah: u8, al: u8, bh: u8, dh: u8, dl: u8, ch: u8) -> emo8067.core.Cpu {
+    let cpu = emo8067.core.Cpu.new()
+    assert cpu.mem.load_at(0x10000, [0xCD, 0x10, 0xF4]).is_ok()
+    cpu.regs.set_segment(.Cs, SB_CODE)
+    cpu.regs.set_byte(.Ah, ah)
+    cpu.regs.set_byte(.Al, al)
+    cpu.regs.set_byte(.Bh, bh)
+    cpu.regs.set_byte(.Dh, dh)
+    cpu.regs.set_byte(.Dl, dl)
+    cpu.regs.set_byte(.Ch, ch)
+    assert cpu.step().is_ok()
+    assert cpu.step().is_ok()
+    cpu
+}
+
+test "screen: the screen panel is read out of the machines own memory" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0002, 0x48)
+    cpu.mem.write_u8(SB_PAGE, 0x0003, 0x1E)
+    let panels = Panels.of(cpu, Ui.default())
+    let screen = panels.screen
+    assert screen.cells[1].character == 0x48
+    assert screen.cells[1].attribute == 0x1E
+    assert screen.cells[0].character == 0x20
+}
+
+test "screen: the page is read through the segment the ui says" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x48)
+    cpu.mem.write_u8(0x1000, 0x0000, 0x58)
+    let ui = Ui.default()
+    ui.screen_segment = 0x1000
+    let panels = Panels.of(cpu, ui)
+    let screen = panels.screen
+    assert screen.cells[0].character == 0x58
+    assert screen.segment == 0x1000
+}
+
+test "screen: the page is eighty columns by twenty five rows" {
+    let panels = Panels.of(emo8067.core.Cpu.new(), Ui.default())
+    let screen = panels.screen
+    assert screen.columns == 80u64
+    assert screen.rows == 25u64
+    assert screen.cells.len() == SB_CELLS
+    assert screen.segment == SB_PAGE
+    assert screen.page == 0u8
+}
+
+test "screen: a character that is not printable is a space" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x07)
+    cpu.mem.write_u8(SB_PAGE, 0x0002, 0x41)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cells[0].character == 0x20
+    assert screen.cells[1].character == 0x41
+}
+
+test "screen: the page the ui says is the page that is read" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x30)
+    cpu.mem.write_u8(SB_PAGE, 0x1000, 0x31)
+    let first = Panels.of(cpu, Ui.default()).screen
+    let ui = Ui.default()
+    ui.screen_page = 1
+    let second = Panels.of(cpu, ui).screen
+    assert first.cells[0].character == 0x30
+    assert second.cells[0].character == 0x31
+}
+
+test "screen: a page past the last one reads the last page" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x7000, 0x5A)
+    let ui = Ui.default()
+    ui.screen_page = 200
+    let screen = Panels.of(cpu, ui).screen
+    assert screen.page == 7u8
+    assert screen.cells[0].character == 0x5A
+}
+
+test "screen: the attribute byte says the colours the cell is drawn with" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0001, 0x14)
+    cpu.mem.write_u8(SB_PAGE, 0x0003, 0x80)
+    cpu.mem.write_u8(SB_PAGE, 0x0005, 0x08)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    let red = screen.cells[0]
+    assert red.foreground() == 4u8
+    assert red.background() == 1u8
+    assert !red.blink()
+    let bright = screen.cells[1]
+    assert bright.background() == 8u8
+    assert bright.foreground() == 0u8
+    assert screen.cells[2].blink()
+}
+
+test "screen: the panel is read again and holds no copy" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+    let first = Panels.of(cpu, Ui.default()).screen
+    assert first.cells[0].character == 0x41
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x42)
+    let second = Panels.of(cpu, Ui.default()).screen
+    assert second.cells[0].character == 0x42
+    assert first.cells[0].character == 0x41
+}
+
+test "screen: the panel follows the ui state" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+    cpu.mem.write_u8(0x1000, 0x0000, 0x42)
+    let default_screen = Panels.of(cpu, Ui.default()).screen
+    assert default_screen.cells[0].character == 0x41
+    let ui = Ui.default()
+    ui.screen_segment = 0x1000
+    let other = Panels.of(cpu, ui).screen
+    assert other.cells[0].character == 0x42
+    assert other.segment == 0x1000
+}
+
+test "screen: the default page is the one at physical b8000" {
+    let cpu = emo8067.core.Cpu.new()
+    assert cpu.mem.load_at(SB_PAGE_PHYSICAL, [0x51, 0x1E]).is_ok()
+    assert cpu.mem.load_at(0x0B800, [0x5A]).is_ok()
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cells[0].character == 0x51
+    assert screen.cells[0].attribute == 0x1E
+    assert screen.cells[0].character != 0x5A
+    assert screen.segment == SB_PAGE
+    assert screen.page == 0u8
+}
+
+test "screen: every page is four kilobytes apart" {
+    let cpu = emo8067.core.Cpu.new()
+    let page = 0u32
+    while page < 8u32 {
+        let ch = (0x30u32 + page).to_u8()
+        assert cpu.mem.load_at(SB_PAGE_PHYSICAL + page * 0x1000u32, [ch, 0x1E]).is_ok()
+        page += 1u32
+    }
+    let p = 0u8
+    while p < 8u8 {
+        let ui = Ui.default()
+        ui.screen_page = p
+        let screen = Panels.of(cpu, ui).screen
+        assert screen.cells[0].character == 0x30u8 + p
+        assert screen.cells[0].attribute == 0x1E
+        assert screen.page == p
+        p += 1u8
+    }
+}
+
+test "screen: a page past the last one is the last one and stays on the bus" {
+    let cpu = emo8067.core.Cpu.new()
+    assert cpu.mem.load_at(0xBFF9E, [0x4C, 0x9F]).is_ok()
+    let pages: [u8; 5] = [7, 8, 9, 200, 255]
+    let i = 0u64
+    while i < 5u64 {
+        let ui = Ui.default()
+        ui.screen_page = pages[i]
+        let screen = Panels.of(cpu, ui).screen
+        assert screen.page == 7u8
+        assert screen.cells.len() == SB_CELLS
+        assert screen.cells[SB_CELLS - 1u64].character == 0x4C
+        assert screen.cells[SB_CELLS - 1u64].attribute == 0x9F
+        i += 1u64
+    }
+}
+
+test "screen: no segment the ui names reads off the bus" {
+    let segments: [u16; 6] = [0x0000, 0x0001, SB_PAGE, 0xBFFF, 0xC000, 0xFFFF]
+    let i = 0u64
+    while i < 6u64 {
+        let cpu = emo8067.core.Cpu.new()
+        let ui = Ui.default()
+        ui.screen_segment = segments[i]
+        ui.screen_page = 255
+        let screen = Panels.of(cpu, ui).screen
+        assert screen.cells.len() == SB_CELLS
+        assert screen.page == 7u8
+        i += 1u64
+    }
+}
+
+test "screen: every byte that is not printable is a space" {
+    let cpu = emo8067.core.Cpu.new()
+    let index = 0u16
+    while index < 256u16 {
+        cpu.mem.write_u8(SB_PAGE, index * 2u16, index.to_u8())
+        index += 1u16
+    }
+    let screen = Panels.of(cpu, Ui.default()).screen
+    let i = 0u64
+    while i < 256u64 {
+        let byte = i.to_u8()
+        let expected: u8 = if byte >= 0x20u8 && byte < 0x7Fu8 { byte } else { 0x20u8 }
+        assert screen.cells[i].character == expected
+        i += 1u64
+    }
+}
+
+test "screen: two bytes a cell the character and the attribute" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+    cpu.mem.write_u8(SB_PAGE, 0x0001, 0x07)
+    cpu.mem.write_u8(SB_PAGE, 0x0002, 0x42)
+    cpu.mem.write_u8(SB_PAGE, 0x0003, 0x80)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cells[0].character == 0x41
+    assert screen.cells[0].attribute == 0x07
+    assert screen.cells[1].character == 0x42
+    assert screen.cells[1].attribute == 0x80
+}
+
+test "screen: the attribute says the colours for every byte" {
+    let attribute = 0u16
+    while attribute <= 255u16 {
+        let attr = attribute.to_u8()
+        let cpu = emo8067.core.Cpu.new()
+        cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+        cpu.mem.write_u8(SB_PAGE, 0x0001, attr)
+        let screen = Panels.of(cpu, Ui.default()).screen
+        let cell = screen.cells[0]
+        assert cell.foreground() == (attr & 0x07u8)
+        assert cell.background() == ((attr >> 4u8) & 0x0Fu8)
+        assert cell.blink() == ((attr & 0x08u8) != 0u8)
+        attribute += 1u16
+    }
+}
+
+test "screen: the panel shows the machines geometry the page and the cursor" {
+    let cpu = sb_bios(0u8, 0u8, 0u8, 0u8, 0u8, 0u8)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.columns == 40u64
+    assert screen.rows == 25u64
+    assert screen.cells.len() == 40u64 * 25u64
+
+    let cpu = sb_bios(2u8, 0u8, 0u8, 3u8, 7u8, 0u8)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    match screen.cursor {
+        .Some(cursor) => assert cursor.row == 3u64 && cursor.column == 7u64
+        .None => assert false
+    }
+
+    let cpu = sb_bios(1u8, 0u8, 0u8, 0u8, 0u8, 0x20u8)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cursor is .None
+
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+    let first = Panels.of(cpu, Ui.default()).screen
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x42)
+    let second = Panels.of(cpu, Ui.default()).screen
+    assert second.cells[0].character == 0x42
+    assert first.cells[0].character == 0x41
+}
+
+test "screen: the panel shows the page the ui says" {
+    let cpu = sb_bios(5u8, 2u8, 0u8, 0u8, 0u8, 0u8)
+    let ui = Ui.default()
+    ui.screen_page = 2
+    let screen = Panels.of(cpu, ui).screen
+    assert screen.page == 2u8
+}
+
+test "screen: the bright background bit is the eighth background and not a shade of the seventh" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0001, 0x80)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cells[0].background() == 8u8
+    assert screen.cells[0].background() != 7u8
+    assert screen.cells[0].foreground() == 0u8
+}
+
+test "screen: s28 the panel reads the framebuffer in the graphics mode" {
+    let cpu = sb_bios(0u8, 0x13u8, 0u8, 0u8, 0u8, 0u8)
+    cpu.mem.write_u8(SB_GRAPHICS, 20u16 * 320u16 + 10u16, 0x2A)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    match screen.graphics {
+        .Some(graphics) => {
+            assert graphics.width == 320u64
+            assert graphics.height == 200u64
+            assert graphics.pixels[20u64 * 320u64 + 10u64] == 0x2A
+        }
+        .None => assert false
+    }
+    assert screen.columns == 40u64
+    assert screen.rows == 25u64
+    assert screen.cursor is .None
+}
+
+test "screen: the text page is still the page the panel shows" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x0000, 0x41)
+    let screen = Panels.of(cpu, Ui.default()).screen
+    assert screen.cells[0].character == 0x41
+    assert screen.graphics is .None
+}
+
+test "screen: the panels own page selector stays what it is" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(SB_PAGE, 0x1000, 0x50)
+    let ui = Ui.default()
+    ui.screen_page = 1
+    assert ui.screen_page == 1
+    let panels = Panels.of(cpu, ui)
+    assert panels.screen.page == 1u8
+    assert panels.screen.cells[0].character == 0x50
+    assert panels.screen.cursor is .None
+}
+
+test "screen: guest writable geometry is bounded by the hardware" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u16(0x0040, 0x004A, 0xFFFF)
+    cpu.mem.write_u8(0x0040, 0x0084, 0xFF)
+    let panels = Panels.of(cpu, Ui.default())
+    assert panels.screen.cells.len() <= 80u64 * 25u64
+    assert panels.screen.cells.len() == 80u64 * 25u64
+
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u16(0x0040, 0x004A, 0x4000)
+    cpu.mem.write_u8(0x0040, 0x0084, 0xFF)
+    let panels = Panels.of(cpu, Ui.default())
+    assert panels.screen.cells.len() == 80u64 * 25u64
+}
+
+test "screen: the guest can write the geometry itself" {
+    let cpu = emo8067.core.Cpu.new()
+    assert cpu.mem.load_at(0x10000, [0x31, 0xC0, 0x8E, 0xD8, 0xC7, 0x06, 0x4A, 0x04, 0xFF, 0xFF, 0xF4]).is_ok()
+    cpu.regs.set_segment(.Cs, SB_CODE)
+    let steps = 0u64
+    while steps < 10u64 {
+        if cpu.halted { break }
+        assert cpu.step().is_ok()
+        steps += 1u64
+    }
+    assert cpu.mem.read_u16(0x0040, 0x004A) == 0xFFFF
+    assert cpu.mem.read_u16(0x0000, 0x044A) == 0xFFFF
+    let panels = Panels.of(cpu, Ui.default())
+    assert panels.screen.cells.len() <= 80u64 * 25u64
+}

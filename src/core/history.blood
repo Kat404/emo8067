@@ -1,0 +1,131 @@
+namespace emo8067.core
+
+/// How many steps the journal keeps.
+pub const MAXIMUM_STEPS_BACK: u64 = 256
+
+/// How many write entries the journal holds, in total.
+pub const MAXIMUM_WRITES: u64 = 65_536
+
+/// One step, and everything needed to undo it.
+pub struct Undo {
+    /// The registers, the segments, the flags and `IP`, as they were.
+    pub regs: Registers
+    /// The bytes the instruction wrote, and the value they held.
+    pub writes: Vec<(u32, u8)>
+    /// Whether the machine was halted.
+    pub halted: bool
+    /// Why the machine had stopped.
+    pub stop_reason: StopReason
+    /// How deep the machine was in the calls it had made.
+    pub call_depth: i32
+    /// Whether the instruction completed and is counted as a step.
+    pub counted: bool
+}
+
+/// The journal: the steps the machine can undo.
+pub struct History {
+    /// The steps, oldest first.
+    priv records: std.VecDeque<Undo>
+    /// How many steps the journal keeps. Zero is a journal that is off.
+    priv limit: u64
+    /// How many write entries the records hold.
+    priv writes: u64
+    /// Whether a step could not be kept whole.
+    priv broken: bool
+    /// Whether the recorded steps were thrown away by a step that wrote too much.
+    priv discarded: bool
+    /// Whether the recorded steps were thrown away by a key the host wrote.
+    priv discarded_by_a_host_write: bool
+}
+
+/// A journal that keeps `limit` steps; zero is a journal that is off.
+pub fn History.new(limit: u64) -> History {
+    History {
+        records: std.VecDeque.new()
+        limit: limit
+        writes: 0
+        broken: false
+        discarded: false
+        discarded_by_a_host_write: false
+    }
+}
+
+pub fn History.is_enabled(h: History) -> bool {
+    h.limit > 0
+}
+
+pub fn History.len(h: History) -> u64 {
+    h.records.len()
+}
+
+pub fn History.is_empty(h: History) -> bool {
+    h.records.is_empty()
+}
+
+pub fn History.writes(h: History) -> u64 {
+    h.writes
+}
+
+pub fn History.is_broken(h: History) -> bool {
+    h.broken
+}
+
+pub fn History.is_discarded(h: History) -> bool {
+    h.discarded
+}
+
+pub fn History.discarded_by_a_host_write(h: History) -> bool {
+    h.discarded_by_a_host_write
+}
+
+/// Throw the recorded steps away: a key the host wrote landed outside the journal.
+pub fn History.discard_by_a_host_write(mut h: History) {
+    h.records.clear()
+    h.writes = 0
+    h.discarded_by_a_host_write = true
+}
+
+/// Keep a step, and drop the oldest ones when the journal is full.
+pub fn History.push(mut h: History, move undo: Undo) {
+    if h.limit == 0 || h.broken {
+        return
+    }
+    h.writes += undo.writes.len()
+    h.records.push_back(move undo)
+    while h.records.len() > h.limit {
+        match h.records.pop_front() {
+            .Some(oldest) => h.writes -= oldest.writes.len(),
+            .None => break,
+        }
+    }
+    while h.writes > MAXIMUM_WRITES {
+        match h.records.pop_front() {
+            .Some(oldest) => {
+                h.writes -= oldest.writes.len()
+                h.discarded = true
+            }
+            .None => break,
+        }
+    }
+}
+
+/// Take the last step out of the journal.
+pub fn History.pop(mut h: History) -> Option<Undo> {
+    if h.broken {
+        return .None
+    }
+    match h.records.pop_back() {
+        .Some(undo) => {
+            h.writes -= undo.writes.len()
+            .Some(undo)
+        }
+        .None => .None,
+    }
+}
+
+/// Break the journal: a step could not be kept whole.
+pub fn History.mark_broken(mut h: History) {
+    h.records.clear()
+    h.writes = 0
+    h.broken = true
+}

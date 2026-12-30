@@ -1,0 +1,63 @@
+namespace emo8067.debug.console
+
+test "console parses the ten documented commands" {
+    let cpu = emo8067.core.Cpu.new()
+    assert parse("c 0100 0200", cpu) == .Ok(.Compare {
+        first: Address { segment: .None, offset: 0x0100 }
+        count: COMPARE_BYTES
+        second: Address { segment: .None, offset: 0x0200 }
+    })
+    assert parse("i 0123", cpu) == .Ok(.ReadPort { port: 0x0123, word: false })
+    assert parse("iw 0123", cpu) == .Ok(.ReadPort { port: 0x0123, word: true })
+    assert parse("o 0123 00", cpu) == .Ok(.WritePort { port: 0x0123, value: 0x00, word: false })
+    assert parse("ow 0123 00FF", cpu) == .Ok(.WritePort { port: 0x0123, value: 0x00FF, word: true })
+    assert parse("d 0100", cpu) == .Ok(.Dump {
+        address: .Some(Address { segment: .None, offset: 0x0100 })
+        count: DUMP_BYTES
+    })
+    assert parse("t", cpu) == .Ok(.Step)
+    assert parse("p", cpu) == .Ok(.StepOver)
+    assert parse("r", cpu) == .Ok(.Registers)
+    assert parse("rf", cpu) == .Ok(.Flags)
+}
+
+test "console refuses unknown command and empty line" {
+    let cpu = emo8067.core.Cpu.new()
+    assert parse("x", cpu) == .Err(.UnknownCommand("x"))
+    assert parse("", cpu) == .Err(.MissingArgument("a command"))
+}
+
+test "console surfaces all five evaluator refusals" {
+    let cpu = emo8067.core.Cpu.new()
+    let deep: str = ""
+    let i: u64 = 0
+    while i < 70 {
+        deep.push("(")
+        i += 1u64
+    }
+    deep.push("1")
+    let j: u64 = 0
+    while j < 70 {
+        deep.push(")")
+        j += 1u64
+    }
+    assert parse("r AX =", cpu) == .Err(.Expression(.BadOperator))
+    assert parse("r AX @", cpu) == .Err(.Expression(.BadSyntax))
+    assert parse("r AX *1", cpu) == .Err(.Expression(.MissingOperand))
+    assert parse("r AX ZZ", cpu) == .Err(.Expression(.BadExpression))
+    assert parse("r AX ${deep}", cpu) == .Err(.Expression(.TooComplex))
+}
+
+test "console value uses expression language against machine" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.regs.set_word(.Bx, 0x0002)
+    assert parse("r AX BX+1", cpu) == .Ok(.WriteRegister {
+        register: emo8067.debug.panels.Register.Word(.Ax)
+        value: 0x0003
+    })
+}
+
+test "console dump remembers where next block begins" {
+    let dump = Dump { segment: 0x0200, offset: 0x0100, count: DUMP_BYTES }
+    assert Dump.next(dump) == 0x0180
+}

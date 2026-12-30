@@ -1,0 +1,107 @@
+namespace emo8067.asm.disasm
+
+priv fn dtext(bytes: [u8]) -> str {
+    match disassemble(bytes, 0) {
+        .Ok(instruction) => instruction.text,
+        .Err(_) => {
+            assert false
+            ""
+        }
+    }
+}
+
+test "disasm mnemonic comes from guide table" {
+    assert dtext([0x8B, 0x06, 0x0B, 0x0A]) == "MOV AX, [00A0Bh]"
+    assert dtext([0x98]) == "CBW"
+}
+
+test "disasm bracket form holds the address" {
+    assert dtext([0x8B, 0x06, 0x0B, 0x0A]) == "MOV AX, [00A0Bh]"
+    assert dtext([0x8B, 0x46, 0x0F]) == "MOV AX, [BP+0Fh]"
+    assert dtext([0x8B, 0x46, 0xFE]) == "MOV AX, [BP-02h]"
+}
+
+test "disasm bare sixteen bit hex and logical address" {
+    assert dtext([0xB8, 0x0B, 0x0A]) == "MOV AX, 00A0Bh"
+    assert dtext([0x9A, 0x0B, 0x0A, 0x34, 0x12]) == "CALL 01234h:00A0Bh"
+}
+
+test "disasm eight bit forms and two operands" {
+    assert dtext([0xB0, 0x0A]) == "MOV AL, 0Ah"
+    assert dtext([0xB0, 0xFF]) == "MOV AL, 0FFh"
+    assert dtext([0xB0, 0x10]) == "MOV AL, 010h"
+    assert dtext([0x89, 0xD8]) == "MOV AX, BX"
+    assert dtext([0xA2, 0x0B, 0x0A]) == "MOV [00A0Bh], AL"
+    assert dtext([0xE6, 0x0A]) == "OUT 0Ah, AL"
+}
+
+test "disasm jumps hold absolute addresses" {
+    assert dtext([0xEB, 0x7D]) == "JMP SHORT 0007Fh"
+    assert dtext([0x74, 0x7D]) == "JE SHORT 0007Fh"
+    assert dtext([0xE9, 0x7C, 0x00]) == "JMP 0007Fh"
+}
+
+test "disasm prefixes and string widths" {
+    assert dtext([0xF3, 0xA4]) == "REP MOVSB"
+    assert dtext([0xF2, 0xAE]) == "REPNE SCASB"
+    assert dtext([0xF0, 0x40]) == "LOCK INC AX"
+    assert dtext([0x26, 0x8B, 0x06, 0x0B, 0x0A]) == "ES: MOV AX, [00A0Bh]"
+    assert dtext([0xA4]) == "MOVSB"
+    assert dtext([0xA5]) == "MOVSW"
+    assert dtext([0xA6]) == "CMPSB"
+    assert dtext([0xAA]) == "STOSB"
+    assert dtext([0xAC]) == "LODSB"
+    assert dtext([0xAE]) == "SCASB"
+    assert dtext([0xD7]) == "XLATB"
+}
+
+test "disasm far return and x87 range" {
+    assert dtext([0xCB]) == "RETF"
+    assert dtext([0xCA, 0x0B, 0x0A]) == "RETF 00A0Bh"
+    assert dtext([0xC3]) == "RET"
+    assert dtext([0xD8, 0xC0]) == "FADD st0"
+    assert dtext([0xD8, 0xC1]) == "FADD st1"
+    assert dtext([0xD8, 0x06, 0x0B, 0x0A]) == "FADD [00A0Bh]"
+    assert dtext([0xD9, 0xF0]) == "FCHS"
+    assert dtext([0xD9, 0xF8]) == "FLDLG2"
+    assert dtext([0xD9, 0xE1]) == "FDISI"
+    assert dtext([0xD9, 0xE2]) == "FCLEX"
+    assert dtext([0xD9, 0xE3]) == "FINIT"
+    assert dtext([0xDA, 0xE9]) == "FUCOMPP st0"
+    assert dtext([0xDE, 0xD9]) == "FCOMPP st0"
+    assert dtext([0xDD, 0xC8]) == "F??? st0"
+    assert dtext([0xD9, 0xD8]) == "??? st0"
+}
+
+test "disasm bios di undefined and truncated" {
+    match disassemble([0xFF, 0xFF, 0xCD, 0x10], 0) {
+        .Ok(instruction) => {
+            assert instruction.text == "BIOS DI"
+            assert instruction.length == 4
+        }
+        .Err(_) => assert false,
+    }
+    assert dtext([0xFF, 0xFF, 0xCD, 0xFF]) == "BIOS DI"
+    assert dtext([0xCD, 0x10]) == "INT 010h"
+    assert UNDEFINED == "no such opcode in 8086 instruction set"
+    assert instruction_of(0xD8) is .None
+    assert instruction_of(0x00) is .Some(_)
+    assert match disassemble([0x8B], 0) { .Err(.Truncated) => true, _ => false }
+    assert match disassemble([0x8B, 0x06, 0x0B], 0) { .Err(.Truncated) => true, _ => false }
+    assert match disassemble([0xB8, 0x0B], 0) { .Err(.Truncated) => true, _ => false }
+}
+
+test "disasm walks bytes and uses address" {
+    let instructions = disassemble_all([0xB8, 0x0B, 0x0A, 0x8B, 0x06, 0x0B, 0x0A, 0xC3], 0)
+    assert instructions.len() == 3
+    assert instructions[0].text == "MOV AX, 00A0Bh"
+    assert instructions[1].text == "MOV AX, [00A0Bh]"
+    assert instructions[2].text == "RET"
+    assert instructions[0].length == 3
+    assert instructions[1].length == 4
+    assert instructions[2].length == 1
+    match disassemble([0xEB, 0x7D], 0x0100) {
+        .Ok(instruction) => assert instruction.text == "JMP SHORT 0017Fh",
+        .Err(_) => assert false,
+    }
+}

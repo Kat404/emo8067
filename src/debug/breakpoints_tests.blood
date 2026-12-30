@@ -1,0 +1,251 @@
+namespace emo8067.debug.breakpoints
+
+priv fn bp_machine() -> emo8067.core.Cpu {
+    let cpu = emo8067.core.Cpu.new()
+    let code: [u8; 6] = [0xB8, 0x34, 0x12, 0xCD, 0x21, 0x90]
+    assert cpu.mem.load_at(0x02000, code[0..6]).is_ok()
+    cpu.regs.set_segment(.Cs, 0x0200)
+    cpu.regs.set_segment(.Ss, 0x1000)
+    cpu.regs.set_segment(.Ds, 0x1000)
+    cpu.regs.set_word(.Sp, 0x0100)
+    cpu.regs.set_word(.Ax, 0x1234)
+    cpu
+}
+
+test "breakpoint with condition stops only where condition holds" {
+    let cpu = bp_machine()
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .Some("AX==0x1234 && CS==0x0200")).is_ok()
+
+    assert bps.stops_at(cpu, 0x0200, 0x0010)
+    assert !bps.stops_at(cpu, 0x0200, 0x0011)
+
+    let other = bp_machine()
+    other.regs.set_word(.Ax, 0x4321)
+    assert !bps.stops_at(other, 0x0200, 0x0010)
+}
+
+test "breakpoint without condition always stops" {
+    let cpu = bp_machine()
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .None).is_ok()
+    assert bps.stops_at(cpu, 0x0200, 0x0010)
+}
+
+test "breakpoint bad condition is refused where written" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .Some("AX ==")).is_err()
+    assert bps.breakpoints().len() == 0
+}
+
+test "breakpoint listing holds every breakpoint and watchpoint" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .Some("AX==0x1234")).is_ok()
+    assert bps.add(0x0200, 0x0020, .None).is_ok()
+    bps.watch(0x0100, 0x0004, .Write)
+    bps.watch(0x0100, 0x0008, .Both)
+
+    let listing = bps.listing()
+    assert listing.len() == 4
+    assert listing[0].segment == 0x0200
+    assert listing[0].offset == 0x0010
+    assert listing[0].condition == .Some("AX==0x1234")
+    assert listing[1].segment == 0x0200
+    assert listing[1].offset == 0x0020
+    assert listing[2].segment == 0x0100
+    assert listing[2].offset == 0x0004
+    assert listing[3].segment == 0x0100
+    assert listing[3].offset == 0x0008
+}
+
+test "breakpoint listing tells breakpoint from watchpoint" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .None).is_ok()
+    bps.watch(0x0100, 0x0004, .Write)
+
+    let listing = bps.listing()
+    assert listing[0].kind == .Breakpoint
+    assert listing[1].kind == .Watchpoint(.Write)
+}
+
+test "breakpoint without condition carries none" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .None).is_ok()
+    let listing = bps.listing()
+    assert listing[0].condition == .None
+}
+
+test "breakpoint condition can be set and removed" {
+    let cpu = bp_machine()
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .None).is_ok()
+
+    assert bps.set_condition(0x0200, 0x0010, .Some("AX==0x1234")).is_ok()
+    assert bps.listing()[0].condition == .Some("AX==0x1234")
+    assert bps.stops_at(cpu, 0x0200, 0x0010)
+
+    assert bps.set_condition(0x0200, 0x0010, .None).is_ok()
+    assert bps.listing()[0].condition == .None
+}
+
+test "breakpoint unreadable condition keeps old one" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .Some("AX==0x1234")).is_ok()
+
+    let err = match bps.set_condition(0x0200, 0x0010, .Some("AX ==")) {
+        .Ok(_) => {
+            assert false
+            ConditionError.NoBreakpoint
+        }
+        .Err(e) => e
+    }
+    assert err == .Unreadable(.BadExpression)
+    assert bps.listing()[0].condition == .Some("AX==0x1234")
+}
+
+test "breakpoint condition cannot be written where none exists" {
+    let bps = Breakpoints.new()
+    let err = match bps.set_condition(0x0200, 0x0010, .Some("AX")) {
+        .Ok(_) => {
+            assert false
+            ConditionError.NoBreakpoint
+        }
+        .Err(e) => e
+    }
+    assert err == .NoBreakpoint
+    assert bps.listing().len() == 0
+}
+
+test "breakpoint first at address is the one written" {
+    let bps = Breakpoints.new()
+    assert bps.add(0x0200, 0x0010, .Some("AX")).is_ok()
+    assert bps.add(0x0200, 0x0010, .Some("BX")).is_ok()
+
+    assert bps.set_condition(0x0200, 0x0010, .Some("CX")).is_ok()
+    let taken = match bps.remove(0x0200, 0x0010) {
+        .Some(b) => b
+        .None => {
+            assert false
+            Breakpoint { segment: 0, offset: 0, condition: .None }
+        }
+    }
+    assert taken.condition == .Some("CX")
+    assert bps.listing()[0].condition == .Some("BX")
+}
+
+test "watchpoint fires on write" {
+    let bps = Breakpoints.new()
+    bps.watch(0x0100, 0x0004, .Write)
+    let report = bps.written(.Some((0x0100, 0x0004, 1)))
+    assert report.hit.len() == 1
+    assert report.hit[0] == 0x0004
+    assert report.missed.len() == 0
+}
+
+test "watchpoint on write misses read and says why" {
+    let bps = Breakpoints.new()
+    bps.watch(0x0100, 0x0004, .Write)
+    let report = bps.read(0x0100, 0x0004)
+    assert report.hit.len() == 0
+    assert report.missed.len() == 1
+    assert report.missed[0] == (0x0004, .NotAWrite)
+}
+
+test "watchpoint word store at top of segment wraps without overflow" {
+    let bps = Breakpoints.new()
+    bps.watch(0x0100, 0xFFFE, .Write)
+    bps.watch(0x0100, 0xFFFF, .Write)
+    let report = bps.written(.Some((0x0100, 0xFFFE, 2)))
+    assert report.hit.len() == 2
+    assert report.hit[0] == 0xFFFE
+    assert report.hit[1] == 0xFFFF
+}
+
+test "watchpoint untouched access reports not the address" {
+    let bps = Breakpoints.new()
+    bps.watch(0x0100, 0x0004, .Write)
+    let report = bps.written(.Some((0x0100, 0x0008, 1)))
+    assert report.hit.len() == 0
+    assert report.missed.len() == 1
+    assert report.missed[0] == (0x0004, .NotTheAddress)
+}
+
+test "breakpoint memory tracks last write" {
+    let cpu = bp_machine()
+    cpu.mem.write_u8(0x0100, 0x0004, 0xAB)
+    assert cpu.mem.last_write == .Some((0x0100, 0x0004, 1))
+    cpu.mem.write_u16(0x0100, 0x0006, 0x1234)
+    assert cpu.mem.last_write == .Some((0x0100, 0x0006, 2))
+}
+
+test "breakpoint expr reads machine directly" {
+    let cpu = bp_machine()
+    assert emo8067.debug.expr.evaluate("AX", cpu) == .Ok(0x1234)
+}
+
+test "machine loader starts program where it declares" {
+    let src = "#cs=2000#\n#ip=0010#\n#ss=3000#\n#sp=0100#\n#ds=4000#\n#es=5000#\n#al=99#\norg 0010h\nmov ax, 1\n"
+    let program = match emo8067.asm.program.assemble_program(src) {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.regs.segment(.Cs) == 0x2000
+    assert cpu.regs.ip == 0x0010
+    assert cpu.regs.segment(.Ss) == 0x3000
+    assert cpu.regs.word(.Sp) == 0x0100
+    assert cpu.regs.segment(.Ds) == 0x4000
+    assert cpu.regs.segment(.Es) == 0x5000
+    assert cpu.regs.byte(.Al) == 0x99
+    assert cpu.mem.read_u8(0x2000, 0x0010) == 0xB8
+}
+
+test "machine loader defaults match boot template" {
+    let program = match emo8067.asm.program.assemble_program("org 100h\nmov ax, 1\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.regs.segment(.Cs) == 0x0000
+    assert cpu.regs.ip == 0x0100
+    assert cpu.regs.word(.Sp) == 0xFFFE
+}
+
+test "machine loader honours index registers" {
+    let src = "#si=1234#\n#di=5678#\n#bp=9abc#\norg 0010h\nmov ax, 1\n"
+    let program = match emo8067.asm.program.assemble_program(src) {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.regs.word(.Si) == 0x1234
+    assert cpu.regs.word(.Di) == 0x5678
+    assert cpu.regs.word(.Bp) == 0x9ABC
+}

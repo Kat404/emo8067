@@ -9,7 +9,7 @@ draw the same model. The colours' **meanings** are the research's
 
 The debugger for an 8086 machine: the product's primary face is the
 terminal one, and the second is a window. Both are drawn from the panel
-model `emo8067-debug` holds. The people who use it are reading an old
+model `src/debug` (`emo8067.debug`) holds. The people who use it are reading an old
 machine's memory, and the north star is **a debugger that reads like an
 IDE**: dense, calm, and every fact in one place.
 
@@ -17,26 +17,26 @@ IDE**: dense, calm, and every fact in one place.
 
 The debugger's panels — the disassembly, the registers and the flags, the
 memory window, the stack, the conditions, the console and the source strip
-— are **one model**, and the model lives in `emo8067-debug`. It is a pure
+— are **one model**, and the model lives in `src/debug` (`emo8067.debug`). It is a pure
 function of the machine's state and of a small state struct beside it, and
 **nothing in it reads a terminal**.
 
 The research settled the shape: the GUI "should be built as a *view layer
 over the same panel model the TUI defines*, not as a separate design. If
 the panel model is wrong, a GUI makes it wrong twice as expensively.
-**The panel model is the product; ratatui and egui are two renderers of
+**The panel model is the product; `pkg/tui` and `pkg/ui` are two renderers of
 it**" (`features-and-ux.md` §4.3).
 
 So there are two faces and one debugger:
 
-- **The terminal one** (`crates/tui`) — ratatui, the product's primary
+- **The terminal one** (`src/tui`) — `pkg/tui`/`pkg/terminal`, the product's primary
   face, and the one that works over SSH and in CI.
-- **The windowed one** (`crates/gui`) — egui, the same panels in a window
+- **The windowed one** (`src/gui`) — `pkg/ui`/`pkg/ui.app`, the same panels in a window
   a person can click, with the guest's screen drawn as real pixels.
 
 **Neither of them owns the machine.** The machine, the breakpoints, the
 console and the actions live in the **controller** (`Debugger`, in
-`emo8067-debug`), and both faces hold one and call it. The actions are
+`src/debug`), and both faces hold one and call it. The actions are
 **moved, not duplicated**: a defect in the shared contract shows in both
 faces at once, and the guest's keys reach the guest through one door —
 the BIOS's own — whichever face the user is looking at.
@@ -44,7 +44,7 @@ the BIOS's own — whichever face the user is looking at.
 ## Colors
 
 The roles, and where each one appears. The values are the tokens in
-`crates/tui/src/theme.rs` and in `crates/gui/src/theme.rs`: the two faces
+`src/tui/theme.blood` and `src/gui/theme.blood`: the two faces
 share the roles and the values, and only the toolkit's own type differs.
 
 | Role | Value | Where |
@@ -166,7 +166,7 @@ page.
 
 ## The window
 
-The windowed face (`crates/gui`) is one window with the panels laid out
+The windowed face (`src/gui`) is one window with the panels laid out
 around it, and **every panel is on the screen at once**: the disassembly
 in the middle, the registers and the flags on the left, the memory
 window, the stack and the conditions on the right, the console at the

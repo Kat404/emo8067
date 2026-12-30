@@ -1,0 +1,166 @@
+namespace emo8067.debug.panels
+
+priv fn panel_machine() -> emo8067.core.Cpu {
+    let cpu = emo8067.core.Cpu.new()
+    let code: [u8; 6] = [0xB8, 0x34, 0x12, 0xCD, 0x21, 0x90]
+    assert cpu.mem.load_at(0x02000, code[0..6]).is_ok()
+    cpu.regs.set_segment(.Cs, 0x0200)
+    cpu.regs.set_word(.Ax, 0x1234)
+    cpu.regs.set_word(.Si, 0x0050)
+    cpu
+}
+
+test "panels registers come out in the panel order" {
+    let panels = Panels.of(panel_machine(), Ui.default())
+    let cells = panels.registers.cells()
+    assert cells.len() == 13
+    assert Register.name(cells[0].register) == "AX"
+    assert Register.name(cells[1].register) == "BX"
+    assert Register.name(cells[2].register) == "CX"
+    assert Register.name(cells[3].register) == "DX"
+    assert Register.name(cells[4].register) == "SI"
+    assert Register.name(cells[5].register) == "DI"
+    assert Register.name(cells[6].register) == "BP"
+    assert Register.name(cells[7].register) == "SP"
+    assert Register.name(cells[8].register) == "CS"
+    assert Register.name(cells[9].register) == "DS"
+    assert Register.name(cells[10].register) == "ES"
+    assert Register.name(cells[11].register) == "SS"
+    assert Register.name(cells[12].register) == "IP"
+    assert cells[0].value == 0x1234
+    assert cells[4].value == 0x0050
+    assert cells[12].value == 0
+}
+
+test "panels flags are read from the flags word" {
+    let cpu = panel_machine()
+    cpu.regs.flags.set(emo8067.core.CF, true)
+    let panels = Panels.of(cpu, Ui.default())
+    assert panels.registers.flag(.Cf)
+    assert !panels.registers.flag(.Zf)
+    assert panels.registers.flag(.If)
+    assert Flag.name(.Cf) == "CF"
+    assert Flag.name(.If) == "IF"
+}
+
+test "panels register and flag writes preserve other state" {
+    let cpu = panel_machine()
+    Register.write(.Word(.Ax), mut cpu, 0xBEEF)
+    assert cpu.regs.word(.Ax) == 0xBEEF
+    Register.write(.Segment(.Ds), mut cpu, 0x1234)
+    assert cpu.regs.segment(.Ds) == 0x1234
+    Register.write(.Ip, mut cpu, 0x0100)
+    assert cpu.regs.ip == 0x0100
+
+    let before = cpu.regs.flags.bits
+    assert !cpu.regs.flags.get(emo8067.core.CF)
+    Flag.write(.Cf, mut cpu, true)
+    assert cpu.regs.flags.get(emo8067.core.CF)
+    assert (cpu.regs.flags.bits & (~emo8067.core.CF)) == (before & (~emo8067.core.CF))
+    Flag.write(.Cf, mut cpu, false)
+    assert cpu.regs.flags.bits == before
+}
+
+test "panels listing is anchored on instruction pointer" {
+    let cpu = panel_machine()
+    cpu.regs.ip = 0x0003
+    let panels = Panels.of(cpu, Ui.default())
+    assert panels.disassembly[0].offset == 0x0003
+    assert panels.disassembly[0].segment == 0x0200
+}
+
+test "panels memory window uses goto segment or data segment" {
+    let cpu = panel_machine()
+    cpu.regs.set_segment(.Ds, 0x0300)
+    let p1 = Panels.of(cpu, Ui.default())
+    assert p1.memory.segment == 0x0300
+
+    let ui = Ui.default()
+    ui.goto_segment = .Some(0x0400)
+    let p2 = Panels.of(cpu, ui)
+    assert p2.memory.segment == 0x0400
+}
+
+test "panels stack window uses sp plus scroll and wraps" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.regs.set_segment(.Ss, 0x0200)
+    cpu.regs.set_word(.Sp, 0x0100)
+    cpu.mem.write_u16(0x0200, 0x0100, 0xAAAA)
+    cpu.mem.write_u16(0x0200, 0x0180, 0xBBBB)
+
+    let p1 = Panels.of(cpu, Ui.default())
+    assert p1.stack.words[0] == 0xAAAA
+
+    let ui = Ui.default()
+    ui.stack_scroll = 0x0080
+    ui.stack_len = 4
+    let p2 = Panels.of(cpu, ui)
+    assert p2.stack.words[0] == 0xBBBB
+    assert p2.stack.words[1] == 0x0000
+    assert p2.stack.sp == 0x0100
+    assert p2.stack.segment == 0x0200
+
+    let wrap_cpu = emo8067.core.Cpu.new()
+    wrap_cpu.regs.set_segment(.Ss, 0x0200)
+    wrap_cpu.regs.set_word(.Sp, 0xFFFF)
+    wrap_cpu.mem.write_u16(0x0200, 0xFFFF, 0x1111)
+    wrap_cpu.mem.write_u16(0x0200, 0x0001, 0x2222)
+    let wui = Ui.default()
+    wui.stack_len = 2
+    let p3 = Panels.of(wrap_cpu, wui)
+    assert p3.stack.words[0] == 0x1111
+    assert p3.stack.words[1] == 0x2222
+}
+
+test "panels memory window centers around cursor" {
+    let cpu = emo8067.core.Cpu.new()
+    let data: [u8; 1] = [0xAB]
+    assert cpu.mem.load_at(0x02010, data[0..1]).is_ok()
+    let ui = Ui.default()
+    ui.memory_at = 0x0010
+    ui.goto_segment = .Some(0x0200)
+    ui.memory_len = 16
+    let mem = Panels.of(cpu, ui).memory
+    assert mem.at == 0x0010
+    assert mem.window_at == 0x0008
+    assert mem.cursor == 8
+    assert mem.bytes.len() == 16
+    assert mem.bytes[8] == 0xAB
+}
+
+test "panels screen view publishes cells matching geometry in both modes" {
+    let cpu = emo8067.core.Cpu.new()
+    let text = Panels.of(cpu, Ui.default()).screen
+    assert text.cells.len() == text.columns * text.rows
+    assert text.graphics == .None
+
+    let gfx_cpu = emo8067.core.Cpu.new()
+    gfx_cpu.mem.write_u8(0x0040, 0x0049, 0x13)
+    let gfx = Panels.of(gfx_cpu, Ui.default()).screen
+    assert gfx.graphics != .None
+    assert gfx.cells.len() == gfx.columns * gfx.rows
+}
+
+test "panels framebuffer is row major at A000" {
+    let cpu = emo8067.core.Cpu.new()
+    cpu.mem.write_u8(0x0040, 0x0049, 0x13)
+    cpu.mem.write_u8(0xB800, 0, 0x77)
+    cpu.mem.write_u8(0xA000, 0, 0x33)
+    cpu.mem.write_u8(0xA000, (3u16 * 320u16 + 7u16), 0x5A)
+    let view = Panels.of(cpu, Ui.default()).screen
+    let pixels: Vec<u8> = match view.graphics {
+        .Some(g) => {
+            assert g.width == 320
+            assert g.height == 200
+            g.pixels
+        }
+        .None => {
+            assert false
+            []
+        }
+    }
+    assert pixels.len() == 64000
+    assert pixels[0] == 0x33
+    assert pixels[3u64 * 320u64 + 7u64] == 0x5A
+    assert pixels[7u64 * 200u64 + 3u64] == 0x00
+}

@@ -1,0 +1,51 @@
+namespace emo8067.tui.theme
+
+test "tui theme roles match the design tokens" {
+    assert canvas_color() == ui.tokens.PackedColor.hex(0x11141A)
+    assert surface_color() == ui.tokens.PackedColor.hex(0x161B22)
+    assert rule_color() == ui.tokens.PackedColor.hex(0x2B3138)
+    assert text_primary() == ui.tokens.PackedColor.hex(0xC3CCDC)
+    assert text_secondary() == ui.tokens.PackedColor.hex(0x8B95A5)
+    assert text_muted() == ui.tokens.PackedColor.hex(0x616B7A)
+    assert accent_color() == ui.tokens.PackedColor.hex(0x56B6C2)
+    assert warning_color() == ui.tokens.PackedColor.hex(0xD6B352)
+    assert error_color() == ui.tokens.PackedColor.hex(0xE06C75)
+    assert title().bold
+    assert meta().italic
+    assert canvas().background == canvas_color()
+    assert surface().background == surface_color()
+    assert rule().foreground == rule_color()
+    assert label().foreground == text_secondary()
+    assert value().foreground == text_primary()
+    assert accent().foreground == accent_color()
+    assert warning().foreground == warning_color()
+    assert error().foreground == error_color()
+}
+
+test "tui theme VGA palette is the core DAC" {
+    let index: u8 = 0
+    while index < 16u8 {
+        let (red, green, blue) = emo8067.core.VGA_DAC[index.to_u64()]
+        assert pixel(index) == (red, green, blue)
+        assert vga(index) == ui.tokens.PackedColor.rgb(red, green, blue)
+        index += 1u8
+    }
+    assert pixel(0u8) == (0u8, 0u8, 0u8)
+    assert vga(15u8) == ui.tokens.PackedColor.rgb(
+        emo8067.core.VGA_DAC[15].0
+        emo8067.core.VGA_DAC[15].1
+        emo8067.core.VGA_DAC[15].2
+    )
+    assert pixel(0xFFu8) == emo8067.core.VGA_DAC[255]
+}
+
+test "tui theme guest style uses guest palette and blink" {
+    let plain = guest(1u8, 0u8, false)
+    assert plain.foreground == vga(1u8)
+    assert plain.background == vga(0u8)
+    assert plain.resolved_attributes() == 0u16
+    let blinking = guest(9u8, 15u8, true)
+    assert blinking.foreground == vga(1u8)
+    assert blinking.background == vga(15u8)
+    assert blinking.resolved_attributes() == ui.tokens.ATTR_BLINK
+}

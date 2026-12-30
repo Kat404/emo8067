@@ -1,0 +1,1126 @@
+namespace emo8067.tui.ui
+
+/// The registers panel's grid: two columns.
+const COLUMNS: u64 = 2
+
+/// The bytes a row of the memory window holds over a wide screen.
+const WIDE_BYTES: u64 = 16
+
+/// The bytes a row of the memory window holds under one.
+const NARROW_BYTES: u64 = 8
+
+/// The most bytes a row of the memory window holds.
+const MAX_BYTES: u64 = 64
+
+/// The screen's width at which the memory window shows sixteen bytes.
+const WIDE_SCREEN: u16 = 140
+
+/// The width of the memory window's gutter: the address, and the space after it.
+const GUTTER: u64 = 5
+
+/// The columns the registers take.
+const REGISTERS_WIDTH: u16 = 22
+
+/// The columns the flags' own cells take.
+const FLAGS_CONTENT: u64 = 16
+
+/// The lines of source the strip shows at most.
+const SOURCE_LINES: u16 = 5
+
+/// The rows the listing keeps, so the strip never squeezes it out.
+const LISTING_ROWS: u16 = 3
+
+/// The columns a line of the source strip takes before its own text.
+const SOURCE_GUTTER: u64 = 7
+
+/// The glyph that says "here".
+const HERE: str = "▸"
+
+/// The caret of the console's command line.
+const CARET: str = "█"
+
+/// The glyph of a breakpoint.
+const BREAKPOINT: str = "◆"
+
+/// The glyph of a watchpoint.
+const WATCHPOINT: str = "◇"
+
+/// The keys the help lists, and what they do.
+pub const KEYS: [str; 25] = [
+    "F5   run to the next breakpoint",
+    "F6   back one instruction",
+    "F7   over a call",
+    "F8   one instruction",
+    "F9   a breakpoint at the cursor",
+    "Tab  the next pane",
+    "1    the disassembly",
+    "2    the registers",
+    "3    the memory",
+    "4    the flags",
+    "5    the stack (5 again closes it)",
+    "b    the conditions (b again closes it)",
+    ":    the console (not in the screen)",
+    "e    edit the value under the cursor",
+    "g    jump to an address, label, segment",
+    "w    a watchpoint at the cursor",
+    "x    the guest's screen (keys if asked)",
+    "↑ ↓  move the cursor",
+    "← →  move the cursor (registers, flags)",
+    "PgUp PgDn  a page of memory",
+    "Enter commit the edit",
+    "Backspace erase the last character",
+    "Esc  cancel the edit, close a window",
+    "?    helps (? again closes it)",
+    "q    quits, or Ctrl-C in the screen",
+]
+
+priv fn div_ceil_u64(a: u64, b: u64) -> u64 {
+    if a == 0u64 { 0u64 } else { ((a - 1u64) / b) + 1u64 }
+}
+
+priv fn div_ceil_u16(a: u16, b: u16) -> u16 {
+    if a == 0u16 { 0u16 } else { ((a - 1u16) / b) + 1u16 }
+}
+
+priv fn sat_sub_u16(a: u16, b: u16) -> u16 {
+    if a > b { a - b } else { 0u16 }
+}
+
+priv fn hex4(value: u16) -> str {
+    std.text.fmt_hex_u64_upper(value.to_u64(), 4)
+}
+
+priv fn hex2(value: u8) -> str {
+    std.text.fmt_hex_u64_upper(value.to_u64(), 2)
+}
+
+priv fn spaces(n: u64) -> str {
+    std.text.repeat(" ", n)
+}
+
+priv fn pad_start(s: str, width: u64) -> str {
+    let len = std.text.char_count(s)
+    if len >= width { s.clone() } else { "${spaces(width - len)}${s}" }
+}
+
+priv fn pad_end(s: str, width: u64) -> str {
+    let len = std.text.char_count(s)
+    if len >= width { s.clone() } else { "${s}${spaces(width - len)}" }
+}
+
+/// Take at most `width` characters from `text`, without adding a mark.
+priv fn clip_chars(text: str, width: u64) -> str {
+    let out = std.text.with_capacity(text.len())
+    let at = 0u64
+    let taken = 0u64
+    while taken < width && at < text.len() {
+        let decoded = std.text.decode_char(text, at)
+        std.text.push_scalar(mut out, decoded.c)
+        at += decoded.len
+        taken += 1u64
+    }
+    out
+}
+
+/// Emit `text` only when it fits in the row's remaining cells, hard-clipped
+/// (no ellipsis), and return how many cells it took.
+priv fn clipped_span(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    text: str,
+    style: tui.Style,
+    used: u64,
+    limit: u64,
+) -> u64 {
+    let room = limit.saturating_sub(used)
+    if room == 0u64 || text.len() == 0u64 {
+        return 0u64
+    }
+    let part = clip_chars(text, room)
+    let n = std.text.char_count(part)
+    if n > 0u64 {
+        v.span(part, style)
+    }
+    n
+}
+
+priv fn cut(text: str, width: u64) -> str {
+    if std.text.char_count(text) <= width {
+        return text.clone()
+    }
+    let take = width.saturating_sub(1u64)
+    let out = std.text.with_capacity(text.len())
+    let at = 0u64
+    let taken = 0u64
+    while taken < take && at < text.len() {
+        let decoded = std.text.decode_char(text, at)
+        std.text.push_scalar(mut out, decoded.c)
+        at += decoded.len
+        taken += 1u64
+    }
+    std.text.push_scalar(mut out, 0x2026u32)
+    out
+}
+
+/// The style of the header of a section.
+priv fn section_style(focused: bool) -> tui.TextOptions {
+    if focused { emo8067.tui.theme.title() } else { emo8067.tui.theme.muted() }
+}
+
+/// The style of a span with extra attribute bits.
+priv fn with_attrs(options: tui.TextOptions, extra: u16) -> tui.Style {
+    let base = options.to_style()
+    tui.Style {
+        foreground: base.foreground
+        background: base.background
+        attributes: base.attributes | extra
+    }
+}
+
+/// The rows the bottom band takes of the screen.
+pub fn bottom_rows(height: u16) -> u16 {
+    let extra = sat_sub_u16(height, 20u16) / 8u16
+    let grown = 9u16 + extra
+    let capped = if grown < 16u16 { grown } else { 16u16 }
+    let ceiling = sat_sub_u16(height, 8u16)
+    if capped < ceiling { capped } else { ceiling }
+}
+
+/// The width the memory window's rows take.
+pub fn width_of(bytes: u64, printable: bool) -> u64 {
+    let hex = GUTTER + bytes * 3u64 - 1u64
+    if printable { hex + 1u64 + bytes } else { hex }
+}
+
+@derive(Copy)
+struct MemoryShape {
+    bytes: u64
+    printable: bool
+    width: u64
+}
+
+priv fn memory_shape_of(screen: u16) -> MemoryShape {
+    let share = screen.to_u64().saturating_sub(REGISTERS_WIDTH.to_u64() + FLAGS_CONTENT + 2u64)
+    let bytes = if screen >= WIDE_SCREEN { WIDE_BYTES } else { NARROW_BYTES }
+    while bytes < MAX_BYTES && width_of(bytes * 2u64, false) <= share {
+        bytes *= 2u64
+    }
+    let printable = width_of(bytes, true) <= share
+    MemoryShape { bytes: bytes, printable: printable, width: width_of(bytes, printable) }
+}
+
+@derive(Copy)
+struct Strip {
+    rows: u16
+    lines: u16
+    columns: u16
+}
+
+priv fn strip_of(app: emo8067.tui.app.App, height: u16) -> Strip {
+    let view = app.debugger.source_view(SOURCE_LINES.to_u64())
+    let available = view.lines.len().to_u16()
+    let listing_half = div_ceil_u16(height, 2u16)
+    let listing = if LISTING_ROWS > listing_half { LISTING_ROWS } else { listing_half }
+    let spare = sat_sub_u16(height, listing + 2u16)
+    let lines = if SOURCE_LINES < available { SOURCE_LINES } else { available }
+    if lines == 0u16 {
+        return Strip { rows: 0u16, lines: 0u16, columns: 1u16 }
+    }
+    if lines <= spare {
+        return Strip { rows: lines + 1u16, lines: lines, columns: 1u16 }
+    }
+    let half = div_ceil_u16(lines, 2u16)
+    if half <= spare {
+        return Strip { rows: half + 1u16, lines: lines, columns: 2u16 }
+    }
+    if spare == 0u16 {
+        return Strip { rows: 0u16, lines: 0u16, columns: 1u16 }
+    }
+    Strip { rows: spare + 1u16, lines: spare, columns: 1u16 }
+}
+
+priv fn listing_rows_for(app: emo8067.tui.app.App, height: u16) -> u64 {
+    let strip = strip_of(app, height)
+    sat_sub_u16(sat_sub_u16(height, strip.rows), 1u16).to_u64()
+}
+
+/// The first line the listing shows.
+pub fn first_line(lines: u64, cursor: u64, rows: u64) -> u64 {
+    if rows == 0u64 {
+        return 0u64
+    }
+    let back = cursor.saturating_sub(rows - 1u64)
+    let last = lines.saturating_sub(1u64)
+    if back < last { back } else { last }
+}
+
+/// Whether a line is the instruction the machine is at.
+priv fn is_here(app: emo8067.tui.app.App, line: emo8067.debug.panels.Line) -> bool {
+    match app.debugger.program {
+        .Some(_) => line.offset == app.debugger.cpu.regs.ip
+        .None => false
+    }
+}
+
+/// The marker of a breakpoint or a watchpoint at a line.
+priv fn state_marker(
+    app: emo8067.tui.app.App,
+    line: emo8067.debug.panels.Line,
+) -> Option<(str, tui.TextOptions)> {
+    let watches = app.debugger.breakpoints.watchpoints()
+    let i: u64 = 0
+    while i < watches.len() {
+        let watch = watches[i]
+        if watch.segment == line.segment && watch.offset == line.offset {
+            return .Some((WATCHPOINT, emo8067.tui.theme.error()))
+        }
+        i += 1u64
+    }
+    let breaks = app.debugger.breakpoints.breakpoints()
+    let j: u64 = 0
+    while j < breaks.len() {
+        let bp = breaks[j]
+        if bp.segment == line.segment && bp.offset == line.offset {
+            return .Some((BREAKPOINT, emo8067.tui.theme.warning()))
+        }
+        j += 1u64
+    }
+    .None
+}
+
+/// What the status line says about the thing that is being edited.
+priv fn edit_says(edit: emo8067.debug.panels.Edit) -> str {
+    match edit {
+        .Register { register, text } => "${register.name()} = ${text}"
+        .Flag { flag, .. } => flag.name()
+        .Byte { segment, offset, .. } => "${hex4(segment)}:${hex4(offset)}"
+        .Condition { segment, offset, text, .. } => "${hex4(segment)}:${hex4(offset)} = ${text}"
+    }
+}
+
+/// The rows the help takes.
+pub fn help_rows(width: u16) -> u16 {
+    1u16 + key_rows(width)
+}
+
+pub fn key_rows(width: u16) -> u16 {
+    if fits_two_columns(width) {
+        div_ceil_u16(KEYS.len().to_u16(), 2u16)
+    } else {
+        KEYS.len().to_u16()
+    }
+}
+
+pub fn fits_two_columns(width: u16) -> bool {
+    let column = width.to_u64() / 2u64
+    let widest = 0u64
+    let i: u64 = 0
+    while i < KEYS.len() {
+        let len = std.text.char_count(KEYS[i])
+        if len > widest { widest = len }
+        i += 1u64
+    }
+    column >= widest
+}
+
+priv fn key_line(width: u16, row: u64) -> str {
+    if !fits_two_columns(width) {
+        if row < KEYS.len() { return KEYS[row].clone() }
+        return ""
+    }
+    let column = width.to_u64() / 2u64
+    let rows = div_ceil_u16(KEYS.len().to_u16(), 2u16).to_u64()
+    let left = if row < KEYS.len() { KEYS[row].clone() } else { "" }
+    let right_index = row + rows
+    let right = if right_index < KEYS.len() { KEYS[right_index].clone() } else { "" }
+    "${pad_end(left, column)}${right}"
+}
+
+/// A blank line of the given ground.
+priv fn blank_line(mut v: tui.View<emo8067.tui.app.Msg>, background: ui.tokens.PackedColor) {
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: background) {
+        mut v =>
+        v.span(" ")
+    }
+}
+
+/// A rule: the thin line between two bands.
+priv fn rule_row(mut v: tui.View<emo8067.tui.app.Msg>, width: u16) {
+    let line = std.text.repeat("─", width.to_u64())
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span(line, emo8067.tui.theme.rule().to_style())
+    }
+}
+
+/// The header: the product, the program's name, and the state.
+priv fn header_row(mut v: tui.View<emo8067.tui.app.Msg>, app: emo8067.tui.app.App) {
+    let glyph = if app.debugger.finished { "○" } else { "●" }
+    let word = if app.debugger.finished { "HALTED" } else { "RUNNING" }
+    let state_style = if app.debugger.finished { emo8067.tui.theme.muted() } else { emo8067.tui.theme.accent() }
+    let name = app.debugger.name.clone()
+    let base = emo8067.tui.theme.surface()
+    v.rich(width: .Fill, height: .fixed(1), foreground: base.foreground, background: base.background) {
+        mut v =>
+        v.span(" emo8067", emo8067.tui.theme.label().to_style())
+        v.span("  ${name}", emo8067.tui.theme.value().to_style())
+        v.span("  ${glyph}", state_style.to_style())
+        v.span(" ${word}", emo8067.tui.theme.value().to_style())
+    }
+}
+
+/// The status bar: the hints on the left, and the volatile data on the right.
+priv fn status_row(mut v: tui.View<emo8067.tui.app.Msg>, app: emo8067.tui.app.App, width: u16) {
+    let message: Option<str> = match app.debugger.status {
+        .Some(status) => .Some(status.clone())
+        .None => match app.debugger.ui.edit {
+            .Some(edit) => .Some(edit_says(edit))
+            .None => match app.debugger.ui.goto {
+                .Some(goto) => .Some("goto: ${goto.text}")
+                .None => .None
+            }
+        }
+    }
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        match message {
+            .Some(msg) => {
+                v.span(msg, emo8067.tui.theme.value().to_style())
+            }
+            .None => {
+                let hints = if !app.screen_open {
+                    "q quits · ? helps"
+                } else if app.debugger.cpu.asking_for_a_key() {
+                    "type goes to the guest"
+                } else {
+                    "F5 until it asks"
+                }
+                let numbers = "IP ${hex4(app.debugger.cpu.regs.ip)} · STEP ${app.debugger.steps} · BREAK ${app.debugger.breakpoints.breakpoints().len()} · WATCH ${app.debugger.breakpoints.watchpoints().len()}"
+                let hints_len = std.text.char_count(hints)
+                let numbers_len = std.text.char_count(numbers)
+                let total = width.to_u64()
+                let gap = if hints_len + numbers_len < total { total - hints_len - numbers_len } else { 0u64 }
+                v.span(hints, emo8067.tui.theme.muted().to_style())
+                v.span(spaces(gap))
+                v.span(numbers, emo8067.tui.theme.label().to_style())
+            }
+        }
+    }
+}
+
+priv fn contains_executed(app: emo8067.tui.app.App, offset: u16) -> bool {
+    let i: u64 = 0
+    while i < app.debugger.executed.len() {
+        if app.debugger.executed[i] == offset {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// The disassembly: the instructions, with the cursor and the markers.
+priv fn disassembly_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    height: u16,
+) {
+    let header_style = section_style(app.focus == .Disassembly)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span("disassembly", header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let lines_count = panels.disassembly.len()
+    let first = first_line(lines_count, app.debugger.ui.cursor, body_rows)
+    let row: u64 = 0
+    while row < body_rows {
+        let at = first + row
+        if at >= lines_count {
+            blank_line(mut v, emo8067.tui.theme.canvas_color())
+        } else {
+            let line = panels.disassembly[at]
+            let here = is_here(app, line)
+            let cursor = at == app.debugger.ui.cursor
+            let executed = contains_executed(app, line.offset)
+            let text_style = if here {
+                emo8067.tui.theme.accent()
+            } else if executed {
+                emo8067.tui.theme.muted()
+            } else {
+                emo8067.tui.theme.value()
+            }
+            let address = "${hex4(line.segment)}:${hex4(line.offset)}"
+            let cursor_style = if cursor { emo8067.tui.theme.accent() } else { emo8067.tui.theme.label() }
+            let marker = state_marker(app, line)
+            let bytes = emo8067.debug.debugger.bytes_of(line)
+            let text = line.text.clone()
+            v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                if here {
+                    v.span(HERE, emo8067.tui.theme.accent().to_style())
+                } else {
+                    v.span(" ", emo8067.tui.theme.canvas().to_style())
+                }
+                match marker {
+                    .Some(pair) => v.span(pair.0, pair.1.to_style())
+                    .None => v.span(" ")
+                }
+                v.span(" ")
+                v.span(address, cursor_style.to_style())
+                v.span("  ")
+                v.span(bytes, emo8067.tui.theme.muted().to_style())
+                v.span("  ")
+                v.span(text, text_style.to_style())
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// The source strip: the program's own lines, and the one the machine is stopped at.
+priv fn source_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    view: emo8067.debug.source.SourceView,
+    area_width: u16,
+    height: u16,
+    strip: Strip,
+) {
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span("source", emo8067.tui.theme.muted().to_style())
+    }
+    let columns = strip.columns.to_u64()
+    let per_column = div_ceil_u64(strip.lines.to_u64(), columns)
+    let column_width = area_width.to_u64() / columns
+    let text_width = column_width.saturating_sub(SOURCE_GUTTER)
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let rows_to_draw = if per_column < body_rows { per_column } else { body_rows }
+    let row: u64 = 0
+    while row < rows_to_draw {
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            let limit = area_width.to_u64()
+            let used = 0u64
+            let col: u64 = 0
+            while col < columns && used < limit {
+                let index = col * per_column + row
+                if index < view.lines.len() {
+                    if col > 0u64 {
+                        used += clipped_span(mut v, "  ", emo8067.tui.theme.canvas().to_style(), used, limit)
+                    }
+                    let line = view.lines[index]
+                    let current = match view.current {
+                        .Some(active) => active == index
+                        .None => false
+                    }
+                    let text_style = if current { emo8067.tui.theme.accent() } else { emo8067.tui.theme.value() }
+                    if current {
+                        used += clipped_span(mut v, HERE, emo8067.tui.theme.accent().to_style(), used, limit)
+                    } else {
+                        used += clipped_span(mut v, " ", emo8067.tui.theme.canvas().to_style(), used, limit)
+                    }
+                    used += clipped_span(mut v, pad_start("${line.number}", 4u64), emo8067.tui.theme.meta().to_style(), used, limit)
+                    used += clipped_span(mut v, "  ", emo8067.tui.theme.canvas().to_style(), used, limit)
+                    // Ratatui clips the whole row hard at the screen edge,
+                    // while pkg/tui adds an ellipsis when a rich row
+                    // overflows: every piece is clipped to the row here.
+                    let text_cut = cut(std.text.trim_end(line.text), text_width)
+                    used += clipped_span(mut v, text_cut, text_style.to_style(), used, limit)
+                }
+                col += 1u64
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// The stack pane: the words on the stack, and the pointer among them.
+priv fn stack_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    height: u16,
+) {
+    let view = panels.stack
+    let at = app.debugger.stack_at()
+    let header_style = section_style(app.focus == .Disassembly)
+    let header = "stack · ${hex4(view.segment)}:${hex4(view.sp)}"
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span(header, header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let words = view.words
+    let count = if words.len() < body_rows { words.len() } else { body_rows }
+    let index: u64 = 0
+    while index < count {
+        let word = words[index]
+        let offset = at.wrapping_add(2u16.wrapping_mul(index.to_u16()))
+        let offset_text = hex4(offset)
+        let value_text = hex4(word)
+        if offset == view.sp {
+            v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                v.span(offset_text, emo8067.tui.theme.label().to_style())
+                v.span("  ")
+                v.span(value_text, with_attrs(emo8067.tui.theme.value(), ui.tokens.ATTR_REVERSE))
+            }
+        } else {
+            v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                v.span(offset_text, emo8067.tui.theme.label().to_style())
+                v.span("  ")
+                v.span(value_text, emo8067.tui.theme.value().to_style())
+            }
+        }
+        index += 1u64
+    }
+}
+
+/// The conditions pane: breakpoints and watchpoints, with their details.
+priv fn conditions_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    height: u16,
+) {
+    let header_style = section_style(app.focus == .Disassembly)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span("conditions", header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let entries = app.debugger.breakpoints.listing()
+    let count = if entries.len() < body_rows { entries.len() } else { body_rows }
+    let editing = app.debugger.ui.edit.clone()
+    let index: u64 = 0
+    while index < count {
+        let entry = entries[index]
+        let detail = match editing {
+            .Some(.Condition { id, text, .. }) => {
+                match entry.identity {
+                    .Some(edited) => if edited == id { text.clone() } else { emo8067.debug.breakpoints.detail_of(entry) }
+                    .None => emo8067.debug.breakpoints.detail_of(entry)
+                }
+            }
+            _ => emo8067.debug.breakpoints.detail_of(entry)
+        }
+        let glyph = match entry.kind {
+            .Breakpoint => BREAKPOINT
+            .Watchpoint(_) => WATCHPOINT
+        }
+        let kind_style = match entry.kind {
+            .Breakpoint => emo8067.tui.theme.warning()
+            .Watchpoint(_) => emo8067.tui.theme.error()
+        }
+        let address = "${hex4(entry.segment)}:${hex4(entry.offset)}"
+        let kind_text = pad_end(emo8067.debug.breakpoints.kind_of(entry.kind), 10u64)
+        let cursor = index == app.debugger.ui.condition_cursor
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            v.span(glyph, kind_style.to_style())
+            v.span(" ")
+            if cursor {
+                v.span(address, with_attrs(emo8067.tui.theme.label(), ui.tokens.ATTR_REVERSE))
+            } else {
+                v.span(address, emo8067.tui.theme.label().to_style())
+            }
+            v.span("  ")
+            v.span(kind_text, kind_style.to_style())
+            v.span("  ")
+            v.span(detail, emo8067.tui.theme.value().to_style())
+        }
+        index += 1u64
+    }
+}
+
+/// The console window: the log and the command line.
+priv fn console_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    height: u16,
+) {
+    let header_style = section_style(app.focus == .Disassembly)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span("console", header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let log_rows = body_rows.saturating_sub(1u64)
+    let total = app.debugger.console.output.len()
+    let first = total.saturating_sub(log_rows)
+    let row: u64 = 0
+    while row < log_rows {
+        let index = first + row
+        if index < total {
+            let text = app.debugger.console.output[index].clone()
+            v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                v.span(text, emo8067.tui.theme.value().to_style())
+            }
+        } else {
+            blank_line(mut v, emo8067.tui.theme.canvas_color())
+        }
+        row += 1u64
+    }
+    if body_rows > 0u64 {
+        let command = app.debugger.console.text.clone()
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            v.span(": ", emo8067.tui.theme.value().to_style())
+            v.span(command, emo8067.tui.theme.value().to_style())
+            v.span(CARET, with_attrs(emo8067.tui.theme.value(), ui.tokens.ATTR_REVERSE))
+        }
+    }
+}
+
+/// The registers panel: the machine's registers, in two columns.
+priv fn registers_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    height: u16,
+) {
+    let header_style = section_style(app.focus == .Registers)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+        mut v =>
+        v.span("registers", header_style.to_style())
+    }
+    let cells = panels.registers.cells()
+    let total_rows = div_ceil_u64(cells.len(), COLUMNS)
+    let max_rows = sat_sub_u16(height, 1u16).to_u64()
+    let rows = if total_rows < max_rows { total_rows } else { max_rows }
+    let editing = app.debugger.ui.edit.clone()
+    let row: u64 = 0
+    while row < rows {
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            let column: u64 = 0
+            while column < COLUMNS {
+                let index = row * COLUMNS + column
+                if index < cells.len() {
+                    if column > 0u64 {
+                        v.span("  ")
+                    }
+                    let cell = cells[index]
+                    let name = cell.register.name()
+                    let value_text = match editing {
+                        .Some(.Register { register, text }) => {
+                            if register == cell.register { text.clone() } else { hex4(cell.value) }
+                        }
+                        _ => hex4(cell.value)
+                    }
+                    let cursor = index == app.debugger.ui.register_cursor && app.focus == .Registers
+                    let name_style = if cursor { emo8067.tui.theme.accent() } else { emo8067.tui.theme.label() }
+                    let value_style = if cursor { emo8067.tui.theme.accent() } else { emo8067.tui.theme.value() }
+                    v.span(name, name_style.to_style())
+                    v.span(" ${value_text}", value_style.to_style())
+                }
+                column += 1u64
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// The memory window: the bytes around the cursor, and the printable side.
+priv fn memory_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    height: u16,
+    shape: MemoryShape,
+) {
+    let view = panels.memory
+    let header_style = section_style(app.focus == .Memory)
+    let header = "memory · ${hex4(view.segment)}:${hex4(view.at)}"
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+        mut v =>
+        v.span(header, header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let per_row = shape.bytes
+    let rows_to_show = body_rows
+    let first_row = (view.cursor / per_row).saturating_sub(rows_to_show / 2u64)
+    let editing = app.debugger.ui.edit.clone()
+    let row: u64 = 0
+    while row < rows_to_show {
+        let index = (first_row + row) * per_row
+        if index >= view.bytes.len() {
+            break
+        }
+        let address = hex4(view.window_at.wrapping_add(index.to_u16()))
+        let bytes_len = view.bytes.len()
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            v.span("${address} ", emo8067.tui.theme.muted().to_style())
+            let column: u64 = 0
+            while column < per_row {
+                let cell_index = index + column
+                if cell_index >= bytes_len {
+                    break
+                }
+                if column > 0u64 {
+                    v.span(" ")
+                }
+                let byte = view.bytes[cell_index]
+                let at = view.window_at.wrapping_add(cell_index.to_u16())
+                let text = match editing {
+                    .Some(.Byte { segment, offset, text }) => {
+                        if segment == view.segment && offset == at { text.clone() } else { hex2(byte) }
+                    }
+                    _ => hex2(byte)
+                }
+                let marked = cell_index == view.cursor
+                let style = if marked {
+                    if app.focus == .Memory { emo8067.tui.theme.accent() } else { emo8067.tui.theme.muted() }
+                } else {
+                    emo8067.tui.theme.value()
+                }
+                v.span(text, style.to_style())
+                column += 1u64
+            }
+            if shape.printable {
+                let ascii_len = view.ascii.len()
+                let chars = std.text.with_capacity(per_row)
+                let k: u64 = 0
+                while k < per_row && index + k < ascii_len {
+                    let byte = std.text.byte(view.ascii, index + k)
+                    std.text.push_scalar(mut chars, byte.to_u32())
+                    k += 1u64
+                }
+                v.span(" ${chars}", emo8067.tui.theme.muted().to_style())
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// The flags panel: the nine flags and their values.
+priv fn flags_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    height: u16,
+) {
+    let header_style = section_style(app.focus == .Flags)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+        mut v =>
+        v.span("flags", header_style.to_style())
+    }
+    let flags = emo8067.debug.panels.ALL_FLAGS
+    let total_rows = div_ceil_u64(flags.len(), emo8067.tui.app.FLAGS_COLUMNS)
+    let max_rows = sat_sub_u16(height, 1u16).to_u64()
+    let rows = if total_rows < max_rows { total_rows } else { max_rows }
+    let editing = app.debugger.ui.edit.clone()
+    let row: u64 = 0
+    while row < rows {
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            let column: u64 = 0
+            while column < emo8067.tui.app.FLAGS_COLUMNS {
+                let index = row * emo8067.tui.app.FLAGS_COLUMNS + column
+                if index < flags.len() {
+                    if column > 0u64 {
+                        v.span("  ")
+                    }
+                    let flag = flags[index]
+                    let value_text = match editing {
+                        .Some(.Flag { flag: edited, text }) => {
+                            if edited == flag { text.clone() } else if panels.registers.flag(flag) { "1" } else { "0" }
+                        }
+                        _ => if panels.registers.flag(flag) { "1" } else { "0" }
+                    }
+                    let cursor = index == app.debugger.ui.flag_cursor && app.focus == .Flags
+                    let name_style = if cursor { emo8067.tui.theme.accent() } else { emo8067.tui.theme.label() }
+                    let value_style = if cursor { emo8067.tui.theme.accent() } else { emo8067.tui.theme.value() }
+                    v.span(flag.name(), name_style.to_style())
+                    v.span(" ${value_text}", value_style.to_style())
+                }
+                column += 1u64
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// A vertical rule between two sections of the bottom band.
+priv fn vertical_rule(mut v: tui.View<emo8067.tui.app.Msg>, rows: u16) {
+    v.col(width: .fixed(1), height: .Fill, background: emo8067.tui.theme.surface_color()) {
+        mut v =>
+        let row: u16 = 0
+        while row < rows {
+            v.rich(width: .fixed(1), height: .fixed(1), foreground: emo8067.tui.theme.rule_color(), background: emo8067.tui.theme.surface_color()) {
+                mut v =>
+                v.span("│", emo8067.tui.theme.rule().to_style())
+            }
+            row += 1u16
+        }
+    }
+}
+
+/// The help overlay.
+priv fn help_section(mut v: tui.View<emo8067.tui.app.Msg>, app: emo8067.tui.app.App, width: u16, height: u16) {
+    let header_style = section_style(app.focus == .Disassembly)
+    v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        v.span("keys · the rest go to the guest", header_style.to_style())
+    }
+    let body_rows = sat_sub_u16(height, 1u16).to_u64()
+    let total = key_rows(width).to_u64()
+    let count = if total < body_rows { total } else { body_rows }
+    let row: u64 = 0
+    while row < count {
+        let line = key_line(width, row)
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            v.span(line, emo8067.tui.theme.value().to_style())
+        }
+        row += 1u64
+    }
+}
+
+/// The guest's screen: the text page or the graphics page.
+priv fn screen_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    view: emo8067.debug.panels.ScreenView,
+    width: u16,
+    height: u16,
+) {
+    match view.graphics {
+        .Some(graphics) => graphics_section(mut v, graphics, width, height)
+        .None => text_screen_section(mut v, view, width, height)
+    }
+}
+
+priv fn text_screen_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    view: emo8067.debug.panels.ScreenView,
+    width: u16,
+    height: u16,
+) {
+    let columns = if width.to_u64() < view.columns { width.to_u64() } else { view.columns }
+    let rows = if height.to_u64() < view.rows { height.to_u64() } else { view.rows }
+    let row: u64 = 0
+    while row < height.to_u64() {
+        if row >= rows {
+            blank_line(mut v, emo8067.tui.theme.canvas_color())
+        } else {
+            v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                let column: u64 = 0
+                while column < columns {
+                    let index = row * view.columns + column
+                    if index < view.cells.len() {
+                        let cell = view.cells[index]
+                        let glyph = std.text.from_scalar(cell.character.to_u32())
+                        let base = emo8067.tui.theme.guest(
+                            cell.foreground()
+                            cell.background()
+                            cell.blink()
+                        )
+                        let is_cursor = match view.cursor {
+                            .Some(cursor) => cursor.row == row && cursor.column == column
+                            .None => false
+                        }
+                        if is_cursor {
+                            v.span(glyph, with_attrs(base, ui.tokens.ATTR_UNDERLINE))
+                        } else {
+                            v.span(glyph, base.to_style())
+                        }
+                    }
+                    column += 1u64
+                }
+            }
+        }
+        row += 1u64
+    }
+}
+
+priv fn graphics_section(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    graphics: emo8067.debug.panels.Graphics,
+    width: u16,
+    height: u16,
+) {
+    let cols = width.to_u64()
+    let rows = height.to_u64()
+    if cols == 0u64 || rows == 0u64 {
+        return
+    }
+    let row: u64 = 0
+    while row < rows {
+        v.rich(width: .Fill, height: .fixed(1), foreground: emo8067.tui.theme.text_primary(), background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            let column: u64 = 0
+            while column < cols {
+                match block_colour(graphics, column, row, cols, rows) {
+                    .Some(colour) => {
+                        v.span(" ", tui.Style { foreground: colour, background: colour })
+                    }
+                    .None => {
+                        v.span(" ")
+                    }
+                }
+                column += 1u64
+            }
+        }
+        row += 1u64
+    }
+}
+
+/// The colour of the block of pixels the cell at the column and the row owns.
+pub fn block_colour(
+    graphics: emo8067.debug.panels.Graphics,
+    column: u64,
+    row: u64,
+    width: u64,
+    height: u64,
+) -> Option<ui.tokens.PackedColor> {
+    if width == 0u64 || height == 0u64 {
+        return .None
+    }
+    let left = column * graphics.width / width
+    let right = (column + 1u64) * graphics.width / width
+    let top = row * graphics.height / height
+    let bottom = (row + 1u64) * graphics.height / height
+    if left >= right || top >= bottom {
+        return .None
+    }
+    .Some(average_of(graphics, left, top, right, bottom))
+}
+
+/// The average colour of the block of pixels.
+pub fn average_of(
+    graphics: emo8067.debug.panels.Graphics,
+    left: u64,
+    top: u64,
+    right: u64,
+    bottom: u64,
+) -> ui.tokens.PackedColor {
+    let red = 0u64
+    let green = 0u64
+    let blue = 0u64
+    let count = 0u64
+    let y = top
+    while y < bottom {
+        let x = left
+        while x < right {
+            let index = graphics.pixels[y * graphics.width + x]
+            let (r, g, b) = emo8067.tui.theme.pixel(index)
+            red += r.to_u64()
+            green += g.to_u64()
+            blue += b.to_u64()
+            count += 1u64
+            x += 1u64
+        }
+        y += 1u64
+    }
+    if count == 0u64 {
+        return ui.tokens.PackedColor.rgb(0u8, 0u8, 0u8)
+    }
+    ui.tokens.PackedColor.rgb(
+        (red / count).to_u8()
+        (green / count).to_u8()
+        (blue / count).to_u8()
+    )
+}
+
+/// The bottom band: registers, memory and flags side by side.
+priv fn bottom_band(
+    mut v: tui.View<emo8067.tui.app.Msg>,
+    app: emo8067.tui.app.App,
+    panels: emo8067.debug.panels.Panels,
+    width: u16,
+    height: u16,
+) {
+    let shape = memory_shape_of(width)
+    v.row(width: .Fill, height: .fixed(height), background: emo8067.tui.theme.surface_color()) {
+        mut v =>
+        v.col(width: .fixed(REGISTERS_WIDTH), height: .Fill, background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            registers_section(mut v, app, panels, height)
+        }
+        vertical_rule(mut v, height)
+        v.col(width: .fixed(shape.width.to_u16()), height: .Fill, background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            memory_section(mut v, app, panels, height, shape)
+        }
+        vertical_rule(mut v, height)
+        v.col(width: .Fill, height: .Fill, background: emo8067.tui.theme.surface_color()) {
+            mut v =>
+            flags_section(mut v, app, panels, height)
+        }
+    }
+}
+
+/// Draw the whole screen.
+pub fn draw(app: emo8067.tui.app.App, mut v: tui.View<emo8067.tui.app.Msg>) {
+    let width = v.cols
+    let height = v.rows
+    let bottom_h = bottom_rows(height)
+    let main_h = sat_sub_u16(height, bottom_h + 5u16)
+    let listing_count = listing_rows_for(app, main_h)
+    let panels = app.debugger.panels_with(listing_count)
+    let help_too_tall = app.help && help_rows(width) > main_h
+    if help_too_tall {
+        v.col(width: .Fill, height: .Fill, background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            header_row(mut v, app)
+            help_section(mut v, app, width, sat_sub_u16(height, 1u16))
+        }
+        return
+    }
+    if app.screen_open && !app.help {
+        v.col(width: .Fill, height: .Fill, background: emo8067.tui.theme.canvas_color()) {
+            mut v =>
+            v.col(width: .Fill, height: .fixed(sat_sub_u16(height, 1u16)), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                screen_section(mut v, panels.screen, width, sat_sub_u16(height, 1u16))
+            }
+            status_row(mut v, app, width)
+        }
+        return
+    }
+    v.col(width: .Fill, height: .Fill, background: emo8067.tui.theme.canvas_color()) {
+        mut v =>
+        header_row(mut v, app)
+        rule_row(mut v, width)
+        if app.help {
+            v.col(width: .Fill, height: .fixed(main_h), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                help_section(mut v, app, width, main_h)
+            }
+        } else if app.console_open {
+            v.col(width: .Fill, height: .fixed(main_h), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                console_section(mut v, app, main_h)
+            }
+        } else if app.conditions_open {
+            v.col(width: .Fill, height: .fixed(main_h), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                conditions_section(mut v, app, main_h)
+            }
+        } else if app.stack_open {
+            v.col(width: .Fill, height: .fixed(main_h), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                stack_section(mut v, app, panels, main_h)
+            }
+        } else {
+            let strip = strip_of(app, main_h)
+            v.col(width: .Fill, height: .fixed(main_h), background: emo8067.tui.theme.canvas_color()) {
+                mut v =>
+                let disassembly_h = sat_sub_u16(main_h, strip.rows)
+                disassembly_section(mut v, app, panels, disassembly_h)
+                if strip.rows > 0u16 {
+                    let view = app.debugger.source_view(strip.lines.to_u64())
+                    source_section(mut v, view, width, strip.rows, strip)
+                }
+            }
+        }
+        rule_row(mut v, width)
+        bottom_band(mut v, app, panels, width, bottom_h)
+        rule_row(mut v, width)
+        status_row(mut v, app, width)
+    }
+}

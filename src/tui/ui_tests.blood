@@ -1,0 +1,885 @@
+namespace emo8067.tui.ui
+
+@derive(Eq, Show)
+priv enum UiLoad {
+    Bad { message: str }
+}
+
+priv fn ui_app_of(source: str, name: str) -> Result<emo8067.tui.app.App, UiLoad> needs { std.sys.Fs } {
+    let path = "/ui-${name}.asm"
+    let written: Result<(), UiLoad> = try {
+        std.sys.write_text(path, source)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(.Bad { message: "write failed" })
+    }
+    match written {
+        .Ok(_) => {}
+        .Err(error) => return .Err(error)
+    }
+    match emo8067.tui.app.App.new(.Some(path)) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn ui_press(mut app: emo8067.tui.app.App, code: u32) {
+    app.key(tui.KeyEvent { code: code, mods: 0u8 })
+}
+
+priv fn ui_type(mut app: emo8067.tui.app.App, text: str) {
+    let i: u64 = 0
+    while i < text.len() {
+        let byte = std.text.byte(text, i)
+        ui_press(mut app, byte.to_u32())
+        i += 1u64
+    }
+}
+
+priv fn ui_render(
+    app: emo8067.tui.app.App,
+    width: u16,
+    height: u16,
+) -> tui.TestApp<emo8067.tui.app.Msg> {
+    let harness = tui.TestApp.new<emo8067.tui.app.Msg>(width, height)
+    harness.draw { mut v => draw(app, mut v) }
+    harness
+}
+
+priv fn ui_row(g: terminal.Grid, row: u64) -> str {
+    let out = std.text.with_capacity(g.cols + 1u64)
+    let col = 0u64
+    while col < g.cols {
+        if terminal.cell_width(g, col, row) != 0u8 {
+            out.push(terminal.cell_text(g, col, row))
+        }
+        col += 1u64
+    }
+    out
+}
+
+priv fn ui_text(g: terminal.Grid) -> str {
+    let out = std.text.with_capacity((g.cols + 1u64) * g.rows)
+    let row = 0u64
+    while row < g.rows {
+        if row > 0u64 { out.push("\n") }
+        out.push(std.text.trim_end(ui_row(g, row)))
+        row += 1u64
+    }
+    out
+}
+
+priv fn ui_marked(g: terminal.Grid) -> str {
+    let out = ""
+    let row = 0u64
+    while row < g.rows {
+        let col = 0u64
+        while col < g.cols {
+            let style = terminal.cell_style(g, col, row)
+            if (style.attr.bits & ui.tokens.ATTR_REVERSE) != 0u16 {
+                out.push(terminal.cell_text(g, col, row))
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+    out
+}
+
+priv fn ui_place(g: terminal.Grid, text: str) -> Option<(u16, u16)> {
+    let row = 0u64
+    while row < g.rows {
+        let line = ui_row(g, row)
+        let found: Option<u64> = try {
+            .Some(std.text.find(line, text)?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        match found {
+            .Some(byte_at) => {
+                let prefix = line[..byte_at].clone()
+                return .Some((std.text.char_count(prefix).to_u16(), row.to_u16()))
+            }
+            .None => {}
+        }
+        row += 1u64
+    }
+    .None
+}
+
+priv fn ui_status(g: terminal.Grid) -> str {
+    std.text.trim(ui_row(g, g.rows - 1u64))
+}
+
+priv fn ui_color_is(color: terminal.Color, want: ui.tokens.PackedColor) -> bool {
+    terminal.pack_color(color) == want.raw()
+}
+
+const UI_HEADER_SOURCE: str = "org 100h\nmov ax, 1234h\nhlt\n"
+
+test "tui ui disassembly shows the program and the cursor" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "listing")?
+        let buffer = ui_render(app, 80u16, 20u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "disassembly")
+        assert std.text.contains(text, "ui-listing.asm")
+        assert std.text.contains(text, "MOV")
+        assert std.text.contains(text, "q quits")
+    }
+}
+
+test "tui ui registers and flags panels show the machine" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "registers")?
+        ui_press(mut app, terminal.KEY_F1 + 7u32)
+        let buffer = ui_render(app, 80u16, 20u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "registers")
+        assert std.text.contains(text, "AX 1234")
+        assert std.text.contains(text, "SP FFFE")
+        assert std.text.contains(text, "flags")
+        assert std.text.contains(text, "CF")
+    }
+}
+
+test "tui ui memory panel shows bytes and printable side" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "memory")?
+        ui_press(mut app, '3')
+        ui_press(mut app, 'g')
+        ui_type(mut app, "0100")
+        ui_press(mut app, terminal.KEY_ENTER)
+        let buffer = ui_render(app, 80u16, 20u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "0100 B8 34 12")
+        assert std.text.contains(text, "memory · 0000:0100")
+    }
+}
+
+test "tui ui header rules and status layout" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "layout")?
+        let buffer = ui_render(app, 80u16, 20u16)
+        let g = buffer.rt.grid
+        let row0 = ui_row(g, 0u64)
+        assert std.text.starts_with(row0, " emo8067  ui-layout.asm  ● RUNNING")
+        let row1 = ui_row(g, 1u64)
+        assert std.text.starts_with(row1, "────")
+        let status = ui_row(g, 19u64)
+        assert std.text.contains(status, "q quits · ? helps")
+        assert std.text.contains(status, "IP 0100 · STEP 0 · BREAK 0 · WATCH 0")
+        assert std.text.ends_with(std.text.trim_end(status), "WATCH 0")
+    }
+}
+
+test "tui ui stack pane marks the word the pointer is at" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\n#sp=0200#\nmov ax, 1234h\npush ax\nhlt\n", "stack")?
+        ui_press(mut app, '5')
+        ui_press(mut app, terminal.KEY_F1 + 7u32)
+        ui_press(mut app, terminal.KEY_F1 + 7u32)
+        let buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "stack · 0000:01FE")
+        assert std.text.contains(text, "01FE  1234")
+        assert ui_marked(buffer.rt.grid) == "1234"
+    }
+}
+
+test "tui ui source strip shows lines and mark" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nmov ax, 1234h\nmov bx, 5678h\nhlt\n", "source")?
+        let buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "source")
+        assert std.text.contains(text, "mov ax, 1234h")
+        assert std.text.contains(text, "mov bx, 5678h")
+        let rows_vec: Vec<str> = []
+        let r = 0u64
+        while r < 24u64 {
+            rows_vec.push(ui_row(buffer.rt.grid, r))
+            r += 1u64
+        }
+        let listing_row = 0u64
+        let source_row = 0u64
+        let i: u64 = 0
+        while i < rows_vec.len() {
+            if std.text.contains(rows_vec[i], "disassembly") { listing_row = i }
+            if std.text.contains(rows_vec[i], "source") { source_row = i }
+            i += 1u64
+        }
+        assert source_row > listing_row
+    }
+}
+
+test "tui ui conditions pane shows breakpoints and cursor" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "conditions")?
+        ui_press(mut app, terminal.KEY_F1 + 8u32)
+        ui_press(mut app, terminal.KEY_DOWN)
+        ui_press(mut app, terminal.KEY_F1 + 8u32)
+        ui_press(mut app, 'b')
+        let buffer = ui_render(app, 80u16, 20u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "conditions")
+        assert std.text.contains(text, "breakpoint")
+        assert std.text.contains(text, "no condition")
+        assert std.text.contains(ui_marked(buffer.rt.grid), "0000:0100")
+    }
+}
+
+test "tui ui console shows log and caret" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "console")?
+        ui_press(mut app, ':')
+        ui_type(mut app, "r AX")
+        ui_press(mut app, terminal.KEY_ENTER)
+        let buffer = ui_render(app, 80u16, 20u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "console")
+        assert std.text.contains(text, "AX 0000")
+        let line = ui_place(buffer.rt.grid, ": ")
+        match line {
+            .Some(pos) => {
+                let style = terminal.cell_style(buffer.rt.grid, (pos.0 + 2u16).to_u64(), pos.1.to_u64())
+                assert (style.attr.bits & ui.tokens.ATTR_REVERSE) != 0u16
+            }
+            .None => assert false
+        }
+    }
+}
+
+test "tui ui help overlay lists keys" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "help")?
+        ui_press(mut app, '?')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "keys · the rest go to the guest")
+        let i: u64 = 0
+        while i < KEYS.len() {
+            assert std.text.contains(text, KEYS[i])
+            i += 1u64
+        }
+    }
+}
+
+test "tui ui register can be edited in place" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "edit")?
+        ui_press(mut app, '2')
+        ui_press(mut app, 'e')
+        ui_type(mut app, "beefh")
+        ui_press(mut app, terminal.KEY_ENTER)
+        assert app.debugger.cpu.regs.word(.Ax) == 0xBEEF
+        assert app.debugger.ui.edit is .None
+    }
+}
+
+test "tui ui edit refusal and range leave the register alone" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "refuse")?
+        ui_press(mut app, '2')
+        ui_press(mut app, 'e')
+        ui_type(mut app, "zz")
+        ui_press(mut app, terminal.KEY_ENTER)
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        match app.debugger.status {
+            .Some(text) => assert std.text.contains(text, "bad expression")
+            .None => assert false
+        }
+        // clear edit with Esc before the next one
+        ui_press(mut app, terminal.KEY_ESCAPE)
+        ui_press(mut app, '2')
+        ui_press(mut app, 'e')
+        ui_type(mut app, "12345h")
+        ui_press(mut app, terminal.KEY_ENTER)
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        match app.debugger.status {
+            .Some(text) => assert std.text.contains(text, "out of range")
+            .None => assert false
+        }
+    }
+}
+
+test "tui ui focus and cursor keys move the panes" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "focus")?
+        assert app.focus == .Disassembly
+        ui_press(mut app, terminal.KEY_TAB)
+        assert app.focus == .Registers
+        ui_press(mut app, terminal.KEY_DOWN)
+        assert app.debugger.ui.register_cursor == 2
+        assert app.debugger.ui.cursor == 0
+        ui_press(mut app, terminal.KEY_TAB)
+        assert app.focus == .Memory
+        ui_press(mut app, terminal.KEY_RIGHT)
+        assert app.debugger.ui.memory_at == 1
+        ui_press(mut app, terminal.KEY_TAB)
+        assert app.focus == .Flags
+        ui_press(mut app, terminal.KEY_TAB)
+        assert app.focus == .Disassembly
+        ui_press(mut app, terminal.KEY_DOWN)
+        assert app.debugger.ui.cursor == 1
+    }
+}
+
+test "tui ui memory ascii side shows when there is room" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\ndb 'Hello'\nhlt\n", "memory-ascii")?
+        ui_press(mut app, '3')
+        ui_press(mut app, 'g')
+        ui_type(mut app, "0100")
+        ui_press(mut app, terminal.KEY_ENTER)
+        let buffer = ui_render(app, 120u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "0100 48 65 6C 6C 6F F4")
+        assert std.text.contains(text, "Hello.")
+    }
+}
+
+test "tui ui memory cursor byte is marked with focus and without" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "memory-cursor")?
+        ui_press(mut app, '3')
+        ui_press(mut app, 'g')
+        ui_type(mut app, "0100")
+        ui_press(mut app, terminal.KEY_ENTER)
+        ui_press(mut app, '1')
+        assert app.focus == .Disassembly
+        let unfocused = ui_render(app, 140u16, 40u16)
+        match ui_place(unfocused.rt.grid, "0100 B8 34 12") {
+            .Some(pos) => {
+                let style = terminal.cell_style(unfocused.rt.grid, (pos.0 + 5u16).to_u64(), pos.1.to_u64())
+                assert ui_color_is(style.fg, emo8067.tui.theme.text_muted())
+                assert terminal.cell_text(unfocused.rt.grid, (pos.0 + 5u16).to_u64(), pos.1.to_u64()) == "B"
+            }
+            .None => assert false
+        }
+        ui_press(mut app, '3')
+        let focused = ui_render(app, 140u16, 40u16)
+        match ui_place(focused.rt.grid, "0100 B8 34 12") {
+            .Some(pos) => {
+                let style = terminal.cell_style(focused.rt.grid, (pos.0 + 5u16).to_u64(), pos.1.to_u64())
+                assert ui_color_is(style.fg, emo8067.tui.theme.accent_color())
+            }
+            .None => assert false
+        }
+    }
+}
+
+test "tui ui source strip numbers marks and moves" {
+    provide { std.sys.MemFs } {
+        let source = "org 100h\nmov ax, 1234h\nmov bx, 5678h\nadd ax, bx\nsub cx, 1\nxor dx, dx\nhlt\n"
+        let app = ui_app_of(source, "source-mark")?
+        let buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "mov ax, 1234h")
+        assert std.text.contains(text, "mov bx, 5678h")
+        assert std.text.contains(text, "xor dx, dx")
+        assert !std.text.contains(text, "hlt")
+        assert std.text.contains(text, "3  mov bx, 5678h")
+        // exactly one marked line under the source header
+        let seen = 0u64
+        let source_at: Option<u64> = .None
+        // find source row index
+        let row = 0u64
+        while row < 24u64 {
+            let r = ui_row(buffer.rt.grid, row)
+            if std.text.starts_with(r, "source") && source_at is .None { source_at = .Some(row) }
+            row += 1u64
+        }
+        let start = source_at ?? 0u64
+        let j = start
+        while j < 24u64 {
+            if std.text.contains(ui_row(buffer.rt.grid, j), "▸") { seen += 1u64 }
+            j += 1u64
+        }
+        assert seen == 1u64
+        // step: the mark moves with the machine
+        let simple = ui_app_of("org 100h\nmov ax, 1234h\nhlt\n", "source-step")?
+        ui_press(mut simple, terminal.KEY_F1 + 7u32)
+        let stepped = ui_render(simple, 80u16, 24u16)
+        let srow = 0u64
+        let sstart = 0u64
+        while srow < 24u64 {
+            if std.text.starts_with(ui_row(stepped.rt.grid, srow), "source") { sstart = srow; break }
+            srow += 1u64
+        }
+        let mut_row = 0u64
+        let sr = sstart
+        while sr < 24u64 {
+            let row = ui_row(stepped.rt.grid, sr)
+            if std.text.contains(row, "▸") {
+                mut_row += 1u64
+                assert std.text.contains(row, "hlt")
+            }
+            sr += 1u64
+        }
+        assert mut_row == 1u64
+    }
+}
+
+test "tui ui source strip clips a row hard at the screen edge" {
+    provide { std.sys.MemFs } {
+        let source = "org 100h\nmov ax, 1234h ; a long comment that runs far past the column\nmov bx, 5678h ; another long comment that runs past the column\nadd ax, bx\nsub cx, 1\nxor dx, dx\nhlt\n"
+        let app = ui_app_of(source, "source-clip")?
+        let buffer = ui_render(app, 80u16, 24u16)
+        let found = false
+        let row = 0u64
+        while row < 24u64 {
+            let line = ui_row(buffer.rt.grid, row)
+            assert std.text.char_count(line) <= 80u64
+            if std.text.contains(line, "mov ax, 1234h") && std.text.char_count(line) == 80u64 {
+                found = true
+                assert !std.text.ends_with(line, "…")
+            }
+            row += 1u64
+        }
+        assert found
+    }
+}
+
+test "tui ui listing has no strip without a program and keeps band" {
+    provide { std.sys.MemFs } {
+        let app = match emo8067.tui.app.App.new(.None) {
+            .Ok(a) => a
+            .Err(_) => { assert false; return }
+        }
+        let buffer = ui_render(app, 80u16, 20u16)
+        let rows_out: Vec<str> = []
+        let r = 0u64
+        let listing = 0u64
+        let panels_row = 0u64
+        while r < 20u64 {
+            let line = ui_row(buffer.rt.grid, r)
+            rows_out.push(line)
+            if std.text.contains(rows_out[r], "disassembly") { listing = r }
+            if std.text.contains(rows_out[r], "registers") { panels_row = r }
+            r += 1u64
+        }
+        assert panels_row - listing == 7u64
+    }
+}
+
+test "tui ui listing keeps more than three instructions at eighty columns" {
+    provide { std.sys.MemFs } {
+        let source = "org 100h\nmov ax, 1234h\nmov bx, 5678h\nadd ax, bx\nsub cx, 1\nxor dx, dx\nhlt\n"
+        let app = ui_app_of(source, "polish-listing")?
+        let buffer = ui_render(app, 80u16, 24u16)
+        let listing = 0u64
+        let strip = 0u64
+        let r = 0u64
+        while r < 24u64 {
+            let row = ui_row(buffer.rt.grid, r)
+            if std.text.starts_with(row, "disassembly") { listing = r }
+            if std.text.starts_with(row, "source") { strip = r }
+            r += 1u64
+        }
+        assert strip > listing
+        let instructions = strip - listing - 1u64
+        assert instructions > 3u64
+    }
+}
+
+test "tui ui labels are dim values are not and focus header accent bold" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "design-labels")?
+        let buffer = ui_render(app, 140u16, 40u16)
+        let g = buffer.rt.grid
+        match ui_place(g, "AX 0000") {
+            .Some(pos) => {
+                let name = terminal.cell_style(g, pos.0.to_u64(), pos.1.to_u64())
+                assert ui_color_is(name.fg, emo8067.tui.theme.text_secondary())
+                let value = terminal.cell_style(g, (pos.0 + 3u16).to_u64(), pos.1.to_u64())
+                assert ui_color_is(value.fg, emo8067.tui.theme.text_primary())
+            }
+            .None => assert false
+        }
+        match ui_place(g, "disassembly") {
+            .Some(pos) => {
+                let header = terminal.cell_style(g, pos.0.to_u64(), pos.1.to_u64())
+                assert ui_color_is(header.fg, emo8067.tui.theme.accent_color())
+                assert (header.attr.bits & ui.tokens.ATTR_BOLD) != 0u16
+            }
+            .None => assert false
+        }
+        match ui_place(g, "registers") {
+            .Some(pos) => {
+                let header = terminal.cell_style(g, pos.0.to_u64(), pos.1.to_u64())
+                assert !ui_color_is(header.fg, emo8067.tui.theme.accent_color())
+            }
+            .None => assert false
+        }
+    }
+}
+
+test "tui ui markers rules and status right alignment" {
+    provide { std.sys.MemFs } {
+        let source = "org 100h\nmov ax, 1234h\nmov bx, 5678h\nhlt\n"
+        let app = ui_app_of(source, "design-markers")?
+        let buffer = ui_render(app, 140u16, 40u16)
+        let text = ui_text(buffer.rt.grid)
+        assert !std.text.contains(text, "┌")
+        assert !std.text.contains(text, "┐")
+        assert std.text.contains(text, "│")
+        assert std.text.contains(text, "─")
+        assert std.text.contains(text, "▸")
+        let status = ui_row(buffer.rt.grid, 39u64)
+        assert std.text.contains(status, "q quits")
+        assert std.text.contains(status, "IP 0100")
+        assert std.text.ends_with(std.text.trim_end(status), "WATCH 0")
+    }
+}
+
+test "tui ui halted header and breakpoint markers" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nhlt\n", "halted")?
+        ui_press(mut app, terminal.KEY_F1 + 7u32)
+        let buffer = ui_render(app, 140u16, 40u16)
+        let header = ui_row(buffer.rt.grid, 0u64)
+        assert std.text.contains(header, "○")
+        assert std.text.contains(header, "HALTED")
+        let marked = ui_app_of("org 100h\nmov ax, 1234h\nmov bx, 5678h\nhlt\n", "halted-marker")?
+        ui_press(mut marked, terminal.KEY_DOWN)
+        ui_press(mut marked, terminal.KEY_F1 + 8u32)
+        let buffer2 = ui_render(marked, 140u16, 40u16)
+        match ui_place(buffer2.rt.grid, "MOV BX, 05678h") {
+            .Some(pos) => {
+                let marker = terminal.cell_text(buffer2.rt.grid, 1u64, pos.1.to_u64())
+                assert marker == "◆"
+            }
+            .None => assert false
+        }
+    }
+}
+
+test "tui ui console caret and help overlay design" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "polish-console")?
+        ui_press(mut app, ':')
+        let buffer = ui_render(app, 80u16, 24u16)
+        match ui_place(buffer.rt.grid, ": ") {
+            .Some(pos) => {
+                let caret = terminal.cell_style(buffer.rt.grid, (pos.0 + 2u16).to_u64(), pos.1.to_u64())
+                assert (caret.attr.bits & ui.tokens.ATTR_REVERSE) != 0u16
+            }
+            .None => assert false
+        }
+        ui_press(mut app, terminal.KEY_ESCAPE)
+        ui_press(mut app, '?')
+        let help_buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(help_buffer.rt.grid)
+        assert std.text.contains(text, "keys · the rest go to the guest")
+        match ui_place(help_buffer.rt.grid, "keys") {
+            .Some(pos) => {
+                let header = terminal.cell_style(help_buffer.rt.grid, pos.0.to_u64(), pos.1.to_u64())
+                assert ui_color_is(header.fg, emo8067.tui.theme.accent_color())
+                assert (header.attr.bits & ui.tokens.ATTR_BOLD) != 0u16
+            }
+            .None => assert false
+        }
+        let r = 0u64
+        while r < 24u64 {
+            let row = ui_row(help_buffer.rt.grid, r)
+            assert !std.text.contains(row, "┌")
+            assert !std.text.contains(row, "│")
+            r += 1u64
+        }
+    }
+}
+
+test "tui ui help lists every key whole at widths and heights" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "help-fits")?
+        ui_press(mut app, '?')
+        let widths: [u16; 5] = [78u16, 80u16, 100u16, 140u16, 40u16]
+        let heights: [u16; 5] = [24u16, 24u16, 24u16, 24u16, 40u16]
+        let w: u64 = 0
+        while w < 5u64 {
+            let buffer = ui_render(app, widths[w], heights[w])
+            let text = ui_text(buffer.rt.grid)
+            let i: u64 = 0
+            while i < KEYS.len() {
+                assert std.text.contains(text, KEYS[i])
+                i += 1u64
+            }
+            w += 1u64
+        }
+    }
+}
+
+test "tui ui help falls back to one column at narrow width" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "help-narrow")?
+        ui_press(mut app, '?')
+        assert fits_two_columns(80u16)
+        assert !fits_two_columns(60u16)
+        let buffer = ui_render(app, 60u16, 24u16)
+        let r = 0u64
+        let found = false
+        while r < 24u64 {
+            let row = ui_row(buffer.rt.grid, r)
+            if std.text.contains(row, "F5   run to the next breakpoint") {
+                found = true
+                assert !std.text.contains(row, ":    the console")
+                assert std.text.ends_with(std.text.trim_end(row), "F5   run to the next breakpoint")
+            }
+            r += 1u64
+        }
+        assert found
+    }
+}
+
+test "tui ui blocked panel titles hidden in console stack and conditions" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "windows")?
+        ui_press(mut app, '5')
+        let text = ui_text(ui_render(app, 80u16, 20u16).rt.grid)
+        assert std.text.contains(text, "stack")
+        assert !std.text.contains(text, "disassembly")
+        ui_press(mut app, 'b')
+        let text2 = ui_text(ui_render(app, 80u16, 20u16).rt.grid)
+        assert std.text.contains(text2, "conditions")
+        assert !std.text.contains(text2, "stack")
+        ui_press(mut app, ':')
+        let text3 = ui_text(ui_render(app, 80u16, 20u16).rt.grid)
+        assert std.text.contains(text3, "console")
+        assert !std.text.contains(text3, "conditions")
+        ui_press(mut app, ':')
+        let text4 = ui_text(ui_render(app, 80u16, 20u16).rt.grid)
+        assert std.text.contains(text4, "disassembly")
+    }
+}
+
+test "tui ui editing prompts show in status and values in place" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of(UI_HEADER_SOURCE, "editing")?
+        ui_press(mut app, '2')
+        ui_press(mut app, 'e')
+        ui_type(mut app, "AB")
+        let buffer = ui_render(app, 80u16, 20u16)
+        assert ui_status(buffer.rt.grid) == "AX = AB"
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "AX AB")
+        ui_press(mut app, terminal.KEY_ESCAPE)
+        ui_press(mut app, '3')
+        ui_press(mut app, 'e')
+        ui_type(mut app, "12")
+        let buffer2 = ui_render(app, 80u16, 20u16)
+        assert ui_status(buffer2.rt.grid) == "0000:0000"
+        ui_press(mut app, terminal.KEY_ESCAPE)
+        ui_press(mut app, '3')
+        ui_press(mut app, 'g')
+        ui_type(mut app, "01")
+        let buffer3 = ui_render(app, 80u16, 20u16)
+        assert ui_status(buffer3.rt.grid) == "goto: 01"
+    }
+}
+
+const UI_PAGE: u16 = 0xB800
+
+const UI_GRAPHICS: u16 = 0xA000
+
+priv fn ui_cell(g: terminal.Grid, col: u16, row: u16) -> str {
+    terminal.cell_text(g, col.to_u64(), row.to_u64())
+}
+
+test "tui ui screen takeover shows guest page and hides panels" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nhlt\n", "takeover")?
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x48)
+        let before = ui_text(ui_render(app, 80u16, 24u16).rt.grid)
+        assert std.text.contains(before, "disassembly")
+        ui_press(mut app, 'x')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let text = ui_text(buffer.rt.grid)
+        assert std.text.contains(text, "H")
+        assert !std.text.contains(text, "disassembly")
+        assert !std.text.contains(text, "registers")
+        assert ui_cell(buffer.rt.grid, 0u16, 0u16) == "H"
+        assert ui_status(buffer.rt.grid) != ""
+        let status = ui_row(buffer.rt.grid, 23u64)
+        assert std.text.contains(status, "IP 0100")
+    }
+}
+
+test "tui ui screen attribute colours and blink" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nhlt\n", "attribute")?
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x41)
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0001, 0x14)
+        ui_press(mut app, 'x')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let style = terminal.cell_style(buffer.rt.grid, 0u64, 0u64)
+        assert ui_cell(buffer.rt.grid, 0u16, 0u16) == "A"
+        assert ui_color_is(style.fg, emo8067.tui.theme.vga(4u8))
+        assert ui_color_is(style.bg, emo8067.tui.theme.vga(1u8))
+        let blinking = ui_app_of("org 100h\nhlt\n", "blink")?
+        blinking.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x41)
+        blinking.debugger.cpu.mem.write_u8(UI_PAGE, 0x0001, 0x08)
+        ui_press(mut blinking, 'x')
+        let b2 = ui_render(blinking, 80u16, 24u16)
+        let st2 = terminal.cell_style(b2.rt.grid, 0u64, 0u64)
+        assert (st2.attr.bits & ui.tokens.ATTR_BLINK) != 0u16
+        let bright = ui_app_of("org 100h\nhlt\n", "bright")?
+        bright.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x41)
+        bright.debugger.cpu.mem.write_u8(UI_PAGE, 0x0001, 0x80)
+        ui_press(mut bright, 'x')
+        let b3 = ui_render(bright, 80u16, 24u16)
+        let st3 = terminal.cell_style(b3.rt.grid, 0u64, 0u64)
+        assert ui_color_is(st3.bg, emo8067.tui.theme.vga(8u8))
+    }
+}
+
+test "tui ui screen page corners cut and ground" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nhlt\n", "corners")?
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x41)
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x009E, 0x5A)
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x00A0, 0x42)
+        ui_press(mut app, 'x')
+        let full = ui_render(app, 80u16, 24u16)
+        assert ui_cell(full.rt.grid, 0u16, 0u16) == "A"
+        assert ui_cell(full.rt.grid, 79u16, 0u16) == "Z"
+        let wide = ui_render(app, 100u16, 24u16)
+        assert ui_cell(wide.rt.grid, 0u16, 1u16) == "B"
+        assert ui_cell(wide.rt.grid, 80u16, 0u16) == " "
+        let cut = ui_render(app, 40u16, 12u16)
+        assert ui_cell(cut.rt.grid, 0u16, 0u16) == "A"
+        assert ui_cell(cut.rt.grid, 39u16, 0u16) != "Z"
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0050, 0x43)
+        app.debugger.cpu.mem.write_u8(UI_PAGE, 0x0780, 0x44)
+        let cut2 = ui_render(app, 40u16, 12u16)
+        assert ui_cell(cut2.rt.grid, 0u16, 0u16) == "A"
+        assert ui_cell(cut2.rt.grid, 0u16, 1u16) != "C"
+        assert ui_cell(cut2.rt.grid, 0u16, 11u16) != "D"
+    }
+}
+
+test "tui ui takeover rows and page end" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nhlt\n", "takeover-rows")?
+        let row: u16 = 0
+        while row < 25u16 {
+            app.debugger.cpu.mem.write_u8(UI_PAGE, row * 160u16, 0x51)
+            row += 1u16
+        }
+        ui_press(mut app, 'x')
+        let sizes_w: [u16; 4] = [80u16, 100u16, 140u16, 40u16]
+        let sizes_h: [u16; 4] = [24u16, 30u16, 40u16, 12u16]
+        let i: u64 = 0
+        while i < 4u64 {
+            let buffer = ui_render(app, sizes_w[i], sizes_h[i])
+            let takeover_rows = sizes_h[i] - 1u16
+            let r: u16 = 0
+            while r < 25u16 && r < takeover_rows {
+                assert ui_cell(buffer.rt.grid, 0u16, r) == "Q"
+                r += 1u16
+            }
+            while r < takeover_rows {
+                assert ui_cell(buffer.rt.grid, 0u16, r) == " "
+                r += 1u16
+            }
+            let status = ui_row(buffer.rt.grid, (sizes_h[i] - 1u16).to_u64())
+            assert std.text.contains(status, "IP 0100")
+            i += 1u64
+        }
+        let tall = ui_render(app, 80u16, 40u16)
+        assert ui_cell(tall.rt.grid, 0u16, 24u16) == "Q"
+        let r2: u16 = 25
+        while r2 < 39u16 {
+            assert ui_cell(tall.rt.grid, 0u16, r2) == " "
+            r2 += 1u16
+        }
+    }
+}
+
+test "tui ui screen cursor underline and live page" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nmov ah, 2\nmov dh, 3\nmov dl, 7\nint 10h\nhlt\n", "cursor")?
+        let step: u64 = 0
+        while step < 5u64 {
+            ui_press(mut app, terminal.KEY_F1 + 7u32)
+            step += 1u64
+        }
+        ui_press(mut app, 'x')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let cursor = terminal.cell_style(buffer.rt.grid, 7u64, 3u64)
+        assert (cursor.attr.bits & ui.tokens.ATTR_UNDERLINE) != 0u16
+        let other = terminal.cell_style(buffer.rt.grid, 6u64, 3u64)
+        assert (other.attr.bits & ui.tokens.ATTR_UNDERLINE) == 0u16
+        let live = ui_app_of("org 100h\nhlt\n", "live")?
+        live.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x41)
+        ui_press(mut live, 'x')
+        assert ui_cell(ui_render(live, 80u16, 24u16).rt.grid, 0u16, 0u16) == "A"
+        live.debugger.cpu.mem.write_u8(UI_PAGE, 0x0000, 0x42)
+        assert ui_cell(ui_render(live, 80u16, 24u16).rt.grid, 0u16, 0u16) == "B"
+    }
+}
+
+test "tui ui screen follows the active video page" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nmov al, 2\nmov ah, 5\nint 10h\nmov ah, 9\nmov al, 5Ah\nmov bh, 2\nmov cx, 1\nint 10h\nhlt\n", "page")?
+        let step: u64 = 0
+        while step < 10u64 {
+            ui_press(mut app, terminal.KEY_F1 + 7u32)
+            step += 1u64
+        }
+        ui_press(mut app, 'x')
+        let text = ui_text(ui_render(app, 80u16, 24u16).rt.grid)
+        assert std.text.contains(text, "Z")
+    }
+}
+
+test "tui ui graphics page drawn scaled with average colour" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nmov ah, 0\nmov al, 13h\nint 10h\nhlt\n", "graphics")?
+        let step: u64 = 0
+        while step < 4u64 {
+            ui_press(mut app, terminal.KEY_F1 + 7u32)
+            step += 1u64
+        }
+        let block_width: u16 = 4
+        let block_height: u16 = 8
+        let y: u16 = 0
+        while y < block_height {
+            let x: u16 = 0
+            while x < block_width {
+                let colour = if x < 2u16 { 0x04u8 } else { 0x02u8 }
+                app.debugger.cpu.mem.write_u8(UI_GRAPHICS, y * 320u16 + x, colour)
+                x += 1u16
+            }
+            y += 1u16
+        }
+        ui_press(mut app, 'x')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let cell = terminal.cell_style(buffer.rt.grid, 0u64, 0u64)
+        assert ui_color_is(cell.bg, ui.tokens.PackedColor.rgb(85u8, 85u8, 0u8))
+        assert ui_color_is(cell.fg, ui.tokens.PackedColor.rgb(85u8, 85u8, 0u8))
+        assert ui_cell(buffer.rt.grid, 0u16, 0u16) == " "
+        let next = terminal.cell_style(buffer.rt.grid, 1u64, 0u64)
+        assert ui_color_is(next.bg, ui.tokens.PackedColor.rgb(0u8, 0u8, 0u8))
+    }
+}
+
+test "tui ui graphics whole framebuffer is drawn" {
+    provide { std.sys.MemFs } {
+        let app = ui_app_of("org 100h\nmov ah, 0\nmov al, 13h\nint 10h\nhlt\n", "graphics-bottom")?
+        let step: u64 = 0
+        while step < 4u64 {
+            ui_press(mut app, terminal.KEY_F1 + 7u32)
+            step += 1u64
+        }
+        let col: u16 = 0
+        while col < 320u16 {
+            app.debugger.cpu.mem.write_u8(UI_GRAPHICS, 199u16 * 320u16 + col, 15u8)
+            col += 1u16
+        }
+        ui_press(mut app, 'x')
+        let buffer = ui_render(app, 80u16, 24u16)
+        let bottom = terminal.cell_style(buffer.rt.grid, 0u64, 22u64)
+        assert bottom.bg != terminal.Color.Rgb { r: 0u8, g: 0u8, b: 0u8 }
+    }
+}

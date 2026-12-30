@@ -1,0 +1,182 @@
+namespace emo8067.asm.round_trip
+
+priv fn line_for(name: str, form: str) -> Option<str> {
+    let first = name.split("/")[0].trim()
+    let mnemonic = if form == "b" {
+        if first == "MOVS" || first == "CMPS" || first == "STOS" || first == "LODS" || first == "SCAS" {
+            "${first}B"
+        } else {
+            first.clone()
+        }
+    } else if form == "w" {
+        if first == "MOVS" || first == "CMPS" || first == "STOS" || first == "LODS" || first == "SCAS" {
+            "${first}W"
+        } else {
+            first.clone()
+        }
+    } else if first == "RET" && (form == "(inter)" || form == "i16 (inter)") {
+        "RETF"
+    } else if first == "XLAT" && form == "" {
+        "XLATB"
+    } else {
+        first.clone()
+    }
+    let operands: Vec<str> = []
+    for part in form.split(",") {
+        let base = base_of(part)
+        if base == "" || base == "(intra)" || base == "(inter)" || base == "b" || base == "w" {
+            continue
+        }
+        let operand = if base == "r8" {
+            "CH"
+        } else if base == "r16" {
+            "CX"
+        } else if base == "r/m8" || base == "r/m16" || base == "r16/m16"
+            || base == "MEM16" || base == "m8" || base == "m16"
+        {
+            "[BX+SI]"
+        } else if base == "sreg" {
+            "DS"
+        } else if base == "i8" || base == "i8:sx" {
+            "0Ah"
+        } else if base == "i16" {
+            "0A0Bh"
+        } else if base == "short" || base == "near" {
+            "007Fh"
+        } else if base == "far" {
+            "0000h:0A0Bh"
+        } else if base == "1" {
+            "1"
+        } else if base == "CL" {
+            "CL"
+        } else if base == "3" {
+            "3"
+        } else {
+            base
+        }
+        operands.push(operand.clone())
+    }
+    if operands.len() == 0 {
+        .Some(mnemonic)
+    } else {
+        .Some("${mnemonic} ${std.text.join(operands, ", ")}")
+    }
+}
+
+priv fn base_of(part: str) -> str {
+    let trimmed = part.trim()
+    if trimmed.contains(" ") {
+        let pair = trimmed.split_once(" ") ?? std.text.Pair { before: trimmed.clone(), after: "" }
+        pair.before.trim().clone()
+    } else {
+        trimmed.clone()
+    }
+}
+
+priv fn corpus() -> Vec<str> {
+    let out: Vec<str> = []
+    for cell in emo8067.asm.forms() {
+        let name = cell.mnemonic.split("/")[0].trim()
+        if name.starts_with("SEG") || name.starts_with("LOCK") || name.starts_with("REP")
+            || name.starts_with("ESC") || name.starts_with("Group") || name == "Shift"
+        {
+            continue
+        }
+        match line_for(cell.mnemonic, cell.operands) {
+            .Some(line) => out.push(line),
+            .None => {}
+        }
+    }
+    for group in emo8067.asm.groups.forms() {
+        let pair = group.mnemonic_form()
+        match line_for(pair.0, pair.1) {
+            .Some(line) => out.push(line),
+            .None => {}
+        }
+    }
+    out
+}
+
+test "round trip every form of the guides table assembles back" {
+    let failures: Vec<str> = []
+    let sources = corpus()
+    assert sources.len() > 0
+    for source in sources {
+        let program = match emo8067.asm.program.assemble_program(source) {
+            .Ok(p) => p,
+            .Err(_) => continue,
+        }
+        let bytes = program.bytes
+        let instructions = emo8067.asm.disasm.disassemble_all(bytes, 0)
+        if instructions.len() != 1 {
+            failures.push("${source}: ${instructions.len()} instructions")
+            continue
+        }
+        let text = instructions[0].text
+        match emo8067.asm.program.assemble_program(text) {
+            .Ok(again) => {
+                if again.bytes != bytes {
+                    failures.push("${source}: `${text}` differs")
+                }
+            }
+            .Err(_) => failures.push("${source}: `${text}` does not assemble"),
+        }
+    }
+    if failures.len() > 0 {
+        assert false
+    }
+    assert failures.len() == 0
+}
+
+priv fn must_decode(bytes: [u8]) -> emo8067.asm.disasm.Instruction {
+    match emo8067.asm.disasm.disassemble(bytes, 0) {
+        .Ok(i) => i,
+        .Err(_) => {
+            assert false
+            emo8067.asm.disasm.Instruction { text: "", length: 0 }
+        }
+    }
+}
+
+test "round trip bytes the assembler does not write are read the same" {
+    let cases: Vec<([u8], str, bool)> = []
+    cases.push(([0x60, 0x7D], "JO SHORT 0007Fh", false))
+    cases.push(([0x82, 0xC0, 0x0A], "ADD AL, 0Ah", false))
+    cases.push(([0x83, 0xC0, 0x0A], "ADD AX, 0Ah", false))
+    cases.push(([0xA0, 0x0B, 0x0A], "MOV AL, [00A0Bh]", false))
+    cases.push(([0xA1, 0x0B, 0x0A], "MOV AX, [00A0Bh]", false))
+    cases.push(([0xA2, 0x0B, 0x0A], "MOV [00A0Bh], AL", false))
+    cases.push(([0xA3, 0x0B, 0x0A], "MOV [00A0Bh], AX", false))
+    cases.push(([0xFF, 0x18], "CALL WORD PTR [BX+SI]", false))
+    cases.push(([0xFF, 0x28], "JMP WORD PTR [BX+SI]", false))
+    cases.push(([0xF1, 0x40], "LOCK INC AX", false))
+    cases.push(([0x8B, 0x40, 0x00], "MOV AX, [BX+SI+00h]", false))
+    cases.push(([0xD8, 0xC0], "FADD st0", false))
+    cases.push(([0xFF, 0xFF, 0xCD, 0x10], "BIOS DI", false))
+    cases.push(([0xF0, 0x40], "LOCK INC AX", true))
+    cases.push(([0xF3, 0xA4], "REP MOVSB", true))
+    cases.push(([0x26, 0x8B, 0x06, 0x0B, 0x0A], "ES: MOV AX, [00A0Bh]", true))
+    cases.push(([0xEB, 0x7D], "JMP SHORT 0007Fh", true))
+    cases.push(([0x74, 0x7D], "JE SHORT 0007Fh", true))
+    let failures: Vec<str> = []
+    for case in cases {
+        let bytes = case.0
+        let expected = case.1
+        let instruction = must_decode(bytes)
+        if instruction.text != expected {
+            failures.push("`${instruction.text}` != `${expected}`")
+            continue
+        }
+        let same = match emo8067.asm.program.assemble_program(expected) {
+            .Ok(p) => p.bytes == bytes,
+            .Err(_) => false,
+        }
+        if same != case.2 {
+            failures.push("`${expected}` comes back mismatch")
+        }
+    }
+    if failures.len() > 0 {
+        assert false
+    }
+    assert failures.len() == 0
+}

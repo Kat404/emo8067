@@ -1,0 +1,174 @@
+namespace emo8067.core
+
+priv fn machine(code: [u8]) -> Cpu {
+    let cpu = Cpu.new()
+    let _ = cpu.mem.load_at(0x10000, code)
+    cpu.regs.set_segment(Seg.Cs, 0x1000)
+    cpu.regs.set_segment(Seg.Ds, 0x1000)
+    cpu.regs.set_segment(Seg.Ss, 0x1000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu
+}
+
+priv fn run_step(mut cpu: Cpu) -> StepInfo {
+    match cpu.step() {
+        .Ok(info) => info,
+        .Err(_) => {
+            assert false
+            StepInfo { at: 0, opcode: 0, next_ip: 0 }
+        }
+    }
+}
+
+test "the journal restores registers flags and bytes" {
+    // MOV AX, 1234h ; MOV [0100], AX ; SUB AX, AX
+    let cpu = machine([0xB8, 0x34, 0x12, 0xA3, 0x00, 0x01, 0x2B, 0xC0])
+    cpu.enable_history()
+    let _ = run_step(mut cpu)
+    let _ = run_step(mut cpu)
+    assert cpu.mem.read_u8(0x1000, 0x0100) == 0x34
+    let _ = run_step(mut cpu)
+    assert cpu.regs.word(Reg16.Ax) == 0x0000
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.step_back()
+    assert cpu.regs.word(Reg16.Ax) == 0x1234
+    assert cpu.regs.ip == 0x0006
+    assert !cpu.regs.flags.get(ZF)
+    assert cpu.step_back()
+    assert cpu.mem.read_u8(0x1000, 0x0100) == 0x00
+    assert cpu.regs.ip == 0x0003
+    assert cpu.regs.word(Reg16.Ax) == 0x1234
+}
+
+test "the depth counts a call and a return" {
+    let cpu = machine([0xE8, 0x01, 0x00, 0x00, 0xC3])
+    assert cpu.call_depth == 0
+    let _ = run_step(mut cpu)
+    assert cpu.call_depth == 1
+    assert cpu.regs.ip == 0x0004
+    let _ = run_step(mut cpu)
+    assert cpu.call_depth == 0
+}
+
+test "a step back restores the depth of calls" {
+    let cpu = machine([0xE8, 0x01, 0x00, 0x00, 0xC3])
+    cpu.enable_history()
+    assert cpu.call_depth == 0
+    let _ = run_step(mut cpu)
+    assert cpu.call_depth == 1
+    assert cpu.step_back()
+    assert cpu.call_depth == 0
+    assert cpu.regs.ip == 0x0000
+}
+
+test "a step back with nothing to rewind changes nothing" {
+    let cpu = machine([0xB8, 0x34, 0x12])
+    let _ = run_step(mut cpu)
+    let ip = cpu.regs.ip
+    let ax = cpu.regs.word(Reg16.Ax)
+    assert !cpu.step_back()
+    assert cpu.regs.ip == ip
+    assert cpu.regs.word(Reg16.Ax) == ax
+}
+
+test "a journal that is off keeps nothing" {
+    let cpu = machine([0xB8, 0x34, 0x12])
+    let _ = run_step(mut cpu)
+    assert !cpu.history.is_enabled()
+    assert cpu.history.len() == 0
+    assert !cpu.step_back()
+}
+
+test "a step that writes more than the cap breaks the journal" {
+    // F3 AB  rep stosw
+    let cpu = machine([0xF3, 0xAB])
+    cpu.regs.set_word(Reg16.Cx, 0xFFFF)
+    cpu.regs.set_word(Reg16.Di, 0x0300)
+    cpu.enable_history()
+    let _ = run_step(mut cpu)
+    assert cpu.history.is_broken()
+    assert !cpu.step_back()
+    assert cpu.history.len() == 0
+}
+
+test "the journal keeps its total inside the bound" {
+    // B9 00 10  mov cx,1000h ; F3 AB rep stosw ; EB F9 jmp back to the mov
+    let cpu = machine([0xB9, 0x00, 0x10, 0xF3, 0xAB, 0xEB, 0xF9])
+    cpu.regs.set_word(Reg16.Di, 0x0300)
+    cpu.enable_history()
+    for _ in 0..40 {
+        let _ = run_step(mut cpu)
+    }
+    assert cpu.history.writes() <= MAXIMUM_WRITES
+    assert cpu.history.len() < 40
+}
+
+test "the oldest step goes off the journal when it is full" {
+    let cpu = machine([0xEB, 0xFE])
+    cpu.enable_history()
+    for _ in 0..=MAXIMUM_STEPS_BACK {
+        let _ = run_step(mut cpu)
+    }
+    assert cpu.history.len() == MAXIMUM_STEPS_BACK
+    for _ in 0..MAXIMUM_STEPS_BACK {
+        assert cpu.step_back()
+    }
+    assert !cpu.step_back()
+}
+
+test "a machine with the journal off keeps no write log" {
+    let cpu = machine([0xA3, 0x00, 0x01, 0xA3, 0x00, 0x02])
+    cpu.disable_history()
+    let _ = run_step(mut cpu)
+    assert cpu.mem.take_writes().len() == 0
+    cpu.enable_history()
+    let _ = run_step(mut cpu)
+    assert cpu.history.len() == 1
+    assert cpu.history.writes() == 2
+}
+
+test "the journal turns the write log on" {
+    let cpu = machine([0xA3, 0x00, 0x01])
+    let _ = run_step(mut cpu)
+    assert cpu.history.writes() == 0
+    cpu.enable_history()
+    let _ = run_step(mut cpu)
+    assert cpu.history.writes() == 1
+}
+
+test "the restore puts back the value a byte held first" {
+    let cpu = machine([0x90])
+    cpu.enable_history()
+    cpu.mem.write_u8(0x1000, 0x0300, 0x11)
+    cpu.mem.write_u8(0x1000, 0x0300, 0x22)
+    let writes = cpu.mem.take_writes()
+    cpu.mem.restore(writes)
+    assert cpu.mem.read_u8(0x1000, 0x0300) == 0x00
+    assert cpu.mem.last_write is .None
+}
+
+test "a step back over a call puts the stack back" {
+    let cpu = machine([0xE8, 0x01, 0x00, 0x00, 0xC3])
+    cpu.enable_history()
+    assert cpu.mem.read_u8(0x1000, 0x00FE) == 0x00
+    let _ = run_step(mut cpu)
+    assert cpu.mem.read_u8(0x1000, 0x00FE) == 0x03
+    assert cpu.step_back()
+    assert cpu.mem.read_u8(0x1000, 0x00FE) == 0x00
+}
+
+test "the depth stops at its bound" {
+    let cpu = machine([0xC3])
+    cpu.enable_history()
+    cpu.call_depth = std.i32.MIN
+    let _ = run_step(mut cpu)
+    assert cpu.call_depth == std.i32.MIN
+}
+
+test "the restore refuses an address outside the address space" {
+    let cpu = machine([0x90])
+    cpu.enable_history()
+    let writes = [(0x0010_0000u32, 0x55u8)]
+    cpu.mem.restore(writes)
+    assert cpu.mem.read_u8(0x1000, 0x0010) == 0x00
+}

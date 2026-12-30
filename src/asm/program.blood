@@ -1,0 +1,2466 @@
+namespace emo8067.asm.program
+
+/// What went wrong.
+@derive(Eq, Show)
+pub enum Error {
+    Empty
+    UnknownInstruction { name: str }
+    BadOperand { text: str }
+    UnknownName { name: str }
+    RecursiveMacro { message: str }
+    JumpOutOfRange { message: str }
+    NoConvergence { message: str }
+    Include { message: str }
+    BadInitialiser { name: str, message: str }
+    Directive { message: str }
+    Build { message: str }
+    AtLine { line: u64, error: Error }
+}
+
+/// A register the program asks to start in.
+@derive(Copy, Eq, Show)
+pub enum Register {
+    LoadSegment
+    LoadOffset
+    Al
+    Ah
+    Bl
+    Bh
+    Cl
+    Ch
+    Dl
+    Dh
+    Ds
+    Es
+    Si
+    Di
+    Bp
+    Cs
+    Ip
+    Ss
+    Sp
+}
+
+/// The register a source name names, if it names one.
+pub fn Register.from_name(name: str) -> Option<Register> {
+    let lower = std.text.ascii_lower_str(name.trim())
+    if lower == "load_segment" {
+        .Some(.LoadSegment)
+    } else if lower == "load_offset" {
+        .Some(.LoadOffset)
+    } else if lower == "al" {
+        .Some(.Al)
+    } else if lower == "ah" {
+        .Some(.Ah)
+    } else if lower == "bl" {
+        .Some(.Bl)
+    } else if lower == "bh" {
+        .Some(.Bh)
+    } else if lower == "cl" {
+        .Some(.Cl)
+    } else if lower == "ch" {
+        .Some(.Ch)
+    } else if lower == "dl" {
+        .Some(.Dl)
+    } else if lower == "dh" {
+        .Some(.Dh)
+    } else if lower == "ds" {
+        .Some(.Ds)
+    } else if lower == "es" {
+        .Some(.Es)
+    } else if lower == "si" {
+        .Some(.Si)
+    } else if lower == "di" {
+        .Some(.Di)
+    } else if lower == "bp" {
+        .Some(.Bp)
+    } else if lower == "cs" {
+        .Some(.Cs)
+    } else if lower == "ip" {
+        .Some(.Ip)
+    } else if lower == "ss" {
+        .Some(.Ss)
+    } else if lower == "sp" {
+        .Some(.Sp)
+    } else {
+        .None
+    }
+}
+
+/// The output type a build directive asks for.
+@derive(Copy, Eq, Show)
+pub enum Output {
+    Com
+    Bin
+    Boot
+    Exe
+}
+
+/// Where a `#mem=` entry writes.
+@derive(Copy, Eq, Show)
+pub enum MemoryTarget {
+    Physical(u32)
+    Logical { segment: u16, offset: u16 }
+}
+
+/// The physical address the machine's memory sees.
+pub fn MemoryTarget.physical(t: MemoryTarget) -> u32 {
+    match t {
+        .Physical(address) => address
+        .Logical { segment, offset } => {
+            (segment.to_u32() * 16u32 + offset.to_u32()) & 0x000F_FFFF
+        }
+    }
+}
+
+/// One `#mem=` entry: bytes written before the program starts.
+@derive(Eq, Show)
+pub struct MemoryWrite {
+    pub target: MemoryTarget
+    pub bytes: Vec<u8>
+}
+
+/// One line of the source, and where it landed.
+@derive(Eq, Show)
+pub struct SourceLine {
+    pub number: u64
+    pub address: u16
+    pub length: u64
+    pub text: str
+}
+
+/// A program, assembled.
+@derive(Eq, Show)
+pub struct Program {
+    pub origin: u16
+    pub bytes: Vec<u8>
+    pub names: Vec<(str, u16)>
+    pub initial: Vec<(Register, u16)>
+    pub output: Option<Output>
+    pub memory: Vec<MemoryWrite>
+    pub lines: Vec<SourceLine>
+}
+
+pub fn Program.empty() -> Program {
+    Program {
+        origin: 0
+        bytes: []
+        names: []
+        initial: []
+        output: .None
+        memory: []
+        lines: []
+    }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Empty => "the line has no instruction on it"
+        .UnknownInstruction { name } => "unknown instruction `${name}`"
+        .BadOperand { text } => "bad operand `${text}`"
+        .UnknownName { name } => "unknown name `${name}`"
+        .RecursiveMacro { message }
+        | .JumpOutOfRange { message }
+        | .NoConvergence { message }
+        | .Include { message }
+        | .Directive { message }
+        | .Build { message } => message.clone()
+        .BadInitialiser { name, message } => "`$name`: $message"
+        .AtLine { line, error } => "line $line: ${Error.text(error)}"
+    }
+}
+
+priv fn declared(initial: Vec<(Register, u16)>, register: Register) -> Option<u16> {
+    let found: Option<u16> = .None
+    let i = initial.len()
+    while i > 0 {
+        i -= 1u64
+        if initial[i].0 == register {
+            found = .Some(initial[i].1)
+            break
+        }
+    }
+    found
+}
+
+/// The `.binf` load-state file, if this program asks for one.
+pub fn Program.binf(p: Program) -> Option<str> {
+    let none_binf = match p.output {
+        .Some(.Com) | .Some(.Exe) => true
+        _ => false,
+    }
+    if none_binf {
+        return .None
+    }
+    if p.output is .None && p.initial.len() == 0 && p.memory.len() == 0 {
+        return .None
+    }
+    let boot = p.output == .Some(.Boot)
+    let default_segment: u16 = if boot { 0x0000 } else { 0x0100 }
+    let default_offset: u16 = if boot { 0x7C00 } else { 0x0000 }
+    let load_segment = match declared(p.initial, .LoadSegment) {
+        .Some(v) => v
+        .None => match declared(p.initial, .Cs) {
+            .Some(v) => v
+            .None => default_segment
+        }
+    }
+    let load_offset = match declared(p.initial, .LoadOffset) {
+        .Some(v) => v
+        .None => match declared(p.initial, .Ip) {
+            .Some(v) => v
+            .None => default_offset
+        }
+    }
+    let cs = declared(p.initial, .Cs) ?? load_segment
+    let ip = declared(p.initial, .Ip) ?? load_offset
+    let ss = declared(p.initial, .Ss) ?? load_segment
+    let ds = declared(p.initial, .Ds) ?? load_segment
+    let es = declared(p.initial, .Es) ?? ds
+    let sp = declared(p.initial, .Sp) ?? 0xFFFE
+    let si = declared(p.initial, .Si) ?? 0
+    let di = declared(p.initial, .Di) ?? 0
+    let bp = declared(p.initial, .Bp) ?? 0
+
+    let out = ""
+    out.push("${std.text.fmt_hex_u64_upper(load_segment.to_u64(), 4)}   ; load segment.\n")
+    out.push("${std.text.fmt_hex_u64_upper(load_offset.to_u64(), 4)}   ; load offset.\n")
+    let bytes = [
+        (Register.Al, "AL"),
+        (Register.Ah, "AH"),
+        (Register.Bl, "BL"),
+        (Register.Bh, "BH"),
+        (Register.Cl, "CL"),
+        (Register.Ch, "CH"),
+        (Register.Dl, "DL"),
+        (Register.Dh, "DH"),
+    ]
+    for pair in bytes {
+        let value = declared(p.initial, pair.0) ?? 0
+        out.push("${std.text.fmt_hex_u64_upper((value & 0xFF).to_u64(), 2)}     ;   ${pair.1}\n")
+    }
+    let words = [
+        (ds, "DS"),
+        (es, "ES"),
+        (si, "SI"),
+        (di, "DI"),
+        (bp, "BP"),
+        (cs, "CS"),
+        (ip, "IP"),
+        (ss, "SS"),
+        (sp, "SP"),
+    ]
+    for pair in words {
+        out.push("${std.text.fmt_hex_u64_upper(pair.0.to_u64(), 4)}   ; ${pair.1}\n")
+    }
+    if p.memory.len() > 0 {
+        out.push("\n")
+        let entries: Vec<str> = []
+        for write in p.memory {
+            let address = match write.target {
+                .Physical(address) => std.text.fmt_hex_u64_upper(address.to_u64(), 4)
+                .Logical { segment, offset } => {
+                    "${std.text.fmt_hex_u64_upper(segment.to_u64(), 4)}:${std.text.fmt_hex_u64_upper(offset.to_u64(), 4)}"
+                }
+            }
+            let data = ""
+            for b in write.bytes {
+                data.push(std.text.fmt_hex_u64_upper(b.to_u64(), 2))
+            }
+            entries.push("${address},${data}")
+        }
+        out.push("MEM=")
+        out.push(std.text.join(entries, "-"))
+        out.push("\n")
+    }
+    .Some(out)
+}
+
+struct Directives {
+    initial: Vec<(Register, u16)>
+    output: Option<Output>
+    memory: Vec<MemoryWrite>
+}
+
+fn new_directives() -> Directives {
+    Directives { initial: [], output: .None, memory: [] }
+}
+
+priv fn hash_body(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if !trimmed.starts_with("#") {
+        return .None
+    }
+    let rest = trimmed[1..]
+    let end = 0u64
+    let i = 0u64
+    let stopped = false
+    while i < rest.len() {
+        let b = rest.byte(i)
+        if b == '#' || b == ';' {
+            end = i
+            stopped = true
+            break
+        }
+        i += 1u64
+    }
+    if !stopped {
+        end = rest.len()
+    }
+    .Some(rest[..end].trim().clone())
+}
+
+priv fn word_register(name: str) -> Option<(Register, Register)> {
+    if name == "ax" {
+        .Some((.Al, .Ah))
+    } else if name == "bx" {
+        .Some((.Bl, .Bh))
+    } else if name == "cx" {
+        .Some((.Cl, .Ch))
+    } else if name == "dx" {
+        .Some((.Dl, .Dh))
+    } else {
+        .None
+    }
+}
+
+fn initialiser_value(text: str, name: str, number: u64) -> Result<u16, Error> {
+    let end = text.len()
+    if end > 0 && (text.ends_with("h") || text.ends_with("H")) {
+        end -= 1u64
+    }
+    let hex = text[..end]
+    let parsed = try {
+        std.num.parse_u64_radix(hex, 16u8)?
+    } catch {
+        _ => {
+            return .Err(Error.AtLine {
+                line: number
+                error: Error.BadInitialiser {
+                    name: name.clone()
+                    message: "cannot convert to 16 bit value: ${text}"
+                }
+            })
+        }
+    }
+    if parsed > 0xFFFF {
+        return .Err(Error.AtLine {
+            line: number
+            error: Error.BadInitialiser {
+                name: name.clone()
+                message: "cannot convert to 16 bit value: ${text}"
+            }
+        })
+    }
+    .Ok(parsed.to_u16())
+}
+
+fn directive_error(number: u64, message: str) -> Error {
+    Error.AtLine { line: number, error: Error.Directive { message: message.clone() } }
+}
+
+priv fn hex_digit(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn parse_hex_digits(text: str) -> Option<u32> {
+    if text.len() == 0 {
+        return .None
+    }
+    let i = 0u64
+    while i < text.len() {
+        if !hex_digit(text.byte(i)) {
+            return .None
+        }
+        i += 1u64
+    }
+    let parsed = try {
+        std.num.parse_u64_radix(text, 16u8)?
+    } catch {
+        std.Malformed { .. } => return .None
+        std.Overflow {} => return .None
+    }
+    if parsed > 0xFFFF_FFFF {
+        return .None
+    }
+    .Some(parsed.to_u32())
+}
+
+priv fn parse_memory_target(text: str) -> Option<MemoryTarget> {
+    let trimmed = text.trim()
+    let pair: Option<std.text.Pair> = try {
+        Option.Some(trimmed.split_once(":")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    match pair {
+        .Some(p) => {
+            let segment = match parse_hex_digits(p.before.trim()) {
+                .Some(v) => v
+                .None => return .None,
+            }
+            let offset = match parse_hex_digits(p.after.trim()) {
+                .Some(v) => v
+                .None => return .None,
+            }
+            if segment > 0xFFFF || offset > 0xFFFF {
+                return .None
+            }
+            .Some(MemoryTarget.Logical { segment: segment.to_u16(), offset: offset.to_u16() })
+        }
+        .None => {
+            let address = match parse_hex_digits(trimmed) {
+                .Some(v) => v
+                .None => return .None,
+            }
+            if address > 0x000F_FFFF {
+                return .None
+            }
+            .Some(MemoryTarget.Physical(address))
+        }
+    }
+}
+
+fn parse_memory(value: str, number: u64) -> Result<Vec<MemoryWrite>, Error> {
+    let out: Vec<MemoryWrite> = []
+    for piece in value.split("-") {
+        let entry = piece.trim()
+        let pair: Option<std.text.Pair> = try {
+            Option.Some(entry.split_once(",")?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        let parts = match pair {
+            .Some(p) => p
+            .None => return .Err(directive_error(number, "wrong record for MEM=...: ${entry}")),
+        }
+        let target = match parse_memory_target(parts.before) {
+            .Some(t) => t
+            .None => return .Err(directive_error(number, "wrong record for MEM=...: ${entry}")),
+        }
+        let clean = std.bytes.Bytes.with_capacity(parts.after.len())
+        let bytes_text = parts.after
+        let k = 0u64
+        while k < bytes_text.len() {
+            let b = bytes_text.byte(k)
+            if !(b == ' ' || b == '\t' || b == '\r' || b == '\n') {
+                clean.push_byte(b)
+            }
+            k += 1u64
+        }
+        let len = clean.len()
+        if len == 0 || len % 2 != 0 {
+            return .Err(directive_error(number, "wrong record for MEM=...: ${entry}"))
+        }
+        let valid = true
+        let j = 0u64
+        while j < len {
+            if !hex_digit(clean.byte(j)) {
+                valid = false
+                break
+            }
+            j += 1u64
+        }
+        if !valid {
+            return .Err(directive_error(number, "wrong record for MEM=...: ${entry}"))
+        }
+        let parsed: Vec<u8> = []
+        let p = 0u64
+        while p < len {
+            let hi = hex_value(clean.byte(p))
+            let lo = hex_value(clean.byte(p + 1u64))
+            parsed.push((hi * 16 + lo).to_u8())
+            p += 2u64
+        }
+        out.push(MemoryWrite { target: target, bytes: parsed })
+    }
+    if out.len() == 0 {
+        return .Err(directive_error(number, "wrong record for MEM=...: ${value}"))
+    }
+    .Ok(out)
+}
+
+priv fn hex_value(b: u8) -> u32 {
+    if b >= '0' && b <= '9' {
+        (b - '0').to_u32()
+    } else if b >= 'a' && b <= 'f' {
+        (b - 'a').to_u32() + 10u32
+    } else {
+        (b - 'A').to_u32() + 10u32
+    }
+}
+
+/// Read every `#directive` line of the source.
+pub fn directives_of(lines: Vec<(u64, str)>) -> Result<Directives, Error> {
+    let out = new_directives()
+    for pair in lines {
+        let number = pair.0
+        let raw = pair.1
+        let body = match hash_body(raw) {
+            .Some(b) => b
+            .None => continue,
+        }
+        let eq: Option<std.text.Pair> = try {
+            Option.Some(body.split_once("=")?)
+        } catch {
+            std.NotFound { .. } => .None
+        }
+        let name: str = ""
+        let value: Option<str> = .None
+        match eq {
+            .Some(p) => {
+                name = std.text.ascii_lower_str(p.before.trim())
+                value = .Some(p.after.trim().clone())
+            }
+            .None => {
+                name = std.text.ascii_lower_str(body.trim())
+                value = .None
+            }
+        }
+        let unknown = direct_error(number, "wrong assembler directive: ${body.trim()}")
+        if name == "make_bin" && value is .None {
+            set_output(mut out, .Bin)
+        } else if name == "make_com" && value is .None {
+            set_output(mut out, .Com)
+        } else if name == "make_boot" && value is .None {
+            set_output(mut out, .Boot)
+        } else if name == "make_exe" && value is .None {
+            set_output(mut out, .Exe)
+        } else if (name == "fasm" || name == "masm") && value is .None {
+        } else if name == "start" && value is .Some(_) {
+            match value {
+                .Some(v) => if v.is_empty() { return .Err(unknown) },
+                .None => {}
+            }
+        } else if name == "mem" && value is .Some(_) {
+            match value {
+                .Some(memory) => {
+                    let parsed = parse_memory(memory, number)?
+                    for item in move parsed {
+                        out.memory.push(move item)
+                    }
+                }
+                .None => {}
+            }
+        } else if value is .Some(_) {
+            let text = match value {
+                .Some(v) => v
+                .None => "",
+            }
+            if text.is_empty() {
+                return .Err(unknown)
+            }
+            let register = Register.from_name(name)
+            match register {
+                .Some(reg) => {
+                    let parsed = initialiser_value(text, name, number)?
+                    out.initial.push((reg, parsed))
+                }
+                .None => {
+                    match word_register(name) {
+                        .Some(pair) => {
+                            let parsed = initialiser_value(text, name, number)?
+                            out.initial.push((pair.0, (parsed & 0x00FF)))
+                            out.initial.push((pair.1, parsed >> 8u16))
+                        }
+                        .None => return .Err(unknown),
+                    }
+                }
+            }
+        } else {
+            return .Err(unknown)
+        }
+    }
+    .Ok(out)
+}
+
+fn direct_error(number: u64, message: str) -> Error {
+    directive_error(number, message)
+}
+
+priv fn set_output(mut d: Directives, output: Output) {
+    if d.output is .None {
+        d.output = .Some(output)
+    }
+}
+
+/// The output type guards the reference aborts on.
+pub fn validate_build(p: Program, segments: Vec<str>) -> Result<(), Error> {
+    let message = match p.output {
+        .Some(.Com) => {
+            if p.origin != 0x0100 {
+                "COM file not built, aborted - ORG 100h not found!"
+            } else {
+                let stack = false
+                for name in segments {
+                    if name == "stack" {
+                        stack = true
+                    }
+                }
+                if stack {
+                    "Cannot generate a COM file. Remove the stack segment."
+                } else {
+                    return .Ok(())
+                }
+            }
+        }
+        .Some(.Boot) => {
+            if p.origin != 0x7C00 {
+                "boot record file not built, aborted - \"org 7c00h\" not found!"
+            } else {
+                return .Ok(())
+            }
+        }
+        .Some(.Exe) => {
+            if p.origin == 0x0100 {
+                "EXE file not built, aborted - ORG 100h found!"
+            } else {
+                return .Ok(())
+            }
+        }
+        _ => return .Ok(()),
+    }
+    .Err(Error.Build { message: message.clone() })
+}
+
+/// What a line does to the program.
+priv enum Effect {
+    Nothing
+    Label(str)
+    Constant
+    Origin(u16)
+    End
+    Bytes(str, Vec<u8>)
+    Instruction(str, Vec<str>, u16, u64)
+}
+
+/// A line of the program, as the assembler reads it.
+priv struct Source {
+    number: u64
+    parsed: emo8067.asm.line.Line
+    text: str
+}
+
+/// How many times the program is walked before the names are believed.
+priv const MAX_PASSES: u64 = 8
+
+/// How many includes deep the splicing goes before it gives up.
+priv const MAX_INCLUDE_DEPTH: u64 = 16
+
+priv fn is_space_byte(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+/// Split a line at its first whitespace, if it has one.
+priv fn first_word_split(text: str) -> Option<(str, str)> {
+    let i = 0u64
+    while i < text.len() {
+        if is_space_byte(text.byte(i)) {
+            return .Some((text[..i].clone(), text[i + 1u64..].clone()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Remove every trailing carriage return.
+priv fn strip_cr(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1u64) == '\r' {
+        end -= 1u64
+    }
+    text[..end].clone()
+}
+
+/// Remove every trailing colon from a name.
+priv fn strip_colons_end(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1u64) == ':' {
+        end -= 1u64
+    }
+    text[..end].clone()
+}
+
+/// Copy a line, so a caller can return it unchanged.
+priv fn copy_line(l: emo8067.asm.line.Line) -> emo8067.asm.line.Line {
+    emo8067.asm.line.Line {
+        prefixes: l.prefixes.clone()
+        label: l.label.clone()
+        mnemonic: l.mnemonic.clone()
+        operands: l.operands.clone()
+        qualifier: l.qualifier.clone()
+    }
+}
+
+/// Assemble a program.
+pub fn assemble_program(source: str) -> Result<Program, Error> {
+    let macros = emo8067.asm.macros.read(source)
+    let known = known_names(macros)
+    let stripped = emo8067.asm.macros.strip(source)
+    let source_lines: Vec<(u64, str)> = []
+    for pair in stripped {
+        if !pair.1.trim().is_empty() {
+            source_lines.push((pair.0, pair.1.clone()))
+        }
+    }
+    let source_lines = expand_macros(source_lines, macros)?
+    let directives = directives_of(source_lines)?
+    let labelled: Vec<(u64, str, str)> = []
+    for pair in source_lines {
+        let code = label_first(pair.1, known)
+        if !code.trim().is_empty() {
+            labelled.push((pair.0, code, pair.1.clone()))
+        }
+    }
+    let lines: Vec<Source> = []
+    for item in labelled {
+        match emo8067.asm.line.parse(item.1) {
+            .Ok(parsed) => {
+                lines.push(Source {
+                    number: item.0
+                    parsed: parsed
+                    text: item.2.trim_end()
+                })
+            }
+            .Err(_) => {}
+        }
+    }
+    let segments = segments_of(lines)
+    let constants: Vec<(str, Vec<i64>)> = []
+    let empty_names: Vec<(str, u16)> = []
+    for source_line in lines {
+        match equ(source_line.parsed, constants, empty_names, 0u16) {
+            .Some(pair) => constants.push(pair)
+            .None => {}
+        }
+    }
+    let names: Vec<(str, u16)> = []
+    let origin = 0u16
+    let settled = false
+    let pass = 0u64
+    while pass < MAX_PASSES {
+        let counted = count(lines, mut constants, segments, names)?
+        settled = counted.names == names
+        names = counted.names
+        origin = counted.origin
+        if settled {
+            break
+        }
+        pass += 1u64
+    }
+    if !settled {
+        return .Err(Error.NoConvergence {
+            message: "the program's addresses did not settle after ${MAX_PASSES} passes"
+        })
+    }
+    let initial_writes = directives.initial
+    let output_kind = directives.output
+    let memory_writes = directives.memory
+    let program = Program {
+        origin: origin
+        bytes: []
+        names: names.clone()
+        initial: initial_writes
+        output: output_kind
+        memory: memory_writes
+        lines: []
+    }
+    let address = origin
+    for source_line in lines {
+        let number = source_line.number
+        let outcome = effect(
+            source_line.parsed,
+            mut constants,
+            segments,
+            names,
+            address,
+            true,
+        )
+        let item = match outcome {
+            .Ok(v) => v
+            .Err(error) => return .Err(Error.AtLine { line: number, error: error })
+        }
+        match item {
+            .Nothing | .Label(_) | .Constant | .Origin(_) => {}
+            .End => break
+            .Bytes(_label, bytes) => {
+                program.lines.push(SourceLine {
+                    number: number
+                    address: address
+                    length: bytes.len()
+                    text: source_line.text.clone()
+                })
+                for b in bytes {
+                    program.bytes.push(b)
+                }
+                address = address.wrapping_add(bytes.len().to_u16())
+            }
+            .Instruction(_label, texts, at, size) => {
+                let bytes = match assemble_instruction(
+                    source_line.parsed,
+                    texts,
+                    constants,
+                    segments,
+                    names,
+                    at,
+                ) {
+                    .Ok(v) => v
+                    .Err(error) => return .Err(error)
+                }
+                program.lines.push(SourceLine {
+                    number: number
+                    address: at
+                    length: bytes.len()
+                    text: source_line.text.clone()
+                })
+                for b in bytes {
+                    program.bytes.push(b)
+                }
+                address = at.wrapping_add(size.to_u16())
+            }
+        }
+    }
+    validate_build(program, segments)?
+    .Ok(program)
+}
+
+/// The source of a file, with its includes spliced in.
+///
+/// The service signature is `needs { std.sys.Fs }` and paths are plain
+/// `str`: the reference API takes host `Path`/`PathBuf`, which Blood does
+/// not spell in this in-memory assembler. Reads are lossy UTF-8, matching
+/// the reference.
+pub fn splice_includes(path: str, include_dirs: Vec<str>) -> Result<str, Error> needs { std.sys.Fs } {
+    let outcome: Result<str, Error> = try {
+        let bytes = std.sys.Fs.read(path)?
+        .Ok(std.text.from_utf8_lossy(bytes))
+    } catch {
+        std.sys.IoError { .. } => .Err(Error.Include { message: "file not found: ${path}" })
+    }
+    let text = match outcome {
+        .Ok(v) => v
+        .Err(error) => return .Err(error)
+    }
+    let directory = std.path.parent(path) ?? "."
+    splice_text(text, directory, include_dirs, 0u64)
+}
+
+/// Assemble a file, with the includes it names.
+pub fn assemble_file(path: str, include_dirs: Vec<str>) -> Result<Program, Error> needs { std.sys.Fs } {
+    let text = splice_includes(path, include_dirs)?
+    assemble_program(text)
+}
+
+/// The source with the includes spliced in.
+priv fn splice_text(
+    text: str,
+    directory: str,
+    include_dirs: Vec<str>,
+    depth: u64,
+) -> Result<str, Error> needs { std.sys.Fs } {
+    if depth > MAX_INCLUDE_DEPTH {
+        return .Err(Error.Include { message: "recursive include file?" })
+    }
+    let out = ""
+    for line in text.lines() {
+        let name = include_name(line)
+        if name is .None {
+            out.push(line)
+            out.push("\n")
+            continue
+        }
+        let requested = match name {
+            .Some(v) => v
+            .None => ""
+        }
+        let found = find_include(requested, directory, include_dirs)
+        let located = match found {
+            .Some(v) => v
+            .None => return .Err(Error.Include { message: "file not found: ${requested}" })
+        }
+        let loaded: Result<str, Error> = try {
+            let bytes = std.sys.Fs.read(located)?
+            .Ok(std.text.from_utf8_lossy(bytes))
+        } catch {
+            std.sys.IoError { .. } => .Err(Error.Include { message: "file not found: ${requested}" })
+        }
+        let included = match loaded {
+            .Ok(v) => v
+            .Err(error) => return .Err(error)
+        }
+        let nested_dir = std.path.parent(located) ?? directory
+        let nested = splice_text(included, nested_dir, include_dirs, depth + 1u64)?
+        out.push(nested)
+    }
+    .Ok(out)
+}
+
+/// The name of the file an include line names.
+priv fn include_name(line: str) -> Option<str> {
+    let trimmed = line.trim()
+    let split = first_word_split(trimmed)
+    let pair = match split {
+        .Some(v) => v
+        .None => return .None
+    }
+    if !std.text.eq_ignore_ascii_case(pair.0, "INCLUDE") {
+        return .None
+    }
+    let rest = pair.1.trim()
+    if rest.is_empty() {
+        return .None
+    }
+    let quote = rest.byte(0)
+    if quote != '"' && quote != '\'' {
+        return .None
+    }
+    let body = rest[1..]
+    let end = 0u64
+    let found = false
+    while end < body.len() {
+        if body.byte(end) == quote {
+            found = true
+            break
+        }
+        end += 1u64
+    }
+    if !found {
+        return .None
+    }
+    .Some(body[..end].clone())
+}
+
+/// The file an include names: the source's directory first, then the include
+/// directories, in order.
+priv fn find_include(name: str, directory: str, include_dirs: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let candidates: Vec<str> = []
+    candidates.push(std.path.join(directory, name))
+    for dir in include_dirs {
+        candidates.push(std.path.join(dir, name))
+    }
+    for candidate in candidates {
+        let present: bool = try {
+            std.sys.Fs.exists(candidate)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if present {
+            return .Some(candidate.clone())
+        }
+    }
+    .None
+}
+
+/// What one walk of the program found.
+priv struct Counted {
+    names: Vec<(str, u16)>
+    origin: u16
+}
+
+/// Walk the program once, to count the addresses.
+priv fn count(
+    lines: Vec<Source>,
+    mut constants: Vec<(str, Vec<i64>)>,
+    segments: Vec<str>,
+    known: Vec<(str, u16)>,
+) -> Result<Counted, Error> {
+    let origin = 0u16
+    let address = 0u16
+    let names: Vec<(str, u16)> = []
+    for source in lines {
+        let number = source.number
+        let outcome = effect(source.parsed, mut constants, segments, known, address, false)
+        let item = match outcome {
+            .Ok(v) => v
+            .Err(error) => return .Err(Error.AtLine { line: number, error: error })
+        }
+        match item {
+            .Nothing => {}
+            .Label(name) => names.push((name, address))
+            .Constant => {}
+            .Origin(start) => {
+                origin = start
+                address = start
+            }
+            .End => break
+            .Bytes(label, bytes) => {
+                if !label.is_empty() {
+                    names.push((label, address))
+                }
+                address = address.wrapping_add(bytes.len().to_u16())
+            }
+            .Instruction(label, _texts, at, size) => {
+                if !label.is_empty() {
+                    names.push((label, at))
+                }
+                address = at.wrapping_add(size.to_u16())
+            }
+        }
+    }
+    .Ok(Counted { names: names, origin: origin })
+}
+
+/// The names a line may begin with and still be an instruction.
+priv fn known_names(macros: Vec<emo8067.asm.macros.Macro>) -> Vec<str> {
+    let names: Vec<str> = []
+    for cell in emo8067.asm.forms() {
+        for part in cell.mnemonic.split("/") {
+            names.push(part.trim())
+        }
+    }
+    let aliases = [
+        "JZ", "JNZ", "JNAE", "JNB", "JAE", "JC", "JNC", "JNBE", "JA", "JNA", "JBE", "JNG", "JLE",
+        "JNGE", "JL", "JGE", "JNL", "JG", "JNLE", "JPE", "JPO", "LOOPNZ", "LOOPZ",
+    ]
+    for name in aliases {
+        names.push(name.clone())
+    }
+    let string_ops = [
+        "MOVSB", "MOVSW", "CMPSB", "CMPSW", "STOSB", "STOSW", "LODSB", "LODSW", "SCASB", "SCASW",
+        "XLATB",
+    ]
+    for name in string_ops {
+        names.push(name.clone())
+    }
+    let stack_all = ["PUSHA", "POPA"]
+    for name in stack_all {
+        names.push(name.clone())
+    }
+    let prefixes = [
+        "REPE", "REPZ", "REPNE", "REPNZ", "REP", "LOCK", "CS", "DS", "ES", "SS",
+    ]
+    for name in prefixes {
+        names.push(name.clone())
+    }
+    let sections = [".DATA", ".CODE", ".STACK", ".MODEL", ".EXIT"]
+    for name in sections {
+        names.push(name.clone())
+    }
+    for group in emo8067.asm.groups.forms() {
+        for name in group.names() {
+            names.push(name.clone())
+        }
+    }
+    for name in emo8067.asm.directives.NAMES {
+        names.push(name.clone())
+    }
+    for mac in macros {
+        names.push(mac.name.clone())
+    }
+    names
+}
+
+/// Give a leading name a colon, when the name is a label and not an
+/// instruction.
+priv fn label_first(raw: str, known: Vec<str>) -> str {
+    let clean = strip_cr(raw)
+    let trimmed = clean.trim_start()
+    if trimmed.starts_with("#") || trimmed.starts_with(";") {
+        return ""
+    }
+    let split = first_word_split(trimmed)
+    let pair = match split {
+        .Some(v) => v
+        .None => return clean.clone()
+    }
+    let first = pair.0
+    let rest = pair.1
+    let name = strip_colons_end(first)
+    if name.is_empty() || rest.trim().is_empty() {
+        return clean.clone()
+    }
+    if first.contains(":") {
+        return clean.clone()
+    }
+    let is_known = for item in known {
+        if std.text.eq_ignore_ascii_case(item, name) {
+            break true
+        }
+    } else {
+        false
+    }
+    if is_known {
+        return clean.clone()
+    }
+    "${name}:${rest}"
+}
+
+/// The next number an expansion is given, so two expansions of the same
+/// macro land on different labels.
+priv fn next_id(mut counter: u64) -> u64 {
+    let id = counter
+    counter += 1u64
+    id
+}
+
+/// Replace every call to a macro with its body.
+priv fn expand_macros(
+    lines: Vec<(u64, str)>,
+    macros: Vec<emo8067.asm.macros.Macro>,
+) -> Result<Vec<(u64, str)>, Error> {
+    let counter = 0u64
+    expand_at(lines, macros, 0u64, mut counter)
+}
+
+/// The same, one pass deeper.
+priv fn expand_at(
+    lines: Vec<(u64, str)>,
+    macros: Vec<emo8067.asm.macros.Macro>,
+    depth: u64,
+    mut counter: u64,
+) -> Result<Vec<(u64, str)>, Error> {
+    if depth > emo8067.asm.macros.MAX_DEPTH {
+        return .Err(Error.RecursiveMacro {
+            message: "recursive MACRO definition is over ${emo8067.asm.macros.MAX_DEPTH}"
+        })
+    }
+    let out: Vec<(u64, str)> = []
+    for pair in lines {
+        let number = pair.0
+        let raw = pair.1.clone()
+        let parsed = match emo8067.asm.line.parse(raw) {
+            .Ok(v) => v
+            .Err(_) => {
+                out.push((number, raw.clone()))
+                continue
+            }
+        }
+        let found_index: Option<u64> = .None
+        let i = 0u64
+        while i < macros.len() {
+            if std.text.eq_ignore_ascii_case(macros[i].name, parsed.mnemonic) {
+                found_index = .Some(i)
+                break
+            }
+            i += 1u64
+        }
+        match found_index {
+            .Some(at) => {
+                let id = next_id(mut counter)
+                let expanded = emo8067.asm.macros.expand(macros[at], parsed.operands, id)
+                let body: Vec<(u64, str)> = []
+                for line in move expanded {
+                    body.push((number, line))
+                }
+                let nested = expand_at(body, macros, depth + 1u64, mut counter)?
+                for item in move nested {
+                    out.push(item)
+                }
+            }
+            .None => out.push((number, raw)),
+        }
+    }
+    .Ok(out)
+}
+
+/// The segments the source declares.
+priv fn segments_of(lines: Vec<Source>) -> Vec<str> {
+    let segments: Vec<str> = []
+    for source in lines {
+        let raw = source.parsed.mnemonic.clone()
+        let start = 0u64
+        while start < raw.len() && raw.byte(start) == '.' {
+            start += 1u64
+        }
+        let kept = raw[start..].clone()
+        let mnemonic = std.text.ascii_upper_str(kept)
+        if emo8067.asm.directives.is_segment(mnemonic) {
+            segments.push(std.text.ascii_lower_str(mnemonic))
+        }
+        if mnemonic == "SEGMENT" {
+            match source.parsed.label {
+                .Some(label) => segments.push(std.text.ascii_lower_str(label))
+                .None => {}
+            }
+        }
+    }
+    segments
+}
+
+/// What a line does, with the names and the constants the program has.
+priv fn effect(
+    parsed: emo8067.asm.line.Line,
+    mut constants: Vec<(str, Vec<i64>)>,
+    segments: Vec<str>,
+    names: Vec<(str, u16)>,
+    address: u16,
+    strict: bool,
+) -> Result<Effect, Error> {
+    let swapped = swap_if_directive(parsed)
+    let label_present = match swapped.label {
+        .Some(_) => true
+        .None => false
+    }
+    let label = match swapped.label {
+        .Some(name) => name.clone()
+        .None => ""
+    }
+    let assigned = equ(swapped, constants, names, address)
+    if assigned is .Some(pair) {
+        let name = pair.0.clone()
+        let values = pair.1.clone()
+        constants.retain { item => !std.text.eq_ignore_ascii_case(item.0, name) }
+        constants.push((name, values))
+        return .Ok(Effect.Constant)
+    }
+    if swapped.mnemonic == "=" || std.text.eq_ignore_ascii_case(swapped.mnemonic, "EQU") {
+        return .Ok(Effect.Nothing)
+    }
+    let folded = fold_directive(swapped.operands, constants, names, address)
+    match emo8067.asm.directives.parse(swapped.mnemonic, folded) {
+        .Some(directive) => {
+            return .Ok(match directive {
+                .Org(origin) => Effect.Origin(origin)
+                .Db(values) => Effect.Bytes(label.clone(), bytes_of(values, 1u64))
+                .Dw(values) => Effect.Bytes(label.clone(), bytes_of(values, 2u64))
+                .Dd(values) => Effect.Bytes(label.clone(), bytes_of(values, 4u64))
+                .Equ(_, _) => Effect.Constant
+                .Label(name) => Effect.Label(name)
+                .End => Effect.End
+                .Ignored => {
+                    if label_present {
+                        Effect.Label(label.clone())
+                    } else {
+                        Effect.Nothing
+                    }
+                }
+            })
+        }
+        .None => {}
+    }
+    if swapped.mnemonic.is_empty() {
+        return .Ok(if label_present {
+            Effect.Label(label.clone())
+        } else {
+            Effect.Nothing
+        })
+    }
+    let pusha = push_all(swapped.mnemonic)
+    if pusha is .Some(pushed) {
+        let all: Vec<u8> = []
+        for b in swapped.prefix_bytes() {
+            all.push(b)
+        }
+        for b in pushed {
+            all.push(b)
+        }
+        return .Ok(Effect.Bytes(label.clone(), all))
+    }
+    let jump = is_jump(swapped.mnemonic)
+    let texts = swapped.operands.clone()
+    let context = Context {
+        texts: texts.clone()
+        mnemonic: swapped.mnemonic.clone()
+        qualifier: swapped.qualifier.clone()
+        constants: constants.clone()
+        segments: segments.clone()
+        names: names.clone()
+        address: address
+        jump: jump
+        strict: strict
+    }
+    let operands = match operands_of(context) {
+        .Ok(v) => v
+        .Err(error) => return .Err(error)
+    }
+    let prefixes = emo8067.asm.assemble.prefixes_of(swapped, operands)
+    let opcode = address.wrapping_add(prefixes.len().to_u16())
+    let resolved: Vec<emo8067.asm.operands.Operand> = []
+    if strict {
+        for op in move operands {
+            resolved.push(op)
+        }
+    } else {
+        for op in move operands {
+            match op {
+                .Name(_) => resolved.push(emo8067.asm.operands.Operand.Relative(address.to_i64()))
+                other => resolved.push(other)
+            }
+        }
+    }
+    if jump {
+        match replacement(swapped.mnemonic, resolved, opcode) {
+            .Ok(maybe) => {
+                if maybe is .Some(bytes) {
+                    let size = prefixes.len() + bytes.len()
+                    let all: Vec<u8> = []
+                    for b in prefixes {
+                        all.push(b)
+                    }
+                    for b in bytes {
+                        all.push(b)
+                    }
+                    return .Ok(Effect.Instruction(label.clone(), texts, address, size))
+                }
+            }
+            .Err(error) => return .Err(error)
+        }
+    }
+    match emo8067.asm.assemble.assemble_parts_at(swapped, resolved, address, strict) {
+        .Ok(bytes) => {
+            let size = bytes.len()
+            .Ok(Effect.Instruction(label.clone(), texts, address, size))
+        }
+        .Err(error) => {
+            if strict {
+                return .Err(bad(swapped, error))
+            }
+            .Ok(Effect.Nothing)
+        }
+    }
+}
+
+/// Assemble one instruction, with the names the program has.
+priv fn assemble_instruction(
+    parsed: emo8067.asm.line.Line,
+    texts: Vec<str>,
+    constants: Vec<(str, Vec<i64>)>,
+    segments: Vec<str>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Result<Vec<u8>, Error> {
+    let prefixes = parsed.prefix_bytes()
+    let opcode = address.wrapping_add(prefixes.len().to_u16())
+    let jump = is_jump(parsed.mnemonic)
+    let context = Context {
+        texts: texts.clone()
+        mnemonic: parsed.mnemonic.clone()
+        qualifier: parsed.qualifier.clone()
+        constants: constants.clone()
+        segments: segments.clone()
+        names: names.clone()
+        address: address
+        jump: jump
+        strict: true
+    }
+    let operands = match operands_of(context) {
+        .Ok(v) => v
+        .Err(error) => return .Err(error)
+    }
+    if jump {
+        match replacement(parsed.mnemonic, operands, opcode) {
+            .Ok(maybe) => {
+                if maybe is .Some(bytes) {
+                    let all: Vec<u8> = []
+                    for b in prefixes {
+                        all.push(b)
+                    }
+                    for b in bytes {
+                        all.push(b)
+                    }
+                    return .Ok(all)
+                }
+            }
+            .Err(error) => return .Err(error)
+        }
+    }
+    match emo8067.asm.assemble.assemble_parts(parsed, operands, address) {
+        .Ok(bytes) => .Ok(bytes)
+        .Err(error) => .Err(bad(parsed, error))
+    }
+}
+
+/// The operands of a line, with the program's own names and constants in
+/// them.
+priv struct Context {
+    texts: Vec<str>
+    mnemonic: str
+    qualifier: Option<str>
+    constants: Vec<(str, Vec<i64>)>
+    segments: Vec<str>
+    names: Vec<(str, u16)>
+    address: u16
+    jump: bool
+    strict: bool
+}
+
+priv fn operands_of(context: Context) -> Result<Vec<emo8067.asm.operands.Operand>, Error> {
+    let byte = std.text.eq_ignore_ascii_case(context.mnemonic, "MOV")
+        && context.texts.len() > 0
+        && is_byte_register(context.texts[0].trim())
+    let out: Vec<emo8067.asm.operands.Operand> = []
+    let index = 0u64
+    while index < context.texts.len() {
+        let text = context.texts[index].clone()
+        let resolved = match resolve(
+            text,
+            index,
+            context.mnemonic,
+            context.qualifier,
+            context.constants,
+            context.segments,
+            context.names,
+            context.address,
+            context.jump,
+            byte,
+            context.strict,
+        ) {
+            .Ok(v) => v
+            .Err(error) => return .Err(error)
+        }
+        out.push(resolved)
+        index += 1u64
+    }
+    if std.text.eq_ignore_ascii_case(context.mnemonic, "XCHG") && out.len() == 2 {
+        if out[0] is .Memory(_) && out[1] is .Register(_) {
+            out.swap(0u64, 1u64)
+        }
+    }
+    .Ok(out)
+}
+
+/// One operand, as the source wrote it.
+priv fn resolve(
+    text: str,
+    index: u64,
+    mnemonic: str,
+    qualifier: Option<str>,
+    constants: Vec<(str, Vec<i64>)>,
+    segments: Vec<str>,
+    names: Vec<(str, u16)>,
+    address: u16,
+    jump: bool,
+    byte: bool,
+    strict: bool,
+) -> Result<emo8067.asm.operands.Operand, Error> {
+    let base = text.trim()
+    let end = base.len()
+    while end > 0 && base.byte(end - 1u64) == ':' {
+        end -= 1u64
+    }
+    let trimmed = base[..end].trim()
+    let sized = take_size(trimmed)
+    let width = sized.1
+    let trimmed = sized.0
+    let expr_value = expression(trimmed, constants, names, address)
+    if expr_value is .Some(value) {
+        if std.text.eq_ignore_ascii_case(mnemonic, "LEA") {
+            return .Ok(emo8067.asm.operands.Operand.Memory(emo8067.asm.operands.Memory {
+                label: .None
+                segment: .None
+                base: .None
+                index: .None
+                displacement: .Some(value)
+                width: .None
+            }))
+        }
+        return .Ok(emo8067.asm.operands.Operand.Immediate(value))
+    }
+    let offset_rest = strip_keyword(trimmed, "OFFSET")
+    if offset_rest is .Some(rest) {
+        match address_of(rest, constants, segments, names, address) {
+            .Some(value) => return .Ok(emo8067.asm.operands.Operand.Immediate(value))
+            .None => return unknown(rest, strict)
+        }
+    }
+    let seg_rest = strip_keyword(trimmed, "SEG")
+    if seg_rest is .Some(rest) {
+        match address_of(rest, constants, segments, names, address) {
+            .Some(_) => return .Ok(emo8067.asm.operands.Operand.Immediate(0))
+            .None => return unknown(rest, strict)
+        }
+    }
+    let constant_value = constant(trimmed, constants)
+    if constant_value is .Some(value) {
+        return .Ok(emo8067.asm.operands.Operand.Immediate(value))
+    }
+    let register_ish = is_register(trimmed)
+        || trimmed.contains("[")
+        || std.text.ascii_upper_str(trimmed).contains("PTR")
+        || emo8067.asm.assemble.has_segment(trimmed)
+    if register_ish {
+        let operand = match emo8067.asm.assemble.operand(trimmed) {
+            .Ok(v) => v
+            .Err(_) => return .Err(Error.BadOperand { text: trimmed.clone() })
+        }
+        let shaped = match operand {
+            .Memory(memory) => {
+                if memory.width is .None {
+                    memory.width = width
+                }
+                let label_result: Option<str> = memory.label.clone()
+                if label_result is .Some(label) {
+                    let found: Option<u16> = .None
+                    for pair in names {
+                        if std.text.eq_ignore_ascii_case(pair.0, label) {
+                            found = .Some(pair.1)
+                            break
+                        }
+                    }
+                    let disp = match memory.displacement {
+                        .Some(v) => v
+                        .None => 0i64
+                    }
+                    match found {
+                        .Some(at) => {
+                            memory.displacement = .Some(at.to_i64() + disp)
+                            memory.label = .None
+                        }
+                        .None => {
+                            if strict {
+                                return .Err(Error.UnknownName { name: label.clone() })
+                            }
+                            memory.displacement = .Some(disp)
+                            memory.label = .None
+                        }
+                    }
+                }
+                emo8067.asm.operands.Operand.Memory(memory)
+            }
+            other => other
+        }
+        return .Ok(shaped)
+    }
+    match emo8067.asm.parse(trimmed) {
+        .Ok(value) => return .Ok(emo8067.asm.operands.Operand.Immediate(value))
+        .Err(_) => {}
+    }
+    if is_segment_name(trimmed, segments) {
+        return .Ok(emo8067.asm.operands.Operand.Immediate(0))
+    }
+    let colon: Option<std.text.Pair> = try {
+        .Some(trimmed.split_once(":")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    match colon {
+        .Some(pair) => {
+            let seg_parse = emo8067.asm.parse(pair.before.trim())
+            let off_parse = emo8067.asm.parse(pair.after.trim())
+            match (seg_parse, off_parse) {
+                (.Ok(seg), .Ok(off)) => return .Ok(emo8067.asm.operands.Operand.Far(off.to_u16(), seg.to_u16()))
+                _ => {}
+            }
+        }
+        .None => {}
+    }
+    let known_name: Option<i64> = .None
+    for pair in names {
+        if std.text.eq_ignore_ascii_case(pair.0, trimmed) {
+            known_name = .Some(pair.1.to_i64())
+            break
+        }
+    }
+    match known_name {
+        .Some(at) => .Ok(shape(at, index, mnemonic, qualifier, jump, byte))
+        .None => {
+            if strict {
+                return .Err(Error.UnknownName { name: trimmed.clone() })
+            }
+            if jump {
+                return .Ok(emo8067.asm.operands.Operand.Name(trimmed.clone()))
+            }
+            .Ok(shape(0i64, index, mnemonic, qualifier, jump, byte))
+        }
+    }
+}
+
+/// The operand a name becomes.
+priv fn shape(
+    at: i64,
+    index: u64,
+    mnemonic: str,
+    qualifier: Option<str>,
+    jump: bool,
+    byte: bool,
+) -> emo8067.asm.operands.Operand {
+    let far = match qualifier {
+        .Some(q) => std.text.eq_ignore_ascii_case(q, "FAR")
+        .None => false
+    }
+    let takes_address = index == 0
+        || std.text.eq_ignore_ascii_case(mnemonic, "LEA")
+        || far
+        || (byte && index > 0)
+    if jump && !far {
+        return emo8067.asm.operands.Operand.Relative(at)
+    }
+    if takes_address {
+        return emo8067.asm.operands.Operand.Memory(emo8067.asm.operands.Memory {
+            label: .None
+            segment: .None
+            base: .None
+            index: .None
+            displacement: .Some(at)
+            width: .None
+        })
+    }
+    emo8067.asm.operands.Operand.Immediate(at)
+}
+
+/// The address of a name, as a value.
+priv fn address_of(
+    text: str,
+    constants: Vec<(str, Vec<i64>)>,
+    segments: Vec<str>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Option<i64> {
+    let trimmed = text.trim()
+    let constant_value = constant(trimmed, constants)
+    if constant_value is .Some(value) {
+        return .Some(value)
+    }
+    if is_segment_name(trimmed, segments) {
+        return .Some(0)
+    }
+    for pair in names {
+        if std.text.eq_ignore_ascii_case(pair.0, trimmed) {
+            return .Some(pair.1.to_i64())
+        }
+    }
+    match emo8067.asm.parse(trimmed) {
+        .Ok(value) => return .Some(value)
+        .Err(_) => {}
+    }
+    if trimmed.contains("[") {
+        match emo8067.asm.assemble.operand(trimmed) {
+            .Ok(operand) => {
+                match operand {
+                    .Memory(memory) => {
+                        let label_opt = memory.label.clone()
+                        let base = match label_opt {
+                            .Some(label) => {
+                                let found: Option<i64> = .None
+                                for pair in names {
+                                    if std.text.eq_ignore_ascii_case(pair.0, label) {
+                                        found = .Some(pair.1.to_i64())
+                                        break
+                                    }
+                                }
+                                match found {
+                                    .Some(v) => v
+                                    .None => return .None
+                                }
+                            }
+                            .None => 0i64
+                        }
+                        let disp = match memory.displacement {
+                            .Some(v) => v
+                            .None => 0i64
+                        }
+                        return .Some(base + disp)
+                    }
+                    _ => {}
+                }
+            }
+            .Err(_) => {}
+        }
+    }
+    let _ = address
+    .None
+}
+
+/// The size the source wrote in front of its operand: `w. week`.
+priv fn take_size(text: str) -> (str, Option<emo8067.asm.modrm.Width>) {
+    let trimmed = text.trim_start()
+    let upper = std.text.ascii_upper_str(trimmed)
+    if upper.starts_with("B.") {
+        return (trimmed[2..].trim_start(), .Some(emo8067.asm.modrm.Width.Byte))
+    }
+    if upper.starts_with("W.") {
+        return (trimmed[2..].trim_start(), .Some(emo8067.asm.modrm.Width.Word))
+    }
+    (text.clone(), .None)
+}
+
+/// A name the program does not know yet.
+priv fn unknown(name: str, strict: bool) -> Result<emo8067.asm.operands.Operand, Error> {
+    if strict {
+        return .Err(Error.UnknownName { name: name.trim().clone() })
+    }
+    .Ok(emo8067.asm.operands.Operand.Immediate(0))
+}
+
+/// The value of a constant the program declared.
+priv fn constant(text: str, constants: Vec<(str, Vec<i64>)>) -> Option<i64> {
+    let trimmed = text.trim()
+    for pair in constants {
+        if std.text.eq_ignore_ascii_case(pair.0, trimmed) {
+            if pair.1.len() > 0 {
+                return .Some(pair.1[0])
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+/// Whether a name is a segment the program declares.
+priv fn is_segment_name(text: str, segments: Vec<str>) -> bool {
+    let trimmed = text.trim()
+    if trimmed.starts_with("@") {
+        return true
+    }
+    for segment in segments {
+        if std.text.eq_ignore_ascii_case(segment, trimmed) {
+            return true
+        }
+    }
+    false
+}
+
+/// The word the source wrote before a name: `offset msg`, `seg msg`.
+priv fn strip_keyword(text: str, keyword: str) -> Option<str> {
+    let split = first_word_split(text)
+    let pair = match split {
+        .Some(v) => v
+        .None => return .None
+    }
+    if !std.text.eq_ignore_ascii_case(pair.0, keyword) {
+        return .None
+    }
+    let rest = pair.1.trim()
+    if rest.is_empty() {
+        return .None
+    }
+    .Some(rest)
+}
+
+/// Whether a word names an eight-bit register.
+priv fn is_byte_register(text: str) -> bool {
+    let upper = std.text.ascii_upper_str(text)
+    upper == "AL" || upper == "CL" || upper == "DL" || upper == "BL"
+        || upper == "AH" || upper == "CH" || upper == "DH" || upper == "BH"
+}
+
+/// Whether a word names a register.
+priv fn is_register(text: str) -> bool {
+    let upper = std.text.ascii_upper_str(text.trim())
+    upper == "AL" || upper == "CL" || upper == "DL" || upper == "BL"
+        || upper == "AH" || upper == "CH" || upper == "DH" || upper == "BH"
+        || upper == "AX" || upper == "CX" || upper == "DX" || upper == "BX"
+        || upper == "SP" || upper == "BP" || upper == "SI" || upper == "DI"
+        || upper == "CS" || upper == "DS" || upper == "ES" || upper == "SS"
+        || upper == "IP"
+}
+
+/// The error the assembler gave, in the program's own words.
+priv fn bad(parsed: emo8067.asm.line.Line, error: emo8067.asm.assemble.Error) -> Error {
+    match error {
+        .UnknownInstruction { name } => Error.UnknownInstruction { name: name.clone() }
+        .Type { message } => Error.BadOperand { text: message.clone() }
+        .OutOfRange { message } => Error.JumpOutOfRange { message: message.clone() }
+        _ => Error.BadOperand { text: std.text.join(parsed.operands, ", ") }
+    }
+}
+
+/// Put a directive back where it belongs.
+priv fn swap_if_directive(parsed: emo8067.asm.line.Line) -> emo8067.asm.line.Line {
+    if parsed.operands.len() == 0 {
+        return copy_line(parsed)
+    }
+    let trimmed = parsed.operands[0].trim()
+    let split = first_word_split(trimmed)
+    let word = ""
+    let rest = ""
+    match split {
+        .Some(pair) => {
+            word = pair.0.trim()
+            rest = pair.1.trim()
+        }
+        .None => {
+            word = trimmed.clone()
+        }
+    }
+    let directive_word = std.text.eq_ignore_ascii_case(word, "EQU")
+        || std.text.eq_ignore_ascii_case(word, "DB")
+        || std.text.eq_ignore_ascii_case(word, "DW")
+        || std.text.eq_ignore_ascii_case(word, "DD")
+        || std.text.eq_ignore_ascii_case(word, "ORG")
+        || std.text.eq_ignore_ascii_case(word, "PROC")
+        || std.text.eq_ignore_ascii_case(word, "ENDP")
+    if !directive_word {
+        return copy_line(parsed)
+    }
+    let operands: Vec<str> = []
+    if !rest.is_empty() {
+        operands.push(rest)
+    }
+    let i = 1u64
+    while i < parsed.operands.len() {
+        operands.push(parsed.operands[i].clone())
+        i += 1u64
+    }
+    let label: Option<str> = if std.text.eq_ignore_ascii_case(word, "PROC") && parsed.label is .None {
+        .Some(strip_colons_end(parsed.mnemonic))
+    } else {
+        parsed.label.clone()
+    }
+    emo8067.asm.line.Line {
+        prefixes: parsed.prefixes.clone()
+        label: label
+        mnemonic: word.clone()
+        operands: operands
+        qualifier: parsed.qualifier.clone()
+    }
+}
+
+/// Put a name and its value back together: `SIZE EQU 10`.
+priv fn equ(
+    parsed: emo8067.asm.line.Line,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Option<(str, Vec<i64>)> {
+    if parsed.operands.len() > 0 {
+        let first = parsed.operands[0].trim()
+        let upper = std.text.ascii_upper_str(first)
+        if upper.starts_with("EQU") {
+            let value = upper[3..].trim()
+            if !value.is_empty() {
+                let name = strip_colons_end(parsed.mnemonic)
+                if !name.is_empty() {
+                    match values_of(value, constants, names, address) {
+                        .Some(values) => return .Some((name, values))
+                        .None => return .None
+                    }
+                }
+            }
+        }
+    }
+    if (std.text.eq_ignore_ascii_case(parsed.mnemonic, "EQU") || parsed.mnemonic == "=")
+        && parsed.label is .Some(label)
+    {
+        match values_of_operands(parsed.operands, constants, names, address) {
+            .Some(values) => {
+                if values.len() > 0 {
+                    return .Some((label.clone(), values))
+                }
+            }
+            .None => return .None
+        }
+    }
+    if std.text.eq_ignore_ascii_case(parsed.mnemonic, "EQU") {
+        if parsed.operands.len() < 2 {
+            return .None
+        }
+        let raw_name = parsed.operands[0].trim()
+        let end = raw_name.len()
+        while end > 0 && raw_name.byte(end - 1u64) == ',' {
+            end -= 1u64
+        }
+        let name = raw_name[..end].clone()
+        let value = parsed.operands[1].trim()
+        if !name.is_empty() && !value.is_empty() {
+            match values_of(value, constants, names, address) {
+                .Some(values) => return .Some((name, values))
+                .None => return .None
+            }
+        }
+    }
+    .None
+}
+
+/// The values a constant holds.
+priv fn values_of_operands(
+    operands: Vec<str>,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Option<Vec<i64>> {
+    let values: Vec<i64> = []
+    for text in operands {
+        match values_of(text, constants, names, address) {
+            .Some(part) => {
+                for value in part {
+                    values.push(value)
+                }
+            }
+            .None => return .None
+        }
+    }
+    .Some(values)
+}
+
+/// The values one operand of a constant holds.
+priv fn values_of(
+    text: str,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Option<Vec<i64>> {
+    let trimmed = text.trim()
+    let string = string_of(trimmed)
+    if string is .Some(chars) {
+        let out: Vec<i64> = []
+        let i = 0u64
+        while i < chars.len() {
+            out.push(chars.byte(i).to_i64())
+            i += 1u64
+        }
+        return .Some(out)
+    }
+    for pair in constants {
+        if std.text.eq_ignore_ascii_case(pair.0, trimmed) {
+            return .Some(pair.1.clone())
+        }
+    }
+    let expr_value = expression(trimmed, constants, names, address)
+    if expr_value is .Some(value) {
+        let one: Vec<i64> = []
+        one.push(value)
+        return .Some(one)
+    }
+    match emo8067.asm.parse(trimmed) {
+        .Ok(value) => {
+            let one: Vec<i64> = []
+            one.push(value)
+            .Some(one)
+        }
+        .Err(_) => .None
+    }
+}
+
+/// The characters of a string the source wrote, if it wrote one.
+priv fn string_of(text: str) -> Option<str> {
+    let trimmed = text.trim()
+    if trimmed.len() >= 2 {
+        let first = trimmed.byte(0)
+        let last = trimmed.byte(trimmed.len() - 1u64)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            let inner = trimmed[1..trimmed.len() - 1u64]
+            if std.text.char_count(inner) > 1u64 {
+                return .Some(inner.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// The operands of a directive, with the program's own names in them.
+priv fn fold_directive(
+    operands: Vec<str>,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for text in operands {
+        let trimmed = text.trim()
+        let multi: Option<Vec<i64>> = .None
+        for pair in constants {
+            if std.text.eq_ignore_ascii_case(pair.0, trimmed) {
+                if pair.1.len() > 1 {
+                    multi = .Some(pair.1.clone())
+                }
+                break
+            }
+        }
+        if multi is .Some(values) {
+            for value in values {
+                out.push("${value}")
+            }
+            continue
+        }
+        let folded = fold(trimmed, constants, names, address)
+        out.push(fold_inside(folded, constants))
+    }
+    out
+}
+
+/// Replace the operands that name a constant or a label with its value.
+priv fn fold(
+    text: str,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> str {
+    let constant_value = constant(text, constants)
+    if constant_value is .Some(value) {
+        return "${value}"
+    }
+    let expr_value = expression(text, constants, names, address)
+    if expr_value is .Some(value) {
+        return "${value}"
+    }
+    text.clone()
+}
+
+/// The value of an expression, as the program's names and constants give it.
+priv fn expression(
+    text: str,
+    constants: Vec<(str, Vec<i64>)>,
+    names: Vec<(str, u16)>,
+    address: u16,
+) -> Option<i64> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let upper = std.text.ascii_upper_str(trimmed)
+    let keyword = upper == "$"
+        || upper.starts_with("OFFSET ")
+        || upper.starts_with("SEG ")
+        || upper.contains("<<")
+        || upper.contains(">>")
+    let arithmetic_chars = trimmed.contains("+")
+        || trimmed.contains("*")
+        || trimmed.contains("/")
+        || trimmed.contains("%")
+    if !keyword && !arithmetic_chars && !is_arithmetic(trimmed) {
+        return .None
+    }
+    let parser = Expression {
+        text: trimmed
+        at: 0u64
+        constants: constants.clone()
+        names: names.clone()
+        address: address
+    }
+    let value = match parser.sum() {
+        .Some(v) => v
+        .None => return .None
+    }
+    parser.spaces()
+    if parser.at != parser.text.len() {
+        return .None
+    }
+    .Some(value)
+}
+
+/// Whether the text is a subtraction or a negative number.
+priv fn is_arithmetic(text: str) -> bool {
+    let trimmed = text.trim()
+    let dash: Option<std.text.Pair> = try {
+        .Some(trimmed.split_once("-")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    match dash {
+        .Some(pair) => {
+            let left = pair.before.trim()
+            let right = pair.after.trim()
+            !left.is_empty()
+                && !right.is_empty()
+                && !right.starts_with("-")
+                && !trimmed.starts_with("-")
+        }
+        .None => false
+    }
+}
+
+/// A little expression reader: the arithmetic the reference's own constants
+/// carry.
+priv struct Expression {
+    text: str
+    at: u64
+    constants: Vec<(str, Vec<i64>)>
+    names: Vec<(str, u16)>
+    address: u16
+}
+
+priv fn Expression.spaces(mut e: Expression) {
+        while e.at < e.text.len() {
+            if is_space_byte(e.text.byte(e.at)) {
+                e.at += 1u64
+            } else {
+                break
+            }
+        }
+    }
+
+    priv fn Expression.sum(mut e: Expression) -> Option<i64> {
+        let value = match e.shift() {
+            .Some(v) => v
+            .None => return .None
+        }
+        while true {
+            e.spaces()
+            if e.at >= e.text.len() {
+                return .Some(value)
+            }
+            let sign = e.text.byte(e.at)
+            if sign != '+' && sign != '-' {
+                return .Some(value)
+            }
+            e.at += 1u64
+            let right = match e.shift() {
+                .Some(v) => v
+                .None => return .None
+            }
+            if sign == '+' {
+                value = value + right
+            } else {
+                value = value - right
+            }
+        }
+        .Some(value)
+    }
+
+    priv fn Expression.shift(mut e: Expression) -> Option<i64> {
+        let value = match e.product() {
+            .Some(v) => v
+            .None => return .None
+        }
+        while true {
+            e.spaces()
+            if e.at + 1u64 >= e.text.len() {
+                return .Some(value)
+            }
+            let b0 = e.text.byte(e.at)
+            let b1 = e.text.byte(e.at + 1u64)
+            let left_shift = b0 == '<' && b1 == '<'
+            let right_shift = b0 == '>' && b1 == '>'
+            if !left_shift && !right_shift {
+                return .Some(value)
+            }
+            e.at += 2u64
+            let right = match e.product() {
+                .Some(v) => v
+                .None => return .None
+            }
+            if left_shift {
+                value = value << right
+            } else {
+                value = value >> right
+            }
+        }
+        .Some(value)
+    }
+
+    priv fn Expression.product(mut e: Expression) -> Option<i64> {
+        let value = match e.term() {
+            .Some(v) => v
+            .None => return .None
+        }
+        while true {
+            e.spaces()
+            if e.at >= e.text.len() {
+                return .Some(value)
+            }
+            let sign = e.text.byte(e.at)
+            if sign != '*' && sign != '/' && sign != '%' {
+                return .Some(value)
+            }
+            e.at += 1u64
+            let right = match e.term() {
+                .Some(v) => v
+                .None => return .None
+            }
+            if sign == '*' {
+                value = value * right
+            } else if sign == '/' {
+                if right == 0 {
+                    return .None
+                }
+                value = value / right
+            } else {
+                if right == 0 {
+                    return .None
+                }
+                value = value % right
+            }
+        }
+        .Some(value)
+    }
+
+    priv fn Expression.term(mut e: Expression) -> Option<i64> {
+        e.spaces()
+        if e.at >= e.text.len() {
+            return .None
+        }
+        let first = e.text.byte(e.at)
+        if first == '(' {
+            e.at += 1u64
+            let value = match e.sum() {
+                .Some(v) => v
+                .None => return .None
+            }
+            e.spaces()
+            if e.at >= e.text.len() || e.text.byte(e.at) != ')' {
+                return .None
+            }
+            e.at += 1u64
+            return .Some(value)
+        }
+        if first == '-' {
+            e.at += 1u64
+            let inner = match e.term() {
+                .Some(v) => v
+                .None => return .None
+            }
+            return .Some(-inner)
+        }
+        if first == '$' {
+            e.at += 1u64
+            return .Some(e.address.to_i64())
+        }
+        if first >= '0' && first <= '9' {
+            let start = e.at
+            while e.at < e.text.len() {
+                let b = e.text.byte(e.at)
+                let alnum = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+                if alnum || b == '_' {
+                    e.at += 1u64
+                } else {
+                    break
+                }
+            }
+            let number = e.text[start..e.at].clone()
+            return match emo8067.asm.parse(number) {
+                .Ok(v) => .Some(v)
+                .Err(_) => .None
+            }
+        }
+        let starts_name = (first >= 'a' && first <= 'z')
+            || (first >= 'A' && first <= 'Z')
+            || first == '_'
+            || first == '@'
+        if starts_name {
+            let start = e.at
+            while e.at < e.text.len() {
+                let b = e.text.byte(e.at)
+                let alnum = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+                if alnum || b == '_' || b == '$' {
+                    e.at += 1u64
+                } else {
+                    break
+                }
+            }
+            let name = e.text[start..e.at].clone()
+            if std.text.eq_ignore_ascii_case(name, "offset") {
+                e.spaces()
+                return e.term()
+            }
+            if std.text.eq_ignore_ascii_case(name, "seg") {
+                e.spaces()
+                match e.term() {
+                    .Some(_) => {}
+                    .None => return .None
+                }
+                return .Some(0)
+            }
+            let constant_value = constant(name, e.constants)
+            if constant_value is .Some(value) {
+                return .Some(value)
+            }
+            for pair in e.names {
+                if std.text.eq_ignore_ascii_case(pair.0, name) {
+                    return .Some(pair.1.to_i64())
+                }
+            }
+            return .None
+        }
+        .None
+}
+
+/// The bytes of `PUSHA` and `POPA`.
+priv fn push_all(mnemonic: str) -> Option<Vec<u8>> {
+    let upper = std.text.ascii_upper_str(mnemonic)
+    if upper == "PUSHA" {
+        return .Some([0x50u8, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57])
+    }
+    if upper == "POPA" {
+        return .Some([0x5Fu8, 0x5E, 0x5D, 0x58, 0x5B, 0x5A, 0x59, 0x58])
+    }
+    .None
+}
+
+/// Whether an instruction jumps, so that its target is not folded away.
+priv fn is_jump(mnemonic: str) -> bool {
+    let upper = std.text.ascii_upper_str(mnemonic)
+    upper.starts_with("J")
+        || upper == "LOOP"
+        || upper == "LOOPE"
+        || upper == "LOOPZ"
+        || upper == "LOOPNE"
+        || upper == "LOOPNZ"
+        || upper == "CALL"
+}
+
+/// The conditional jumps the reference replaces when their target is too far.
+@derive(Copy, Eq, Show)
+priv enum Conditional {
+    Short(u8)
+    Jcxz
+}
+
+/// The conditional jump a mnemonic is, when it is one the reference replaces.
+priv fn conditional(mnemonic: str) -> Option<Conditional> {
+    let options = emo8067.asm.assemble.options_for_pub(mnemonic)
+    let found: Option<u8> = .None
+    for option in options {
+        if std.text.eq_ignore_ascii_case(option.1, "short") {
+            found = .Some(option.0)
+            break
+        }
+    }
+    match found {
+        .Some(opcode) => {
+            if opcode >= 0x70 && opcode <= 0x7F {
+                .Some(Conditional.Short(opcode))
+            } else if opcode == 0xE3 {
+                .Some(Conditional.Jcxz)
+            } else {
+                .None
+            }
+        }
+        .None => .None
+    }
+}
+
+/// The bytes of a conditional jump whose target is too far, or `None` when
+/// the jump is in reach.
+priv fn replacement(
+    mnemonic: str,
+    operands: Vec<emo8067.asm.operands.Operand>,
+    address: u16,
+) -> Result<Option<Vec<u8>>, Error> {
+    let kind = conditional(mnemonic)
+    if kind is .None {
+        return .Ok(.None)
+    }
+    let kind_value = match kind {
+        .Some(v) => v
+        .None => return .Ok(.None)
+    }
+    let target_value: Option<i64> = if operands.len() > 0 {
+        match operands[0] {
+            .Relative(v) => .Some(v)
+            .Immediate(v) => .Some(v)
+            _ => .None
+        }
+    } else {
+        .None
+    }
+    let target = match target_value {
+        .Some(v) => v
+        .None => return .Ok(.None)
+    }
+    let displacement = target - address.to_i64() - 2i64
+    if displacement >= -128i64 && displacement <= 127i64 {
+        return .Ok(.None)
+    }
+    match kind_value {
+        .Short(opcode) => .Ok(.Some(short_replacement(opcode, target, address)))
+        .Jcxz => {
+            match jcxz_replacement(target, address) {
+                .Ok(bytes) => .Ok(.Some(bytes))
+                .Err(error) => .Err(error)
+            }
+        }
+    }
+}
+
+/// The replacement for a short conditional jump: the opposite instruction
+/// over the big jump that follows it.
+priv fn short_replacement(opcode: u8, target: i64, address: u16) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push(opcode ^ 1u8)
+    bytes.push(0x03u8)
+    for b in near_jump(target, address.wrapping_add(2u16)) {
+        bytes.push(b)
+    }
+    bytes
+}
+
+/// The replacement for `JCXZ`: `OR CX, CX`, `JNZ` over the big jump.
+priv fn jcxz_replacement(target: i64, address: u16) -> Result<Vec<u8>, Error> {
+    let bytes = or_cx_cx(address)?
+    let jnz = jnz_over(address.wrapping_add(2u16))?
+    for b in jnz {
+        bytes.push(b)
+    }
+    for b in near_jump(target, address.wrapping_add(4u16)) {
+        bytes.push(b)
+    }
+    .Ok(bytes)
+}
+
+/// The bytes of `OR CX, CX`.
+priv fn or_cx_cx(address: u16) -> Result<Vec<u8>, Error> {
+    let operand_texts: Vec<str> = []
+    operand_texts.push("CX")
+    operand_texts.push("CX")
+    let line = instruction("OR", operand_texts)
+    let operands: Vec<emo8067.asm.operands.Operand> = []
+    operands.push(emo8067.asm.operands.Operand.Register("CX"))
+    operands.push(emo8067.asm.operands.Operand.Register("CX"))
+    match emo8067.asm.assemble.assemble_parts(line, operands, address) {
+        .Ok(bytes) => .Ok(bytes)
+        .Err(error) => .Err(bad(line, error))
+    }
+}
+
+/// The bytes of `JNZ` over the three bytes that follow it.
+priv fn jnz_over(address: u16) -> Result<Vec<u8>, Error> {
+    let operand_texts: Vec<str> = []
+    let line = instruction("JNZ", operand_texts)
+    let operands: Vec<emo8067.asm.operands.Operand> = []
+    operands.push(emo8067.asm.operands.Operand.Relative(address.to_i64() + 5i64))
+    match emo8067.asm.assemble.assemble_parts(line, operands, address) {
+        .Ok(bytes) => .Ok(bytes)
+        .Err(error) => .Err(bad(line, error))
+    }
+}
+
+/// The big unconditional jump: `E9h` and the displacement, measured from the
+/// end of the jump itself.
+priv fn near_jump(target: i64, address: u16) -> [u8; 3] {
+    let displacement = target - address.to_i64() - 3i64
+    let word = displacement.to_u16()
+    [0xE9u8, (word & 0x00FF).to_u8(), (word >> 8u16).to_u8()]
+}
+
+/// A line of the assembler's own making: the mnemonic and the operands.
+priv fn instruction(mnemonic: str, operands: Vec<str>) -> emo8067.asm.line.Line {
+    emo8067.asm.line.Line {
+        prefixes: []
+        label: .None
+        mnemonic: mnemonic.clone()
+        operands: operands.clone()
+        qualifier: .None
+    }
+}
+
+/// Replace a name inside a value, as in `len dup(0)`.
+priv fn fold_inside(text: str, constants: Vec<(str, Vec<i64>)>) -> str {
+    let split_first: Option<std.text.Pair> = try {
+        .Some(text.split_once(" dup")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    let split_second: Option<std.text.Pair> = try {
+        .Some(text.split_once(" DUP")?)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+    let found = false
+    let count_text = ""
+    let after_text = ""
+    if split_first is .Some(pair) {
+        found = true
+        count_text = pair.before.clone()
+        after_text = pair.after.clone()
+    } else if split_second is .Some(pair) {
+        found = true
+        count_text = pair.before.clone()
+        after_text = pair.after.clone()
+    }
+    if !found {
+        return text.clone()
+    }
+    let upper = std.text.ascii_upper_str(count_text.trim())
+    match constant(upper, constants) {
+        .Some(value) => "${value} dup${after_text}"
+        .None => text.clone()
+    }
+}
+
+/// The bytes of a data directive's values.
+priv fn bytes_of(values: Vec<i64>, width: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for value in values {
+        let raw = value.to_u64()
+        bytes.push((raw & 0xFF).to_u8())
+        if width >= 2u64 {
+            bytes.push(((raw >> 8u64) & 0xFF).to_u8())
+        }
+        if width >= 4u64 {
+            bytes.push(((raw >> 16u64) & 0xFF).to_u8())
+            bytes.push(((raw >> 24u64) & 0xFF).to_u8())
+        }
+    }
+    bytes
+}

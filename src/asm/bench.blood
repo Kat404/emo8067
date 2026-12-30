@@ -1,0 +1,25 @@
+namespace emo8067.asm.bench
+
+/// A representative program: labels, data, calls, a far conditional jump
+/// and a macro-free instruction mix.
+const BENCH_SOURCE: str = "org 100h\nstart:\n  mov ax, 1234h\n  mov bx, 0011h\n  add ax, bx\n  sub ax, 0100h\n  mov cx, 10\nloop_here:\n  add dx, ax\n  dec cx\n  jnz loop_here\n  call done\ndone:\n  ret\nmatrix db 1, 2, 3, 4\n  hlt\n"
+
+/// One iteration assembles the representative program.
+pub fn bench_assemble(mut b: std.perf.Bencher) -> u64 {
+    let checksum: u64 = 0u64
+    while b.step() {
+        match emo8067.asm.program.assemble_program(BENCH_SOURCE) {
+            .Ok(program) => {
+                let sum: u64 = 0u64
+                let i: u64 = 0
+                while i < program.bytes.len() {
+                    sum = sum + program.bytes[i].to_u64()
+                    i += 1u64
+                }
+                checksum = checksum ^ sum
+            }
+            .Err(_) => checksum = checksum ^ 1u64,
+        }
+    }
+    checksum
+}

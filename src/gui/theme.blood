@@ -1,0 +1,62 @@
+namespace emo8067.gui.theme
+
+/// The screen's ground.
+pub fn canvas() -> ui.Color {
+    ui.Color.srgb(0x11u8, 0x14u8, 0x1Au8, 1.0)
+}
+
+/// The panels' ground: one step above the canvas.
+pub fn surface() -> ui.Color {
+    ui.Color.srgb(0x16u8, 0x1Bu8, 0x22u8, 1.0)
+}
+
+/// The values and the instruction's text.
+pub fn text_primary() -> ui.Color {
+    ui.Color.srgb(0xC3u8, 0xCCu8, 0xDCu8, 1.0)
+}
+
+/// The labels and the addresses.
+pub fn text_secondary() -> ui.Color {
+    ui.Color.srgb(0x8Bu8, 0x95u8, 0xA5u8, 1.0)
+}
+
+/// The gutter's addresses.
+pub fn text_muted() -> ui.Color {
+    ui.Color.srgb(0x61u8, 0x6Bu8, 0x7Au8, 1.0)
+}
+
+/// The focus, and the instruction the machine is at.
+pub fn accent() -> ui.Color {
+    ui.Color.srgb(0x56u8, 0xB6u8, 0xC2u8, 1.0)
+}
+
+/// A breakpoint.
+pub fn warning() -> ui.Color {
+    ui.Color.srgb(0xD6u8, 0xB3u8, 0x52u8, 1.0)
+}
+
+/// A watchpoint, and a refusal.
+pub fn error() -> ui.Color {
+    ui.Color.srgb(0xE0u8, 0x6Cu8, 0x75u8, 1.0)
+}
+
+/// A value that was written.
+pub fn success() -> ui.Color {
+    ui.Color.srgb(0x98u8, 0xC3u8, 0x79u8, 1.0)
+}
+
+/// The colour of a pixel: the DAC's own entry for its index.
+pub fn pixel(index: u8) -> ui.Color {
+    let (red, green, blue) = emo8067.core.VGA_DAC[index.to_u64()]
+    ui.Color.srgb(red, green, blue, 1.0)
+}
+
+/// The colours of a cell of the guest's text page.
+pub fn guest(foreground: u8, background: u8) -> (ui.Color, ui.Color) {
+    (pixel(foreground), pixel(background))
+}
+
+/// The window's look: the dark palette and the canvas's ground.
+priv fn style_dark() -> ui.Theme {
+    ui.Theme.dark()
+}

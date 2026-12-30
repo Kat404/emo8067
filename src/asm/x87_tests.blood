@@ -1,0 +1,37 @@
+namespace emo8067.asm.x87
+
+test "x87 decodes real and integer groups" {
+    // D8 C1 = FADD ST0, ST1; D8 /0 reg=0 rm=1 mod=11.
+    let (op, target) = decode(0xD8, 0b11_000_001)
+    assert op == Operation.Named("FADD")
+    assert target == Target.Stack(1)
+    // DA 10 = FIADD word [BX+SI] (mod=00 reg=2? actually /0 integer FADD? check)
+    let (op2, target2) = decode(0xDA, 0b00_000_000)
+    assert op2 == Operation.Named("FIADD")
+    assert target2 == Target.Memory
+    // DB 00 = FILD word [BX+SI]
+    let (op3, target3) = decode(0xDB, 0b00_000_000)
+    assert op3 == Operation.Named("FILD")
+    assert target3 == Target.Memory
+}
+
+test "x87 decodes escape blocks and unknown bytes" {
+    let (op, target) = decode(0xD9, 0b11_110_000)
+    assert op == Operation.Named("FCHS")
+    assert target == Target.None
+    let (op, target) = decode(0xD9, 0b11_100_001)
+    assert op == Operation.Named("FDISI")
+    assert target == Target.None
+    let (op, target) = decode(0xD9, 0b11_000_011)
+    assert op == Operation.Named("FLD")
+    assert target == Target.Stack(3)
+    let (op, target) = decode(0xD9, 0b11_010_001)
+    assert op == Operation.UnknownF
+    assert target == Target.None
+    let (op, target) = decode(0xD9, 0b11_011_010)
+    assert op == Operation.Unknown
+    assert target == Target.Stack(2)
+    let (op, target) = decode(0xDA, 0b11_101_001)
+    assert op == Operation.Named("FUCOMPP")
+    assert target == Target.Stack(0)
+}

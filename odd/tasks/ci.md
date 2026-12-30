@@ -1,3 +1,11 @@
+> **Historical Rust plan — superseded.** This document records the design of the
+> Rust-era CI (`cargo fmt`, clippy, nextest). After the T16 cutover the live
+> CI is `.github/workflows/blood.yml` (Blood 0.0.26, Clang 18+,
+> `blood check --frozen`, `blood lint`, `blood test --all-reaching --release`),
+> `.github/workflows/hardware-gate.yml`, and the plan in
+> `odd/tasks/blood-rewrite.md` (T15–T24). Kept verbatim for history; do not
+> treat its Cargo commands as current.
+
 # The CI — the tree's own witness
 
 Objective: the project's gates run on every push, and not only the ones the

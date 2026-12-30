@@ -1,0 +1,325 @@
+namespace emo8067.core
+
+priv fn reg_cpu(code: [u8]) -> Cpu {
+    let c = Cpu.new()
+    assert c.mem.load_at(0x10000, code).is_ok()
+    c.regs.set_segment(.Cs, 0x1000)
+    c.regs.set_segment(.Ss, 0x1000)
+    c.regs.set_word(.Sp, 0x0100)
+    c
+}
+
+priv fn reg_run(mut c: Cpu, n: u64) {
+    let i = 0u64
+    while i < n {
+        assert c.step().is_ok()
+        i += 1u64
+    }
+}
+
+priv fn reg_stack_grows_down(c: Cpu) {
+    assert !c.regs.flags.get(DF)
+}
+
+priv fn reg_borrow_flags(al: u8, imm: u8) -> Flags {
+    let c = reg_cpu([0xB0, al, 0xA8, imm])
+    reg_run(mut c, 2u64)
+    c.regs.flags
+}
+
+test "regression: a8 is test al imm8 and touches no memory" {
+    let c = reg_cpu([0xB0, 0x10, 0xA8, 0x10])
+    c.mem.write_u8(0x0000, 0x0020, 0x77)
+    reg_run(mut c, 2u64)
+    assert c.mem.read_u8(0x0000, 0x0020) == 0x77
+    assert c.regs.ip == 4
+    assert c.regs.byte(.Al) == 0x10
+    assert !c.regs.flags.get(ZF)
+}
+
+test "regression: a9 is test ax imm16 and touches no memory" {
+    let c = reg_cpu([0xB8, 0x34, 0x12, 0xA9, 0x34, 0x12])
+    c.mem.write_u8(0x0000, 0x0020, 0x77)
+    reg_run(mut c, 2u64)
+    assert c.mem.read_u8(0x0000, 0x0020) == 0x77
+    assert c.regs.ip == 6
+    assert !c.regs.flags.get(ZF)
+    assert c.regs.word(.Ax) == 0x1234
+}
+
+test "regression: a8 sets the flags of an and not of a subtraction" {
+    let f = reg_borrow_flags(0x00, 0x01)
+    assert !f.get(CF)
+    assert !f.get(OF)
+    assert f.get(ZF)
+
+    let f = reg_borrow_flags(0x0F, 0x10)
+    assert f.get(ZF)
+    assert !f.get(SF)
+
+    let f = reg_borrow_flags(0x21, 0x01)
+    assert !f.get(ZF)
+    assert !f.get(PF)
+}
+
+test "regression: a8 leaves af alone the way test does" {
+    let c = reg_cpu([0xB0, 0x10, 0xA8, 0x01])
+    c.regs.flags.set(AF, false)
+    reg_run(mut c, 2u64)
+    assert !c.regs.flags.get(AF)
+}
+
+test "regression: repe lodsb loads the byte into al" {
+    let c = reg_cpu([0xB9, 0x01, 0x00, 0xBE, 0x20, 0x00, 0xF3, 0xAC])
+    c.mem.write_u8(0x0000, 0x0020, 0x5A)
+    reg_run(mut c, 3u64)
+    assert c.regs.byte(.Al) == 0x5A
+    assert c.regs.word(.Si) == 0x0021
+    assert c.regs.word(.Cx) == 0
+}
+
+test "regression: rep lodsw loads the word into ax" {
+    let c = reg_cpu([0xB9, 0x01, 0x00, 0xBE, 0x20, 0x00, 0xF3, 0xAD])
+    c.mem.write_u16(0x0000, 0x0020, 0xBEEF)
+    reg_run(mut c, 3u64)
+    assert c.regs.word(.Ax) == 0xBEEF
+    assert c.regs.word(.Si) == 0x0022
+}
+
+test "regression: cmpsb writes all six arithmetic flags" {
+    let c = reg_cpu([0xBE, 0x20, 0x00, 0xBF, 0x21, 0x00, 0xA6])
+    c.mem.write_u8(0x0000, 0x0020, 0x03)
+    c.mem.write_u8(0x0000, 0x0021, 0x0F)
+    reg_run(mut c, 3u64)
+    let f = c.regs.flags
+    assert f.get(CF)
+    assert f.get(AF)
+    assert f.get(SF)
+    assert !f.get(ZF) && !f.get(OF) && !f.get(PF)
+}
+
+test "regression: inc r16 sets the five flags and leaves cf" {
+    let c = reg_cpu([0xB9, 0xFF, 0x00, 0x41])
+    c.regs.flags.set(CF, true)
+    reg_run(mut c, 2u64)
+    assert c.regs.word(.Cx) == 0x0100
+    let f = c.regs.flags
+    assert f.get(PF) && f.get(AF)
+    assert f.get(CF)
+    assert !f.get(SF) && !f.get(ZF) && !f.get(OF)
+}
+
+test "regression: opcode 0f pops cs" {
+    let c = reg_cpu([0x0F])
+    c.regs.set_word(.Sp, 0x0100)
+    c.mem.write_u16(0x1000, 0x0100, 0x3000)
+    assert c.step().is_ok()
+    assert c.regs.segment(.Cs) == 0x3000
+    assert c.regs.word(.Sp) == 0x0102
+}
+
+priv fn reg_probe(op: u8) -> Cpu {
+    let filler: u8 = if op == 0xF2 || op == 0xF3 { 0xA4 } else { 0xC3 }
+    let c = Cpu.new()
+    assert c.mem.load_at(0x10000, [op, filler, 0xA4, 0x06, 0x20, 0x00, 0x0A]).is_ok()
+    c.regs.set_segment(.Cs, 0x1000)
+    c.regs.set_segment(.Ss, 0x2000)
+    c.regs.set_word(.Sp, 0x0100)
+    c
+}
+
+test "regression: every first opcode byte the 8086 defines decodes" {
+    let probed = 0u64
+    let undecoded: Vec<u8> = []
+    let op = 0u16
+    while op <= 255u16 {
+        probed += 1u64
+        let c = reg_probe(op.to_u8())
+        match c.step() {
+            .Ok(_) => {}
+            .Err(.UnknownOpcode(_)) => undecoded.push(op.to_u8())
+            .Err(.PrefixNotConsumed(_)) => undecoded.push(op.to_u8())
+            .Err(_) => {}
+        }
+        op += 1u16
+    }
+    assert probed == 256u64
+    assert undecoded.len() == 0u64
+}
+
+test "regression: mov segment to a register is an 8086 instruction" {
+    let c = reg_cpu([0x8C, 0xDF])
+    c.regs.set_segment(.Ds, 0x1234)
+    assert c.step().is_ok()
+    assert c.regs.word(.Di) == 0x1234
+}
+
+test "regression: segment moves with a displacement match the p80c86a2" {
+    let es = 0x4321u16
+
+    let c = reg_cpu([0x8C, 0x47, 0x20])
+    c.regs.set_segment(.Ds, 0x2000)
+    c.regs.set_segment(.Es, es)
+    c.regs.set_word(.Bx, 0x0100)
+    c.mem.write_u16(0x2000, 0x0120, 0x1111)
+    c.mem.write_u8(0x2000, 0x0122, 0xA5)
+    c.regs.flags.set(CF, true)
+    let flags = c.regs.flags.bits
+    let info = c.step()
+    assert info.is_ok()
+    assert match info { .Ok(i) => i.next_ip == 3, .Err(_) => false }
+    assert c.mem.read_u16(0x2000, 0x0120) == es
+    assert c.mem.read_u8(0x2000, 0x0122) == 0xA5
+    assert c.regs.flags.bits == flags
+
+    let c = reg_cpu([0x8E, 0x47, 0x20])
+    c.regs.set_segment(.Ds, 0x2000)
+    c.regs.set_word(.Bx, 0x0100)
+    c.mem.write_u16(0x2000, 0x0120, 0x8765)
+    c.regs.flags.set(OF, true)
+    let flags = c.regs.flags.bits
+    let info = c.step()
+    assert info.is_ok()
+    assert match info { .Ok(i) => i.next_ip == 3, .Err(_) => false }
+    assert c.regs.segment(.Es) == 0x8765
+    assert c.mem.read_u16(0x2000, 0x0120) == 0x8765
+    assert c.regs.flags.bits == flags
+
+    let c = reg_cpu([0x8C, 0x87, 0x34, 0x12])
+    c.regs.set_segment(.Ds, 0x2000)
+    c.regs.set_segment(.Es, es)
+    c.regs.set_word(.Bx, 0x0100)
+    c.mem.write_u16(0x2000, 0x1334, 0x1111)
+    let info = c.step()
+    assert info.is_ok()
+    assert match info { .Ok(i) => i.next_ip == 4, .Err(_) => false }
+    assert c.mem.read_u16(0x2000, 0x1334) == es
+
+    let c = reg_cpu([0x26, 0x8E, 0x87, 0x34, 0x12])
+    c.regs.set_segment(.Ds, 0x2000)
+    c.regs.set_segment(.Es, 0x3000)
+    c.regs.set_word(.Bx, 0x0100)
+    c.mem.write_u16(0x2000, 0x1334, 0x1111)
+    c.mem.write_u16(0x3000, 0x1334, 0x2222)
+    let info = c.step()
+    assert info.is_ok()
+    assert match info { .Ok(i) => i.next_ip == 5, .Err(_) => false }
+    assert c.regs.segment(.Es) == 0x2222
+    assert c.mem.read_u16(0x2000, 0x1334) == 0x1111
+}
+
+test "regression: lea uses the offset alone" {
+    let c = reg_cpu([0x8D, 0x06, 0x34, 0x12])
+    c.regs.set_segment(.Ds, 0x9999)
+    assert c.step().is_ok()
+    assert c.regs.word(.Ax) == 0x1234
+}
+
+test "regression: aad with a zero immediate does not fault" {
+    let c = reg_cpu([0xD5, 0x00])
+    c.regs.set_word(.Ax, 0x909E)
+    c.regs.flags.set(AF, true)
+    assert c.step().is_ok()
+    assert c.regs.word(.Ax) == 0x009E
+    assert c.stop_reason != StopReason.Interrupt(0)
+    assert !c.regs.flags.get(CF)
+    assert !c.regs.flags.get(AF)
+    assert c.regs.ip == 2
+}
+
+test "regression: aad still folds ah into al" {
+    let c = reg_cpu([0xD5, 0x0A])
+    c.regs.set_word(.Ax, 0x0305)
+    assert c.step().is_ok()
+    assert c.regs.word(.Ax) == 0x0023
+}
+
+test "regression: idiv r m8 takes the divide error when the quotient does not fit in seven bits" {
+    let c = reg_cpu([0xF6, 0xF9])
+    reg_stack_grows_down(c)
+    c.regs.flags.set(IF, true)
+    c.mem.write_u16(0x0000, 0x0000, 0x0400)
+    c.mem.write_u16(0x0000, 0x0002, 0x0500)
+    c.regs.set_word(.Ax, 0x3354)
+    c.regs.set_byte(.Cl, 0x9A)
+    assert c.step().is_ok()
+    assert c.stop_reason == StopReason.Interrupt(0)
+    assert c.regs.segment(.Cs) == 0x0500
+    assert c.regs.ip == 0x0400
+    assert c.regs.word(.Sp) == 0x0100u16 - 6u16
+}
+
+test "regression: idiv r m8 still computes a quotient that fits" {
+    let c = reg_cpu([0xF6, 0xF9])
+    c.regs.set_word(.Ax, 0x0014)
+    c.regs.set_byte(.Cl, 0x05)
+    assert c.step().is_ok()
+    assert c.regs.byte(.Al) == 0x04
+    assert c.regs.byte(.Ah) == 0x00
+}
+
+test "regression: idiv r m16 takes the divide error when the quotient does not fit in fifteen bits" {
+    let c = reg_cpu([0xF7, 0xFB])
+    reg_stack_grows_down(c)
+    c.regs.flags.set(IF, true)
+    c.mem.write_u16(0x0000, 0x0000, 0x0400)
+    c.mem.write_u16(0x0000, 0x0002, 0x0500)
+    c.regs.set_word(.Dx, 0xFFFF)
+    c.regs.set_word(.Ax, 0x8000)
+    c.regs.set_word(.Bx, 0x0001)
+    assert c.step().is_ok()
+    assert c.stop_reason == StopReason.Interrupt(0)
+    assert c.regs.segment(.Cs) == 0x0500
+    assert c.regs.ip == 0x0400
+    assert c.regs.word(.Sp) == 0x0100u16 - 6u16
+}
+
+test "regression: idiv r m16 still computes the largest negative quotient that fits" {
+    let c = reg_cpu([0xF7, 0xFB])
+    c.regs.set_word(.Dx, 0xFFFF)
+    c.regs.set_word(.Ax, 0x8001)
+    c.regs.set_word(.Bx, 0x0001)
+    assert c.step().is_ok()
+    assert c.regs.word(.Ax) == 0x8001
+    assert c.regs.word(.Dx) == 0x0000
+}
+
+test "regression: idiv r m8 takes the divide error when the dividend is i16 min and the divisor is minus one" {
+    let c = reg_cpu([0xF6, 0xF9])
+    reg_stack_grows_down(c)
+    c.regs.flags.set(IF, true)
+    c.mem.write_u16(0x0000, 0x0000, 0x0400)
+    c.mem.write_u16(0x0000, 0x0002, 0x0500)
+    c.regs.set_word(.Ax, 0x8000)
+    c.regs.set_byte(.Cl, 0xFF)
+    assert c.step().is_ok()
+    assert c.stop_reason == StopReason.Interrupt(0)
+    assert c.regs.segment(.Cs) == 0x0500
+    assert c.regs.ip == 0x0400
+    assert c.regs.word(.Sp) == 0x0100u16 - 6u16
+}
+
+test "regression: idiv r m16 takes the divide error when the dividend is i32 min and the divisor is minus one" {
+    let c = reg_cpu([0xF7, 0xFB])
+    reg_stack_grows_down(c)
+    c.regs.flags.set(IF, true)
+    c.mem.write_u16(0x0000, 0x0000, 0x0400)
+    c.mem.write_u16(0x0000, 0x0002, 0x0500)
+    c.regs.set_word(.Dx, 0x8000)
+    c.regs.set_word(.Ax, 0x0000)
+    c.regs.set_word(.Bx, 0xFFFF)
+    assert c.step().is_ok()
+    assert c.stop_reason == StopReason.Interrupt(0)
+    assert c.regs.segment(.Cs) == 0x0500
+    assert c.regs.ip == 0x0400
+    assert c.regs.word(.Sp) == 0x0100u16 - 6u16
+}
+
+test "regression: ff six pushes the decremented stack pointer" {
+    let c = reg_cpu([0xFF, 0xF4])
+    c.regs.set_segment(.Ss, 0x217B)
+    c.regs.set_word(.Sp, 0xBF13)
+    reg_run(mut c, 1u64)
+    assert c.regs.word(.Sp) == 0xBF11
+    assert c.mem.read_u16(0x217B, 0xBF11) == 0xBF11
+}

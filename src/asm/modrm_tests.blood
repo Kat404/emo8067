@@ -1,0 +1,25 @@
+namespace emo8067.asm.modrm
+
+test "modrm sixteen bit field follows 8086 order" {
+    assert REG16[0] == "AX" && REG16[1] == "CX" && REG16[2] == "DX" && REG16[3] == "BX"
+    assert REG16[4] == "SP" && REG16[5] == "BP" && REG16[6] == "SI" && REG16[7] == "DI"
+    assert Width.Word.field_of("SP") == .Some(4)
+    assert Width.Word.field_of("BX") == .Some(3)
+    assert Width.Word.field_of("DI") == .Some(7)
+}
+
+test "modrm eight bit field names all eight registers" {
+    assert REG8[0] == "AL" && REG8[4] == "AH" && REG8[7] == "BH"
+    assert RM8 == REG8
+    assert Width.Byte.field_of("AL") == .Some(0)
+    assert Width.Byte.field_of("BL") == .Some(3)
+    assert Width.Byte.field_of("AH") == .Some(4)
+    assert Width.Byte.field_of("BH") == .Some(7)
+}
+
+test "modrm byte is three fields" {
+    assert byte_for(Mod.Register, 4, 0) == 0xE0
+    assert byte_for(Mod.Memory, 0, 7) == 0x07
+    assert byte_for(Mod.Byte, 0, 7) == 0x47
+    assert byte_for(Mod.Word, 0, 7) == 0x87
+}

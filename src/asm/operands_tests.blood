@@ -1,0 +1,449 @@
+namespace emo8067.asm.operands
+
+priv fn operand_reg(name: str) -> Operand {
+    Operand.Register(name.clone())
+}
+
+priv fn operand_imm(value: i64) -> Operand {
+    Operand.Immediate(value)
+}
+
+priv fn operand_mem(base: Option<str>, index: Option<str>, displacement: Option<i64>) -> Memory {
+    let base_value: Option<str> = match base {
+        .Some(name) => .Some(name.clone()),
+        .None => .None,
+    }
+    let index_value: Option<str> = match index {
+        .Some(name) => .Some(name.clone()),
+        .None => .None,
+    }
+    let displacement_value: Option<i64> = match displacement {
+        .Some(value) => .Some(value),
+        .None => .None,
+    }
+    Memory {
+        segment: .None
+        label: .None
+        base: base_value
+        index: index_value
+        displacement: displacement_value
+        width: .None
+    }
+}
+
+priv fn operand_ok(opcode: u8, mnemonic: str, form: str, operands: [Operand], address: u16) -> Vec<u8> {
+    match encode(opcode, mnemonic, form, operands, address) {
+        .Ok(bytes) => bytes,
+        .Err(_) => {
+            assert false
+            []
+        }
+    }
+}
+
+priv fn operand_same(got: Vec<u8>, want: [u8]) -> bool {
+    if got.len() != want.len() {
+        return false
+    }
+    let i = 0u64
+    while i < got.len() {
+        if got[i] != want[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+test "operands register against register is opcode and modrm" {
+    assert operand_same(
+        operand_ok(0x00, "ADD", "r/m8,r8", [operand_reg("AL"), operand_reg("CL")], 0),
+        [0x00, 0xC8],
+    )
+    assert operand_same(
+        operand_ok(0x89, "MOV", "r/m16,r16", [operand_reg("AX"), operand_reg("BX")], 0),
+        [0x89, 0xD8],
+    )
+    assert operand_same(
+        operand_ok(0x8A, "MOV", "r8,r/m8", [operand_reg("CL"), operand_reg("AL")], 0),
+        [0x8A, 0xC8],
+    )
+}
+
+test "operands immediate is little endian and enforces range" {
+    assert operand_same(
+        operand_ok(0x04, "ADD", "AL,i8", [operand_reg("AL"), operand_imm(1)], 0),
+        [0x04, 0x01],
+    )
+    assert operand_same(
+        operand_ok(0xB8, "MOV", "AX,i16", [operand_reg("AX"), operand_imm(0x1234)], 0),
+        [0xB8, 0x34, 0x12],
+    )
+    assert operand_same(
+        operand_ok(0xB9, "MOV", "CX,i16", [operand_reg("CX"), operand_imm(-5)], 0),
+        [0xB9, 0xFB, 0xFF],
+    )
+    assert operand_same(
+        operand_ok(0x04, "ADD", "AL,i8", [operand_reg("AL"), operand_imm(-5)], 0),
+        [0x04, 0xFB],
+    )
+    match encode(0x04, "ADD", "AL,i8", [operand_reg("AL"), operand_imm(0x100)], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "a value that fits in 0xff"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    match encode(0x04, "ADD", "AL,i8", [operand_reg("AL"), operand_imm(-129)], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "a value that fits in 0xff"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    match encode(0xB8, "MOV", "AX,i16", [operand_reg("AX"), operand_imm(0x10000)], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "a value that fits in 0xffff"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    match encode(0x04, "ADD", "i8", [operand_reg("AL")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "immediate"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+}
+
+test "operands wrong counts and widths are refused" {
+    match encode(0x00, "ADD", "r/m8,r8", [operand_reg("AL")], 0) {
+        .Err(.Count { form, got }) => {
+            assert form == "r/m8,r8"
+            assert got == 1
+        }
+        _ => assert false,
+    }
+    match encode(0x89, "MOV", "r/m16,r16", [operand_reg("AL"), operand_reg("BX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "r/m16,r16"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    assert operand_same(
+        operand_ok(0x00, "ADD", "r/m8,r8", [operand_reg("AH"), operand_reg("CL")], 0),
+        [0x00, 0xCC],
+    )
+    match encode(0x00, "ADD", "r/m8,r8", [operand_reg("AL"), operand_reg("AX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "AL,CL,DL,BL,AH,CH,DH,BH"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    match encode(0x00, "ADD", "r/m8,r8", [operand_imm(1), operand_reg("CL")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "r/m8,r8"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+}
+
+test "operands memory encoding and direct addresses" {
+    assert operand_same(
+        operand_ok(
+            0x88,
+            "MOV",
+            "r/m8,r8",
+            [
+                Operand.Memory(operand_mem(.Some("BX"), .Some("SI"), .None)),
+                operand_reg("CL"),
+            ],
+            0,
+        ),
+        [0x88, 0x08],
+    )
+    assert operand_same(
+        operand_ok(
+            0x89,
+            "MOV",
+            "r/m16,r16",
+            [
+                Operand.Memory(operand_mem(.Some("BX"), .None, .Some(4))),
+                operand_reg("BX"),
+            ],
+            0,
+        ),
+        [0x89, 0x5F, 0x04],
+    )
+    assert operand_same(
+        operand_ok(
+            0x89,
+            "MOV",
+            "r/m16,r16",
+            [Operand.Memory(operand_mem(.None, .None, .Some(0x1234))), operand_reg("BX")],
+            0,
+        ),
+        [0x89, 0x1E, 0x34, 0x12],
+    )
+    assert operand_same(
+        operand_ok(
+            0x88,
+            "MOV",
+            "r/m8,r8",
+            [
+                Operand.Memory(Memory {
+                    segment: .None
+                    label: .Some("num1")
+                    base: .Some("BX")
+                    index: .None
+                    displacement: .None
+                    width: .None
+                }),
+                operand_reg("CL"),
+            ],
+            0,
+        ),
+        [0x88, 0x0F],
+    )
+    match encode(
+        0x00,
+        "ADD",
+        "r/m8,r8",
+        [Operand.Memory(Memory.default()), operand_reg("CL")],
+        0,
+    ) {
+        .Err(.Addressing { form, reason }) => {
+            assert form == "r/m8,r8"
+            assert reason.len() > 0
+        }
+        _ => assert false,
+    }
+    assert operand_same(
+        operand_ok(
+            0xA2,
+            "MOV",
+            "m8,AL",
+            [
+                Operand.Memory(Memory {
+                    segment: .None
+                    label: .Some("num1")
+                    base: .None
+                    index: .None
+                    displacement: .Some(0x1234)
+                    width: .None
+                }),
+                operand_reg("AL"),
+            ],
+            0,
+        ),
+        [0xA2, 0x34, 0x12],
+    )
+    assert operand_same(
+        operand_ok(0x89, "MOV", "m16,AX", [operand_imm(0x1234), operand_reg("AX")], 0),
+        [0x89, 0x34, 0x12],
+    )
+    assert operand_same(
+        operand_ok(
+            0x88,
+            "MOV",
+            "r8,m8",
+            [operand_reg("CL"), Operand.Memory(operand_mem(.None, .None, .Some(0x1234)))],
+            0,
+        ),
+        [0x88, 0xC1, 0x34, 0x12],
+    )
+    match encode(0x89, "MOV", "m16,AX", [operand_imm(0x10000), operand_reg("AX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "m16,AX"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+}
+
+test "operands memory direct predicate and encode" {
+    assert !Memory.default().is_direct()
+    assert operand_mem(.None, .None, .Some(0x1234)).is_direct()
+    assert !operand_mem(.None, .None, .None).is_direct()
+    assert !operand_mem(.Some("BX"), .None, .Some(4)).is_direct()
+    assert !operand_mem(.None, .Some("SI"), .Some(4)).is_direct()
+    match operand_mem(.None, .None, .Some(0x1234)).encode() {
+        .Ok(pair) => {
+            assert pair.0 == .Memory
+            assert pair.1 == 6
+            assert operand_same(pair.2, [0x34, 0x12])
+        }
+        .Err(_) => assert false,
+    }
+}
+
+test "operands far pointers and segment register forms" {
+    assert operand_same(
+        operand_ok(0xEA, "JMP", "far", [Operand.Far(0x1234, 0x5678)], 0),
+        [0xEA, 0x34, 0x12, 0x78, 0x56],
+    )
+    match encode(0xEA, "JMP", "far", [operand_reg("AX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "far"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    assert operand_same(
+        operand_ok(0x8C, "MOV", "r/m16,sreg", [operand_reg("AX"), operand_reg("DS")], 0),
+        [0x8C, 0xD8],
+    )
+    assert operand_same(
+        operand_ok(0x8E, "MOV", "sreg,r/m16", [operand_reg("ES"), operand_reg("BX")], 0),
+        [0x8E, 0xC3],
+    )
+    assert operand_same(
+        operand_ok(
+            0x8E,
+            "MOV",
+            "sreg,r/m16",
+            [
+                operand_reg("ES"),
+                Operand.Memory(operand_mem(.Some("BX"), .None, .None)),
+            ],
+            0,
+        ),
+        [0x8E, 0x07],
+    )
+    match encode(0x8E, "MOV", "sreg,r/m16", [operand_reg("AX"), operand_reg("BX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "sreg,r/m16"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    match encode(0x8E, "MOV", "sreg,r/m16", [operand_reg("ES"), operand_imm(1)], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "sreg,r/m16"
+            assert position == 1
+        }
+        _ => assert false,
+    }
+    match encode(0x8E, "MOV", "sreg,r/m16", [operand_reg("ES"), operand_reg("AL")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "sreg,r/m16"
+            assert position == 1
+        }
+        _ => assert false,
+    }
+}
+
+test "operands jump target resolves relative and checks range" {
+    assert operand_same(
+        operand_ok(0x74, "JZ", "short", [Operand.Relative(0x107)], 0x100),
+        [0x74, 0x05],
+    )
+    assert operand_same(
+        operand_ok(0xEB, "JMP", "short (intra)", [operand_imm(0x102)], 0x100),
+        [0xEB, 0x00],
+    )
+    assert operand_same(
+        operand_ok(0xE9, "JMP", "near", [Operand.Relative(0x105)], 0),
+        [0xE9, 0x02, 0x01],
+    )
+    assert operand_same(
+        operand_ok(0xE9, "JMP", "near", [Operand.Relative(0)], 0x10),
+        [0xE9, 0xED, 0xFF],
+    )
+    assert operand_same(
+        operand_ok(0x74, "JZ", "short", [Operand.Relative(129)], 0),
+        [0x74, 0x7F],
+    )
+    assert operand_same(
+        operand_ok(0x74, "JZ", "short", [Operand.Relative(0x82)], 0x100),
+        [0x74, 0x80],
+    )
+    let unchecked: Vec<u8> = match encode_at(0x74, "JZ", "short", [Operand.Relative(130)], 0, false) {
+        .Ok(bytes) => bytes,
+        .Err(_) => {
+            assert false
+            []
+        }
+    }
+    assert operand_same(unchecked, [0x74, 0x80])
+    match encode(0x74, "JZ", "short", [Operand.Relative(130)], 0) {
+        .Err(.OutOfRange { message }) => {
+            assert message == "conditional jump is out of range: allowed values are from -128 to 127"
+        }
+        _ => assert false,
+    }
+    match encode(0x74, "JZ", "short", [Operand.Relative(0x81)], 0x100) {
+        .Err(.OutOfRange { message }) => {
+            assert message == "conditional jump is out of range: allowed values are from -128 to 127"
+        }
+        _ => assert false,
+    }
+    match encode(0x74, "JZ", "short", [operand_reg("AX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "short"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+}
+
+test "operands remaining forms encode or reject" {
+    assert operand_same(
+        operand_ok(0xE6, "OUT", "i8,AL", [operand_imm(0x10), operand_reg("AL")], 0),
+        [0xE6, 0x10],
+    )
+    assert operand_same(
+        operand_ok(0xE7, "OUT", "i8,AX", [operand_imm(0x10), operand_reg("AX")], 0),
+        [0xE7, 0x10],
+    )
+    assert operand_same(
+        operand_ok(0xEE, "OUT", "AL,DX", [operand_reg("AL"), operand_reg("DX")], 0),
+        [0xEE],
+    )
+    assert operand_same(operand_ok(0x90, "NOP", "AX", [operand_reg("AX")], 0), [0x90])
+    assert operand_same(operand_ok(0x06, "PUSH", "ES", [operand_reg("ES")], 0), [0x06])
+    match encode(0x06, "PUSH", "ES", [operand_reg("AX")], 0) {
+        .Err(.Type { form, position }) => {
+            assert form == "ES"
+            assert position == 0
+        }
+        _ => assert false,
+    }
+    assert operand_same(
+        operand_ok(0x80, "AND", "AND r/m8,i8", [operand_reg("BL"), operand_imm(1)], 0),
+        [0x80, 0xE3, 0x01],
+    )
+    assert operand_same(
+        operand_ok(0xFE, "INC", "INC r/m8", [operand_reg("AL")], 0),
+        [0xFE, 0xC0],
+    )
+    assert operand_same(
+        operand_ok(0xD0, "ROL", "ROL r/m8,1", [operand_reg("AL"), operand_imm(1)], 0),
+        [0xD0, 0xC0],
+    )
+    assert operand_same(
+        operand_ok(0xD2, "ROL", "ROL r/m8,CL", [operand_reg("AL"), operand_reg("CL")], 0),
+        [0xD2, 0xC0, 0xC1],
+    )
+    match encode(0xD0, "ROL", "r/m8,1", [operand_reg("AL"), operand_imm(1)], 0) {
+        .Err(.Unsupported { form }) => assert form == "r/m8,1",
+        _ => assert false,
+    }
+    assert operand_same(
+        operand_ok(0x05, "ADD", "i16", [operand_imm(0x1234)], 0),
+        [0x05, 0x34, 0x12],
+    )
+    assert operand_same(
+        operand_ok(0xC2, "RET", "i16 (intra)", [operand_imm(0x1234)], 0),
+        [0xC2, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+    )
+    assert operand_same(operand_ok(0xC3, "RET", "(intra)", [], 0), [0xC3])
+    match encode(0x00, "X", "r8,r8", [operand_reg("AL"), operand_reg("CL")], 0) {
+        .Err(.Unsupported { form }) => assert form == "r8,r8",
+        _ => assert false,
+    }
+}

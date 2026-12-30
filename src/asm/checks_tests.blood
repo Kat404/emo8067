@@ -1,0 +1,174 @@
+namespace emo8067.asm.checks
+
+priv fn check_reg(name: str) -> emo8067.asm.operands.Operand {
+    emo8067.asm.operands.Operand.Register(name.clone())
+}
+
+priv fn check_imm(value: i64) -> emo8067.asm.operands.Operand {
+    emo8067.asm.operands.Operand.Immediate(value)
+}
+
+priv fn check_mem(width: Option<emo8067.asm.modrm.Width>) -> emo8067.asm.operands.Operand {
+    emo8067.asm.operands.Operand.Memory(emo8067.asm.operands.Memory {
+        segment: .None
+        label: .None
+        base: .None
+        index: .None
+        displacement: .Some(0)
+        width: width
+    })
+}
+
+priv fn check_name(name: str) -> emo8067.asm.operands.Operand {
+    emo8067.asm.operands.Operand.Name(name.clone())
+}
+
+priv fn check_refusal(form: str, operands: [emo8067.asm.operands.Operand]) -> str {
+    match check(form, operands) {
+        .Err(message) => message.clone(),
+        .Ok(_) => {
+            assert false
+            ""
+        }
+    }
+}
+
+priv fn check_pair_refusal(operands: [emo8067.asm.operands.Operand]) -> str {
+    match check_pair(operands) {
+        .Err(message) => message.clone(),
+        .Ok(_) => {
+            assert false
+            ""
+        }
+    }
+}
+
+priv fn check_accepted(form: str, operands: [emo8067.asm.operands.Operand]) -> bool {
+    match check(form, operands) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn check_pair_accepted(operands: [emo8067.asm.operands.Operand]) -> bool {
+    match check_pair(operands) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+test "checks kind of names every operand shape" {
+    assert kind_of(check_reg("AL")) == Kind.Register8
+    assert kind_of(check_reg("AH")) == Kind.Register8
+    assert kind_of(check_reg("AX")) == Kind.Register16
+    assert kind_of(check_reg("DI")) == Kind.Register16
+    assert kind_of(check_reg("CS")) == Kind.Segment
+    assert kind_of(check_reg("DS")) == Kind.Segment
+    assert kind_of(check_reg("ES")) == Kind.Segment
+    assert kind_of(check_reg("SS")) == Kind.Segment
+    assert kind_of(check_reg("IP")) == Kind.Ip
+    assert kind_of(check_reg("ZZ")) == Kind.Register16
+    assert kind_of(check_imm(7)) == Kind.Immediate
+    assert kind_of(check_mem(.None)) == Kind.Address
+    assert kind_of(check_mem(.Some(.Byte))) == Kind.Address8
+    assert kind_of(check_mem(.Some(.Word))) == Kind.Address16
+    assert kind_of(emo8067.asm.operands.Operand.Relative(0)) == Kind.Target
+    assert kind_of(check_name("target")) == Kind.Target
+    assert kind_of(emo8067.asm.operands.Operand.Far(0, 0)) == Kind.Target
+}
+
+test "checks first operand immediate and target rules" {
+    assert check_refusal("r8", [check_imm(1)]) == "first operand cannot be an immediate value"
+    assert check_refusal("r8", [check_name("lbl")]) == "first operand cannot be an immediate value"
+    assert check_accepted("i8", [check_imm(1)])
+    assert check_accepted("m8", [check_name("lbl")])
+    assert check_refusal("", [check_imm(1)]) == "first operand cannot be an immediate value"
+    assert check_accepted("r/m8,r8", [check_reg("AL")])
+    assert check_accepted("", [])
+    assert check_refusal("AL,i8", [check_reg("AL"), check_imm(300)]) == "second operand is over 8 bits!"
+    assert check_accepted("AL,i8", [check_reg("AL"), check_imm(255)])
+    assert check_accepted("AL,i8", [check_reg("AL"), check_imm(-1)])
+}
+
+test "checks eight bit width mismatch messages" {
+    assert check_refusal("r8,r8", [check_reg("AX"), check_reg("AL")]) == "16 bit and 8 bit register"
+    assert check_refusal("r8,r8", [check_reg("AL"), check_reg("AX")]) == "8 bit and 16 bit register"
+    assert check_refusal("r8,r8", [check_mem(.Some(.Word)), check_reg("AL")])
+        == "16 bit register and 8 bit address"
+    assert check_refusal("r8,r8", [check_reg("AL"), check_mem(.Some(.Word))])
+        == "8 bit address and 16 bit register"
+    assert check_refusal("r8", [check_reg("CS")])
+        == "CS cannot be modified directly (use far JMP or CALL)"
+    assert check_refusal("r8", [check_reg("DS")]) == "wrong use of segment register"
+    assert check_refusal("r8,r8", [check_reg("AL"), check_reg("CS")]) == "wrong use of segment register"
+    assert check_refusal("r8", [check_reg("IP")])
+        == "IP cannot be modified directly (use JMP or CALL)"
+    assert check_refusal("r8,r8", [check_reg("AL"), check_reg("IP")])
+        == "cannot get value of IP register (use POP after CALL)"
+    assert check_accepted("r8,r8", [check_reg("AL"), check_reg("CL")])
+    assert check_accepted("r8,r8", [check_mem(.Some(.Byte)), check_reg("AL")])
+    assert check_accepted("r8,r8", [check_mem(.None), check_reg("AL")])
+    assert check_accepted("r8,r8", [check_reg("AL"), check_imm(1)])
+    assert check_accepted("r8,r8", [check_reg("AL"), check_name("lbl")])
+}
+
+test "checks sixteen bit width mismatch messages" {
+    assert check_refusal("r16,r16", [check_reg("AL"), check_reg("AX")]) == "8 bit and 16 bit register"
+    assert check_refusal("r16,r16", [check_reg("AX"), check_reg("AL")]) == "16 bit and 8 bit register"
+    assert check_refusal("r16,r16", [check_mem(.Some(.Byte)), check_reg("AX")])
+        == "8 bit register and 16 bit address (add 'b.' before ...)"
+    assert check_refusal("r16,r16", [check_reg("AX"), check_mem(.Some(.Byte))])
+        == "16 bit address and 8 bit register (add 'b.' before ...)"
+    assert check_refusal("r16", [check_reg("CS")])
+        == "CS cannot be modified directly (use far JMP or CALL)"
+    assert check_refusal("r16", [check_reg("DS")]) == "wrong use of segment register"
+    assert check_refusal("r16", [check_reg("IP")])
+        == "IP cannot be modified directly (use JMP or CALL)"
+    assert check_refusal("r16,r16", [check_reg("AX"), check_reg("IP")])
+        == "cannot get value of IP register (use POP after CALL)"
+    assert check_accepted("r16,r16", [check_reg("AX"), check_reg("BX")])
+    assert check_accepted("r16,r16", [check_reg("AX"), check_mem(.Some(.Word))])
+    assert check_accepted("r16,r16", [check_reg("AX"), check_mem(.None)])
+    assert check_accepted("r16,r16", [check_reg("AX"), check_imm(1)])
+    assert check_accepted("r16,r16", [check_reg("AX"), check_name("lbl")])
+}
+
+test "checks sreg immediate and interrupt three rules" {
+    assert check_accepted("sreg", [check_reg("DS")])
+    assert check_refusal("sreg", [check_reg("CS")])
+        == "CS cannot be modified directly (use far JMP or CALL)"
+    assert check_accepted("sreg", [check_reg("AX")])
+    assert check_accepted("r16,sreg", [check_reg("AX"), check_reg("CS")])
+    assert check_refusal("i8", [check_reg("DS")])
+        == "cannot use segment register with an immediate value"
+    assert check_refusal("i16", [check_reg("DS")])
+        == "cannot use segment register with an immediate value"
+    assert check_refusal("1", [check_reg("DS")])
+        == "cannot use segment register with an immediate value"
+    assert check_accepted("3", [check_imm(3)])
+    assert check_refusal("3", [check_imm(4)]) == "the interrupt three is the number three"
+    assert check_refusal("3", [check_reg("AL")]) == "the interrupt three is the number three"
+    assert check_accepted("near", [emo8067.asm.operands.Operand.Relative(0)])
+}
+
+test "checks pair rules and message order" {
+    assert check_pair_refusal([check_reg("DS"), check_reg("ES")])
+        == "segment registers cannot go together!"
+    assert check_pair_refusal([check_mem(.None), check_mem(.None)])
+        == "memory to memory is not allowed for 8086:"
+    assert check_pair_refusal([check_reg("DS"), check_imm(5)])
+        == "cannot use segment register with an immediate value"
+    assert check_pair_refusal([check_reg("IP")])
+        == "IP cannot be modified directly (use JMP or CALL)"
+    assert check_pair_refusal([check_reg("AX"), check_reg("IP")])
+        == "cannot get value of IP register (use POP after CALL)"
+    assert check_pair_refusal([check_reg("DS"), check_reg("ES"), check_reg("IP")])
+        == "segment registers cannot go together!"
+    assert check_pair_refusal([check_mem(.None), check_mem(.None), check_reg("IP")])
+        == "cannot get value of IP register (use POP after CALL)"
+    assert check_pair_accepted([check_reg("AX"), check_reg("BX")])
+    assert check_pair_accepted([check_mem(.None)])
+    assert check_pair_accepted([check_mem(.None), check_reg("AX")])
+    assert check_pair_accepted([check_mem(.None), check_mem(.None), check_reg("AX")])
+    assert check_pair_accepted([])
+}

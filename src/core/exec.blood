@@ -1,0 +1,1647 @@
+namespace emo8067.core
+
+/// A fault the emulated program caused by executing itself.
+@derive(Copy, Eq, Show)
+pub enum ExecError {
+    UnknownOpcode(u8)
+    Truncated
+    BadPrefix(u8)
+    SegmentTransfer(u8)
+    PrefixNotConsumed(u8)
+    UnsupportedFFGroup(u8)
+    NotOn8086(u8)
+    BadLea(u8)
+    UnsupportedAddressing(DecodeError)
+}
+
+priv fn from_decode(e: DecodeError) -> ExecError {
+    match e {
+        .Truncated => .Truncated
+        other => .UnsupportedAddressing(other)
+    }
+}
+
+priv fn width_mask(bits: u8) -> u16 {
+    if bits == 16 { 0xFFFF } else { 0x00FF }
+}
+
+// ---------------------------------------------------------------- fetching
+
+pub fn fetch_u8(mut cpu: Cpu) -> u8 {
+    let seg = cpu.regs.segment(Seg.Cs)
+    let ip = cpu.regs.ip
+    let byte = cpu.mem.read_u8(seg, ip)
+    cpu.regs.ip = ip.wrapping_add(1)
+    byte
+}
+
+priv fn fetch_disp8(mut cpu: Cpu) -> i16 {
+    let raw = fetch_u8(mut cpu)
+    raw.to_i8().to_i16()
+}
+
+pub fn fetch_u16(mut cpu: Cpu) -> u16 {
+    let seg = cpu.regs.segment(Seg.Cs)
+    let ip = cpu.regs.ip
+    let word = cpu.mem.read_u16(seg, ip)
+    cpu.regs.ip = ip.wrapping_add(2)
+    word
+}
+
+/// Push a word onto `SS:SP`.
+pub fn push(mut cpu: Cpu, value: u16) {
+    let new_sp = cpu.regs.word(Reg16.Sp).wrapping_sub(2)
+    let ss = cpu.regs.segment(Seg.Ss)
+    cpu.mem.write_u16(ss, new_sp, value)
+    cpu.regs.set_word(Reg16.Sp, new_sp)
+}
+
+/// The byte form of `PUSH`, reached by `FE /6` and `FE /7`.
+priv fn push_byte(mut cpu: Cpu, value: u8) {
+    let new_sp = cpu.regs.word(Reg16.Sp).wrapping_sub(2)
+    let ss = cpu.regs.segment(Seg.Ss)
+    cpu.mem.write_u8(ss, new_sp, value)
+    cpu.regs.set_word(Reg16.Sp, new_sp)
+}
+
+/// The value a `PUSH` puts on the stack when the operand is a register.
+priv fn pushed_register(regs: Registers, reg: Reg16) -> u16 {
+    if reg == Reg16.Sp {
+        regs.word(Reg16.Sp).wrapping_sub(2)
+    } else {
+        regs.word(reg)
+    }
+}
+
+priv fn pop(mut cpu: Cpu) -> u16 {
+    let sp = cpu.regs.word(Reg16.Sp)
+    let ss = cpu.regs.segment(Seg.Ss)
+    let value = cpu.mem.read_u16(ss, sp)
+    cpu.regs.set_word(Reg16.Sp, sp.wrapping_add(2))
+    value
+}
+
+// ------------------------------------------------------------- operand I/O
+
+priv fn offset_of(regs: Registers, base: Base, disp: u16) -> u16 {
+    let off = match base {
+        .Direct => 0u16
+        .BxSi => regs.word(Reg16.Bx).wrapping_add(regs.word(Reg16.Si))
+        .BxDi => regs.word(Reg16.Bx).wrapping_add(regs.word(Reg16.Di))
+        .BpSi => regs.word(Reg16.Bp).wrapping_add(regs.word(Reg16.Si))
+        .BpDi => regs.word(Reg16.Bp).wrapping_add(regs.word(Reg16.Di))
+        .Si => regs.word(Reg16.Si)
+        .Di => regs.word(Reg16.Di)
+        .Bp => regs.word(Reg16.Bp)
+        .Bx => regs.word(Reg16.Bx)
+    }
+    off.wrapping_add(disp)
+}
+
+priv fn read_operand(cpu: Cpu, op: Operand, bits: u8) -> u16 {
+    match op {
+        .Reg(n) => {
+            if bits == 8 {
+                cpu.regs.byte(Reg8.from_bits(n)).to_u16()
+            } else {
+                cpu.regs.word(Reg16.from_bits(n))
+            }
+        }
+        .Mem { seg, base, disp } => {
+            let off = offset_of(cpu.regs, base, disp)
+            let segv = cpu.regs.segment(seg)
+            if bits == 8 {
+                cpu.mem.read_u8(segv, off).to_u16()
+            } else {
+                cpu.mem.read_u16(segv, off)
+            }
+        }
+        .Seg(_) => 0,
+    }
+}
+
+priv fn write_operand(mut cpu: Cpu, op: Operand, bits: u8, value: u16) {
+    match op {
+        .Reg(n) => {
+            if bits == 8 {
+                cpu.regs.set_byte(Reg8.from_bits(n), value.to_u8())
+            } else {
+                cpu.regs.set_word(Reg16.from_bits(n), value)
+            }
+        }
+        .Mem { seg, base, disp } => {
+            let off = offset_of(cpu.regs, base, disp)
+            let segv = cpu.regs.segment(seg)
+            if bits == 8 {
+                cpu.mem.write_u8(segv, off, value.to_u8())
+            } else {
+                cpu.mem.write_u16(segv, off, value)
+            }
+        }
+        .Seg(_) => {}
+    }
+}
+
+// ------------------------------------------------------------ flag engines
+
+/// `result = a + b + carry_in`, updating CF/PF/AF/ZF/SF/OF.
+priv fn alu_add(a: u16, b: u16, carry_in: bool, mask: u16, bits: u8, mut f: Flags) -> u16 {
+    let cin: u32 = if carry_in { 1 } else { 0 }
+    let wide = a.to_u32() + b.to_u32() + cin
+    let result = wide.to_u16() & mask
+
+    f.set(CF, wide > mask.to_u32())
+    f.set(AF, ((a ^ b ^ result) & 0x10) != 0)
+    f.set(OF, overflow(a, b, result, bits))
+    set_result_flags(result, bits, mut f)
+    result
+}
+
+/// `result = a - b - borrow_in`, updating CF/PF/AF/ZF/SF/OF.
+priv fn alu_sub(a: u16, b: u16, borrow_in: bool, mask: u16, bits: u8, mut f: Flags) -> u16 {
+    let bin: i64 = if borrow_in { 1 } else { 0 }
+    let wide = a.to_i64() - b.to_i64() - bin
+    let result = wide.to_u16() & mask
+
+    f.set(CF, wide < 0)
+    f.set(AF, ((a ^ b ^ result) & 0x10) != 0)
+    f.set(OF, sub_overflow(a, b, result, bits))
+    set_result_flags(result, bits, mut f)
+    result
+}
+
+/// Bitwise ops: CF and OF clear, AF left as-is on real silicon.
+priv fn alu_logic(a: u16, b: u16, op: LogicOp, mask: u16, bits: u8, mut f: Flags) -> u16 {
+    let result = match op {
+        .And => a & b
+        .Or => a | b
+        .Xor => a ^ b
+    } & mask
+    f.set(CF, false)
+    f.set(OF, false)
+    set_result_flags(result, bits, mut f)
+    result
+}
+
+/// The three bitwise operations.
+@derive(Copy, Eq, Show)
+pub enum LogicOp {
+    And
+    Or
+    Xor
+}
+
+priv fn set_result_flags(result: u16, bits: u8, mut f: Flags) {
+    let low = result.to_u8()
+    f.set(ZF, result == 0)
+    f.set(SF, sign_bit(result, bits))
+    f.set(PF, parity_even(low))
+}
+
+priv fn sign_bit(value: u16, bits: u8) -> bool {
+    if bits == 8 {
+        (value & 0x80) != 0
+    } else {
+        (value & 0x8000) != 0
+    }
+}
+
+priv fn overflow(a: u16, b: u16, result: u16, bits: u8) -> bool {
+    sign_bit(a, bits) == sign_bit(b, bits) && sign_bit(result, bits) != sign_bit(a, bits)
+}
+
+priv fn sub_overflow(a: u16, b: u16, result: u16, bits: u8) -> bool {
+    sign_bit(a, bits) != sign_bit(b, bits) && sign_bit(result, bits) != sign_bit(a, bits)
+}
+
+// ---------------------------------------------------------------- dispatch
+
+/// Execute one instruction.
+pub fn step(mut cpu: Cpu) -> Result<StepInfo, ExecError> {
+    cpu.mem.last_write = .None
+    let at = cpu.regs.ip
+    if cpu.regs.segment(Seg.Cs) == ENTRY_SEGMENT {
+        if at == ENTRY_OFFSET {
+            service(mut cpu)
+        } else if at == KEYBOARD_ENTRY_OFFSET {
+            if !keyboard_service(mut cpu) {
+                return .Ok(StepInfo {
+                    at: at
+                    opcode: ENTRY_BYTE
+                    next_ip: at
+                })
+            }
+        }
+    }
+    let opcode = fetch_u8(mut cpu)
+    let code = opcode
+    while prefix_effect(code) is .Some(effect) {
+        match effect {
+            .Lock => {}
+            .Segment(seg) => cpu.seg_override = .Some(seg)
+            .Rep(rep) => cpu.rep = .Some(rep)
+        }
+        code = fetch_u8(mut cpu)
+    }
+    let result = dispatch(mut cpu, code)
+    cpu.seg_override = .None
+    cpu.rep = .None
+    result?
+    .Ok(StepInfo {
+        at: at
+        opcode: code
+        next_ip: cpu.regs.ip
+    })
+}
+
+@derive(Copy, Eq, Show)
+priv enum Prefix {
+    Lock
+    Segment(Seg)
+    Rep(Rep)
+}
+
+priv fn prefix_effect(opcode: u8) -> Option<Prefix> {
+    match opcode {
+        0xF0 | 0xF1 => .Some(.Lock)
+        0x26 => .Some(.Segment(Seg.Es))
+        0x2E => .Some(.Segment(Seg.Cs))
+        0x36 => .Some(.Segment(Seg.Ss))
+        0x3E => .Some(.Segment(Seg.Ds))
+        0xF2 => .Some(.Rep(Rep.RepNe))
+        0xF3 => .Some(.Rep(Rep.Rep))
+        _ => .None,
+    }
+}
+
+priv fn dispatch(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    // Prefix bytes are consumed by `step`.
+    if opcode == 0x26 || opcode == 0x2E || opcode == 0x36 || opcode == 0x3E
+        || opcode == 0xF0 || opcode == 0xF1 || opcode == 0xF2 || opcode == 0xF3
+    {
+        return .Err(ExecError.PrefixNotConsumed(opcode))
+    }
+    // Segment pushes and pops inside 0x00..=0x3F.
+    if opcode == 0x06 || opcode == 0x07 || opcode == 0x0E || opcode == 0x0F
+        || opcode == 0x16 || opcode == 0x17 || opcode == 0x1E || opcode == 0x1F
+    {
+        return segment_push_pop(mut cpu, opcode)
+    }
+    if opcode == 0x27 {
+        daa(mut cpu, true)
+        return .Ok(())
+    }
+    if opcode == 0x2F {
+        daa(mut cpu, false)
+        return .Ok(())
+    }
+    if opcode == 0x37 {
+        aaa(mut cpu, true)
+        return .Ok(())
+    }
+    if opcode == 0x3F {
+        aaa(mut cpu, false)
+        return .Ok(())
+    }
+    if opcode <= 0x3F {
+        return alu_group(mut cpu, opcode)
+    }
+    if opcode >= 0x40 && opcode <= 0x47 {
+        return inc_dec(mut cpu, Operand.Reg(opcode & 0b111), 16, true)
+    }
+    if opcode >= 0x48 && opcode <= 0x4F {
+        return inc_dec(mut cpu, Operand.Reg(opcode & 0b111), 16, false)
+    }
+    if opcode >= 0x50 && opcode <= 0x57 {
+        let reg = Reg16.from_bits(opcode & 0b111)
+        let value = pushed_register(cpu.regs, reg)
+        push(mut cpu, value)
+        return .Ok(())
+    }
+    if opcode >= 0x58 && opcode <= 0x5F {
+        let reg = Reg16.from_bits(opcode & 0b111)
+        let value = pop(mut cpu)
+        cpu.regs.set_word(reg, value)
+        return .Ok(())
+    }
+    if opcode >= 0x60 && opcode <= 0x7F {
+        return jcc(mut cpu, (opcode & 0x0F) | 0x70)
+    }
+    if opcode >= 0x80 && opcode <= 0x83 {
+        return alu_group_imm(mut cpu, opcode)
+    }
+    if opcode == 0x84 || opcode == 0x85 {
+        return test_against_register(mut cpu, opcode)
+    }
+    if opcode == 0x86 || opcode == 0x87 {
+        return xchg_memory(mut cpu, opcode)
+    }
+    if opcode >= 0x88 && opcode <= 0x8F {
+        if opcode == 0x8F {
+            return pop_to_memory(mut cpu, opcode)
+        }
+        return mov_group(mut cpu, opcode)
+    }
+    if opcode == 0x90 || opcode >= 0x91 && opcode <= 0x97 {
+        let r = Reg16.from_bits(opcode & 0b111)
+        let ax = cpu.regs.word(Reg16.Ax)
+        let other = cpu.regs.word(r)
+        cpu.regs.set_word(r, ax)
+        cpu.regs.set_word(Reg16.Ax, other)
+        return .Ok(())
+    }
+    if opcode == 0x98 {
+        let al = cpu.regs.byte(Reg8.Al).to_i8().to_i16()
+        cpu.regs.set_word(Reg16.Ax, al.to_u16())
+        return .Ok(())
+    }
+    if opcode == 0x99 {
+        let ax = cpu.regs.word(Reg16.Ax).to_i16().to_i32()
+        cpu.regs.set_word(Reg16.Dx, (ax >> 16).to_u16())
+        return .Ok(())
+    }
+    if opcode == 0x9A {
+        call_far_immediate(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0x9B {
+        return .Ok(())
+    }
+    if opcode == 0x9C {
+        let saved = cpu.regs.flags.pushed()
+        push(mut cpu, saved)
+        return .Ok(())
+    }
+    if opcode == 0x9D {
+        let word = pop(mut cpu)
+        cpu.regs.flags = Flags.popped(word)
+        return .Ok(())
+    }
+    if opcode == 0x9E {
+        let from_ah = cpu.regs.byte(Reg8.Ah).to_u16()
+        let status = SF | ZF | AF | PF | CF
+        cpu.regs.flags.bits = (cpu.regs.flags.bits & ~status) | (from_ah & status)
+        return .Ok(())
+    }
+    if opcode == 0x9F {
+        let status = SF | ZF | AF | PF | CF
+        let ah = ((cpu.regs.flags.bits & status) | ONE).to_u8()
+        cpu.regs.set_byte(Reg8.Ah, ah)
+        return .Ok(())
+    }
+    if opcode >= 0xA0 && opcode <= 0xA3 {
+        return mov_accumulator_offset(mut cpu, opcode)
+    }
+    if opcode >= 0xA4 && opcode <= 0xA7 || opcode >= 0xAA && opcode <= 0xAF {
+        return string_op(mut cpu, opcode)
+    }
+    if opcode == 0xA8 || opcode == 0xA9 {
+        let bits: u8 = if opcode == 0xA9 { 16 } else { 8 }
+        return test_accumulator(mut cpu, bits)
+    }
+    if opcode >= 0xB0 && opcode <= 0xB7 {
+        let reg = Reg8.from_bits(opcode & 0b111)
+        let imm = fetch_u8(mut cpu)
+        cpu.regs.set_byte(reg, imm)
+        return .Ok(())
+    }
+    if opcode >= 0xB8 && opcode <= 0xBF {
+        let reg = Reg16.from_bits(opcode & 0b111)
+        let imm = fetch_u16(mut cpu)
+        cpu.regs.set_word(reg, imm)
+        return .Ok(())
+    }
+    if opcode == 0xC0 || opcode == 0xC1 || opcode == 0xC2 || opcode == 0xC3 {
+        return ret(mut cpu, opcode)
+    }
+    if opcode == 0xC4 || opcode == 0xC5 {
+        return load_far_pointer(mut cpu, opcode)
+    }
+    if opcode == 0xC6 || opcode == 0xC7 {
+        return mov_to_immediate(mut cpu, opcode)
+    }
+    if opcode == 0xC8 || opcode == 0xC9 || opcode == 0xCA || opcode == 0xCB {
+        ret_far(mut cpu, opcode)
+        return .Ok(())
+    }
+    if opcode == 0xCC || opcode == 0xCD {
+        return int(mut cpu, opcode)
+    }
+    if opcode == 0xCE {
+        into(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xCF {
+        iret(mut cpu)
+        return .Ok(())
+    }
+    if opcode >= 0xD0 && opcode <= 0xD3 {
+        return shift_group(mut cpu, opcode)
+    }
+    if opcode == 0xD4 {
+        aam(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xD5 {
+        aad(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xD6 {
+        salc(mut cpu)
+        return .Ok(())
+    }
+    if opcode >= 0xD8 && opcode <= 0xDF {
+        return escape(mut cpu)
+    }
+    if opcode == 0xD7 {
+        xlat(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xE0 || opcode == 0xE1 || opcode == 0xE2 || opcode == 0xE3 {
+        return loop_op(mut cpu, opcode)
+    }
+    if opcode >= 0xE4 && opcode <= 0xE7 || opcode >= 0xEC && opcode <= 0xEF {
+        return port_op(mut cpu, opcode)
+    }
+    if opcode == 0xE8 {
+        return call_relative(mut cpu)
+    }
+    if opcode == 0xE9 || opcode == 0xEB {
+        return jmp_relative(mut cpu, opcode)
+    }
+    if opcode == 0xEA {
+        jmp_far_immediate(mut cpu)
+        return .Ok(())
+    }
+    if opcode == 0xF4 {
+        cpu.halted = true
+        cpu.stop_reason = StopReason.Halted
+        return .Ok(())
+    }
+    if opcode == 0xF5 {
+        let old = cpu.regs.flags.get(CF)
+        cpu.regs.flags.set(CF, !old)
+        return .Ok(())
+    }
+    if opcode == 0xF6 || opcode == 0xF7 {
+        return mul_group(mut cpu, opcode)
+    }
+    if opcode == 0xF8 {
+        cpu.regs.flags.set(CF, false)
+        return .Ok(())
+    }
+    if opcode == 0xF9 {
+        cpu.regs.flags.set(CF, true)
+        return .Ok(())
+    }
+    if opcode == 0xFA {
+        cpu.regs.flags.set(IF, false)
+        return .Ok(())
+    }
+    if opcode == 0xFB {
+        cpu.regs.flags.set(IF, true)
+        return .Ok(())
+    }
+    if opcode == 0xFC {
+        cpu.regs.flags.set(DF, false)
+        return .Ok(())
+    }
+    if opcode == 0xFD {
+        cpu.regs.flags.set(DF, true)
+        return .Ok(())
+    }
+    if opcode == 0xFE {
+        let m = decode_from(mut cpu)?
+        let op = m.reg & 0b111
+        if op == 0 {
+            return inc_dec(mut cpu, m.rm, 8, true)
+        } else if op == 1 {
+            return inc_dec(mut cpu, m.rm, 8, false)
+        } else if op == 6 || op == 7 {
+            let value = read_operand(cpu, m.rm, 8).to_u8()
+            push_byte(mut cpu, value)
+            return .Ok(())
+        }
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+    if opcode == 0xFF {
+        return ff_group(mut cpu, opcode)
+    }
+    .Err(ExecError.UnknownOpcode(opcode))
+}
+
+/// Execute one of the eight ALU groups, `0x00..=0x3F`.
+priv fn alu_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let op = alu_op(opcode >> 3)
+    let bits: u8 = if (opcode & 1) != 0 { 16 } else { 8 }
+    let mask = width_mask(bits)
+    let form = (opcode >> 1) & 0b11
+    if form == 0 {
+        let m = decode_from(mut cpu)?
+        let r = RegArg.from_bits(m.reg, bits)
+        let right = r.read(cpu.regs)
+        let left = read_operand(cpu, m.rm, bits)
+        let result = apply(mut cpu, op, left, right, bits, mask)
+        if op != AluOp.Cmp {
+            write_operand(mut cpu, m.rm, bits, result)
+        }
+    } else if form == 1 {
+        let m = decode_from(mut cpu)?
+        let r = RegArg.from_bits(m.reg, bits)
+        let left = r.read(cpu.regs)
+        let right = read_operand(cpu, m.rm, bits)
+        let result = apply(mut cpu, op, left, right, bits, mask)
+        if op != AluOp.Cmp {
+            r.write(mut cpu.regs, result)
+        }
+    } else if form == 2 {
+        let imm = if bits == 16 {
+            fetch_u16(mut cpu)
+        } else {
+            fetch_u8(mut cpu).to_u16()
+        }
+        let ax = Operand.Reg(Reg16.Ax.code())
+        let left = read_operand(cpu, ax, bits)
+        let result = apply(mut cpu, op, left, imm, bits, mask)
+        if op != AluOp.Cmp {
+            write_operand(mut cpu, ax, bits, result)
+        }
+    } else {
+        return .Err(ExecError.SegmentTransfer(opcode))
+    }
+    .Ok(())
+}
+
+priv fn alu_group_imm(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let m = decode_from(mut cpu)?
+    let op = alu_op(m.reg & 0b111)
+    let form = opcode & 0b11
+    let bits: u8 = if (form & 1) != 0 { 16 } else { 8 }
+    let mask = width_mask(bits)
+    let imm = if form == 0b01 {
+        fetch_u16(mut cpu)
+    } else {
+        let raw = fetch_u8(mut cpu)
+        if form == 0b11 {
+            raw.to_i8().to_i16().to_u16()
+        } else {
+            raw.to_u16()
+        }
+    }
+    let left = read_operand(cpu, m.rm, bits)
+    let result = apply(mut cpu, op, left, imm, bits, mask)
+    if op != AluOp.Cmp {
+        write_operand(mut cpu, m.rm, bits, result)
+    }
+    .Ok(())
+}
+
+priv fn mov_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let wide = opcode >= 0x8C && opcode <= 0x8E
+    let bits: u8 = if wide || (opcode & 1) != 0 { 16 } else { 8 }
+    let m = decode_from(mut cpu)?
+    let reg_field = m.reg & 0b111
+    if opcode == 0x88 || opcode == 0x89 {
+        let right = RegArg.from_bits(reg_field, bits).read(cpu.regs)
+        write_operand(mut cpu, m.rm, bits, right)
+    } else if opcode == 0x8A || opcode == 0x8B {
+        let value = read_operand(cpu, m.rm, bits)
+        RegArg.from_bits(reg_field, bits).write(mut cpu.regs, value)
+    } else if opcode == 0x8C {
+        let value = cpu.regs.segment(Seg.from_bits(reg_field))
+        write_operand(mut cpu, m.rm, 16, value)
+    } else if opcode == 0x8E {
+        let value = read_operand(cpu, m.rm, 16)
+        cpu.regs.set_segment(Seg.from_bits(reg_field), value)
+    } else if opcode == 0x8D {
+        match m.rm {
+            .Mem { seg: _, base, disp } => {
+                let value = offset_of(cpu.regs, base, disp)
+                RegArg.from_bits(reg_field, bits).write(mut cpu.regs, value)
+            }
+            _ => return .Err(ExecError.BadLea(opcode)),
+        }
+    } else if opcode == 0x8F {
+        let value = pop(mut cpu)
+        write_operand(mut cpu, m.rm, 16, value)
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+    .Ok(())
+}
+
+priv fn mov_accumulator_offset(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let offset = fetch_u16(mut cpu)
+    let segment = cpu.regs.segment(operand_seg(cpu))
+    if opcode == 0xA0 {
+        let v = cpu.mem.read_u8(segment, offset)
+        cpu.regs.set_byte(Reg8.Al, v)
+    } else if opcode == 0xA1 {
+        let v = cpu.mem.read_u16(segment, offset)
+        cpu.regs.set_word(Reg16.Ax, v)
+    } else if opcode == 0xA2 {
+        let v = cpu.regs.byte(Reg8.Al)
+        cpu.mem.write_u8(segment, offset, v)
+    } else if opcode == 0xA3 {
+        let v = cpu.regs.word(Reg16.Ax)
+        cpu.mem.write_u16(segment, offset, v)
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+    .Ok(())
+}
+
+priv fn test_against_register(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if (opcode & 1) != 0 { 16 } else { 8 }
+    let m = decode_from(mut cpu)?
+    let right = RegArg.from_bits(m.reg & 0b111, bits).read(cpu.regs)
+    let left = read_operand(cpu, m.rm, bits)
+    alu_logic(left, right, LogicOp.And, width_mask(bits), bits, mut cpu.regs.flags)
+    .Ok(())
+}
+
+priv fn xchg_memory(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if opcode == 0x87 { 16 } else { 8 }
+    let m = decode_from(mut cpu)?
+    let reg = RegArg.from_bits(m.reg & 0b111, bits)
+    let saved = read_operand(cpu, m.rm, bits)
+    let from_reg = reg.read(cpu.regs)
+    write_operand(mut cpu, m.rm, bits, from_reg)
+    reg.write(mut cpu.regs, saved)
+    .Ok(())
+}
+
+priv fn mov_to_immediate(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if opcode == 0xC7 { 16 } else { 8 }
+    let m = decode_from(mut cpu)?
+    let value = if bits == 16 {
+        fetch_u16(mut cpu)
+    } else {
+        fetch_u8(mut cpu).to_u16()
+    }
+    write_operand(mut cpu, m.rm, bits, value)
+    .Ok(())
+}
+
+priv fn pop_to_memory(mut cpu: Cpu, _opcode: u8) -> Result<(), ExecError> {
+    let m = decode_from(mut cpu)?
+    let value = pop(mut cpu)
+    write_operand(mut cpu, m.rm, 16, value)
+    .Ok(())
+}
+
+priv fn load_far_pointer(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let m = decode_from(mut cpu)?
+    match m.rm {
+        .Mem { seg, base, disp } => {
+            let at = offset_of(cpu.regs, base, disp)
+            let in_segment = cpu.regs.segment(seg)
+            let offset = cpu.mem.read_u16(in_segment, at)
+            let far = cpu.mem.read_u16(in_segment, at.wrapping_add(2))
+            RegArg.from_bits(m.reg & 0b111, 16).write(mut cpu.regs, offset)
+            let target = if opcode == 0xC4 { Seg.Es } else { Seg.Ds }
+            cpu.regs.set_segment(target, far)
+            .Ok(())
+        }
+        _ => .Err(ExecError.NotOn8086(opcode)),
+    }
+}
+
+priv fn string_op(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let rep = match cpu.rep {
+        .Some(r) => r,
+        .None => return string_op_once(mut cpu, opcode),
+    }
+    while cpu.regs.word(Reg16.Cx) != 0 {
+        string_op_once(mut cpu, opcode)?
+        let cx = cpu.regs.word(Reg16.Cx)
+        cpu.regs.set_word(Reg16.Cx, cx - 1)
+        if opcode == 0xA6 || opcode == 0xA7 || opcode == 0xAE || opcode == 0xAF {
+            let equal = cpu.regs.flags.get(ZF)
+            let keep_going = if rep == Rep.Rep { equal } else { !equal }
+            if !keep_going {
+                break
+            }
+        }
+    }
+    .Ok(())
+}
+
+priv fn string_op_once(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let word = (opcode & 1) != 0
+    let step_size: u16 = if word { 2 } else { 1 }
+    let src = cpu.regs.segment(operand_seg(cpu))
+    let es = cpu.regs.segment(Seg.Es)
+    let si = cpu.regs.word(Reg16.Si)
+    let di = cpu.regs.word(Reg16.Di)
+    let uses_si = opcode >= 0xA4 && opcode <= 0xA7 || opcode == 0xAC || opcode == 0xAD
+    let uses_di = !(opcode == 0xAC || opcode == 0xAD)
+
+    if opcode == 0xA4 || opcode == 0xA5 {
+        let value = if word {
+            cpu.mem.read_u16(src, si)
+        } else {
+            cpu.mem.read_u8(src, si).to_u16()
+        }
+        if word {
+            cpu.mem.write_u16(es, di, value)
+        } else {
+            cpu.mem.write_u8(es, di, value.to_u8())
+        }
+    } else if opcode == 0xA6 || opcode == 0xA7 {
+        let a = if word {
+            cpu.mem.read_u16(src, si)
+        } else {
+            cpu.mem.read_u8(src, si).to_u16()
+        }
+        let b = if word {
+            cpu.mem.read_u16(es, di)
+        } else {
+            cpu.mem.read_u8(es, di).to_u16()
+        }
+        compare(mut cpu, a, b, word)
+    } else if opcode == 0xAA || opcode == 0xAB {
+        let value = if word {
+            cpu.regs.word(Reg16.Ax)
+        } else {
+            cpu.regs.byte(Reg8.Al).to_u16()
+        }
+        if word {
+            cpu.mem.write_u16(es, di, value)
+        } else {
+            cpu.mem.write_u8(es, di, value.to_u8())
+        }
+    } else if opcode == 0xAC || opcode == 0xAD {
+        let value = if word {
+            cpu.mem.read_u16(src, si)
+        } else {
+            cpu.mem.read_u8(src, si).to_u16()
+        }
+        if word {
+            cpu.regs.set_word(Reg16.Ax, value)
+        } else {
+            cpu.regs.set_byte(Reg8.Al, value.to_u8())
+        }
+    } else if opcode == 0xAE || opcode == 0xAF {
+        let a = if word {
+            cpu.regs.word(Reg16.Ax)
+        } else {
+            cpu.regs.byte(Reg8.Al).to_u16()
+        }
+        let b = if word {
+            cpu.mem.read_u16(es, di)
+        } else {
+            cpu.mem.read_u8(es, di).to_u16()
+        }
+        compare(mut cpu, a, b, word)
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+    if uses_si {
+        si = if cpu.regs.flags.get(DF) { si.wrapping_sub(step_size) } else { si.wrapping_add(step_size) }
+        cpu.regs.set_word(Reg16.Si, si)
+    }
+    if uses_di {
+        di = if cpu.regs.flags.get(DF) { di.wrapping_sub(step_size) } else { di.wrapping_add(step_size) }
+        cpu.regs.set_word(Reg16.Di, di)
+    }
+    .Ok(())
+}
+
+priv fn compare(mut cpu: Cpu, a: u16, b: u16, word: bool) {
+    let bits: u8 = if word { 16 } else { 8 }
+    let mask = width(bits)
+    let result = a.wrapping_sub(b) & mask
+    let low = result.to_u8()
+    cpu.regs.flags.set(ZF, result == 0)
+    cpu.regs.flags.set(CF, (a & mask) < (b & mask))
+    cpu.regs.flags.set(OF, sign_bit(a, bits) != sign_bit(b, bits) && sign_bit(result, bits) != sign_bit(a, bits))
+    cpu.regs.flags.set(SF, sign_bit(result, bits))
+    cpu.regs.flags.set(PF, parity_even(low))
+    cpu.regs.flags.set(AF, ((a ^ b ^ result) & 0x10) != 0)
+}
+
+priv fn test_accumulator(mut cpu: Cpu, bits: u8) -> Result<(), ExecError> {
+    let left = if bits == 16 {
+        cpu.regs.word(Reg16.Ax)
+    } else {
+        cpu.regs.byte(Reg8.Al).to_u16()
+    }
+    let right = if bits == 16 {
+        fetch_u16(mut cpu)
+    } else {
+        fetch_u8(mut cpu).to_u16()
+    }
+    let result = left & right
+    cpu.regs.flags.set(CF, false)
+    cpu.regs.flags.set(OF, false)
+    set_result_flags(result, bits, mut cpu.regs.flags)
+    .Ok(())
+}
+
+priv fn port_op(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let immediate = opcode >= 0xE4 && opcode <= 0xE7
+    let port = if immediate {
+        fetch_u8(mut cpu).to_u16()
+    } else {
+        cpu.regs.word(Reg16.Dx)
+    }
+    let word = (opcode & 1) != 0
+    if opcode == 0xE4 || opcode == 0xE5 || opcode == 0xEC || opcode == 0xED {
+        if word {
+            let v = cpu.bus.read_word(port)
+            cpu.regs.set_word(Reg16.Ax, v)
+        } else {
+            let v = cpu.bus.read(port)
+            cpu.regs.set_byte(Reg8.Al, v)
+        }
+    } else if opcode == 0xE6 || opcode == 0xE7 || opcode == 0xEE || opcode == 0xEF {
+        let value = if word {
+            cpu.regs.word(Reg16.Ax)
+        } else {
+            cpu.regs.byte(Reg8.Al).to_u16()
+        }
+        if word {
+            cpu.bus.write_word(port, value)
+        } else {
+            cpu.bus.write(port, value.to_u8())
+        }
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+    .Ok(())
+}
+
+priv fn segment_push_pop(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let seg = match opcode {
+        0x06 => Seg.Es
+        0x0E => Seg.Cs
+        0x16 => Seg.Ss
+        0x1E => Seg.Ds
+        0x07 => Seg.Es
+        0x17 => Seg.Ss
+        0x1F => Seg.Ds
+        0x0F => Seg.Cs
+        other => return .Err(ExecError.UnknownOpcode(other)),
+    }
+    let popping = opcode == 0x07 || opcode == 0x0F || opcode == 0x17 || opcode == 0x1F
+    if popping {
+        let v = pop(mut cpu)
+        cpu.regs.set_segment(seg, v)
+    } else {
+        let v = cpu.regs.segment(seg)
+        push(mut cpu, v)
+    }
+    .Ok(())
+}
+
+priv fn loop_op(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let rel = fetch_disp8(mut cpu)
+    let cx = cpu.regs.word(Reg16.Cx)
+    if opcode == 0xE3 {
+        if cx == 0 {
+            cpu.regs.ip = (cpu.regs.ip.to_i16().to_i32() + rel.to_i32()).to_u16()
+        }
+        return .Ok(())
+    }
+    let next = cx.wrapping_sub(1)
+    cpu.regs.set_word(Reg16.Cx, next)
+    let take = if opcode == 0xE0 {
+        !cpu.regs.flags.get(ZF)
+    } else if opcode == 0xE1 {
+        cpu.regs.flags.get(ZF)
+    } else {
+        next != 0
+    }
+    if take {
+        cpu.regs.ip = (cpu.regs.ip.to_i16().to_i32() + rel.to_i32()).to_u16()
+    }
+    .Ok(())
+}
+
+priv fn inc_dec(mut cpu: Cpu, op: Operand, bits: u8, up: bool) -> Result<(), ExecError> {
+    let mask = width(bits)
+    let before = read_operand(cpu, op, bits) & mask
+    let after = if up {
+        before.wrapping_add(1) & mask
+    } else {
+        before.wrapping_sub(1) & mask
+    }
+    write_operand(mut cpu, op, bits, after)
+    let crossed = sign_bit(before, bits) != sign_bit(after, bits)
+    let from_the_right_end = if up { !sign_bit(before, bits) } else { sign_bit(before, bits) }
+    cpu.regs.flags.set(OF, crossed && from_the_right_end)
+    cpu.regs.flags.set(SF, sign_bit(after, bits))
+    cpu.regs.flags.set(ZF, after == 0)
+    cpu.regs.flags.set(AF, ((before ^ after) & 0x10) != 0)
+    cpu.regs.flags.set(PF, parity_even(after.to_u8()))
+    .Ok(())
+}
+
+priv fn jcc(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let condition = opcode - 0x70
+    let taken = if condition == 0x0 {
+        cpu.regs.flags.get(OF)
+    } else if condition == 0x1 {
+        !cpu.regs.flags.get(OF)
+    } else if condition == 0x2 {
+        cpu.regs.flags.get(CF)
+    } else if condition == 0x3 {
+        !cpu.regs.flags.get(CF)
+    } else if condition == 0x4 {
+        cpu.regs.flags.get(ZF)
+    } else if condition == 0x5 {
+        !cpu.regs.flags.get(ZF)
+    } else if condition == 0x6 {
+        cpu.regs.flags.get(CF) || cpu.regs.flags.get(ZF)
+    } else if condition == 0x7 {
+        !cpu.regs.flags.get(CF) && !cpu.regs.flags.get(ZF)
+    } else if condition == 0x8 {
+        cpu.regs.flags.get(SF)
+    } else if condition == 0x9 {
+        !cpu.regs.flags.get(SF)
+    } else if condition == 0xA {
+        cpu.regs.flags.get(PF)
+    } else if condition == 0xB {
+        !cpu.regs.flags.get(PF)
+    } else if condition == 0xC {
+        cpu.regs.flags.get(SF) != cpu.regs.flags.get(OF)
+    } else if condition == 0xD {
+        cpu.regs.flags.get(SF) == cpu.regs.flags.get(OF)
+    } else if condition == 0xE {
+        cpu.regs.flags.get(ZF) || (cpu.regs.flags.get(SF) != cpu.regs.flags.get(OF))
+    } else {
+        !cpu.regs.flags.get(ZF) && (cpu.regs.flags.get(SF) == cpu.regs.flags.get(OF))
+    }
+    let rel = fetch_disp8(mut cpu)
+    if taken {
+        cpu.regs.ip = (cpu.regs.ip.to_i16().to_i32() + rel.to_i32()).to_u16()
+    }
+    .Ok(())
+}
+
+priv fn jmp_relative(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let rel: i16 = if opcode == 0xEB {
+        fetch_disp8(mut cpu)
+    } else {
+        fetch_u16(mut cpu).to_i16()
+    }
+    cpu.regs.ip = (cpu.regs.ip.to_i16().to_i32() + rel.to_i32()).to_u16()
+    .Ok(())
+}
+
+priv fn call_relative(mut cpu: Cpu) -> Result<(), ExecError> {
+    let rel = fetch_u16(mut cpu)
+    let ret_ip = cpu.regs.ip
+    push(mut cpu, ret_ip)
+    cpu.call_depth = cpu.call_depth.saturating_add(1)
+    cpu.regs.ip = (ret_ip.to_i16().to_i32() + rel.to_i16().to_i32()).to_u16()
+    .Ok(())
+}
+
+priv fn ret(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let adjust = if opcode == 0xC0 || opcode == 0xC2 {
+        fetch_u16(mut cpu)
+    } else {
+        0u16
+    }
+    cpu.regs.ip = pop(mut cpu)
+    let sp = cpu.regs.word(Reg16.Sp).wrapping_add(adjust)
+    cpu.regs.set_word(Reg16.Sp, sp)
+    cpu.call_depth = cpu.call_depth.saturating_sub(1)
+    .Ok(())
+}
+
+priv fn int(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let vector = if opcode == 0xCC {
+        3u8
+    } else {
+        fetch_u8(mut cpu)
+    }
+    cpu.interrupt(vector)
+    .Ok(())
+}
+
+priv fn iret(mut cpu: Cpu) {
+    let ip = pop(mut cpu)
+    let cs = pop(mut cpu)
+    let flags = pop(mut cpu)
+    cpu.regs.ip = ip
+    cpu.regs.set_segment(Seg.Cs, cs)
+    cpu.regs.flags = Flags.popped(flags)
+    cpu.call_depth = cpu.call_depth.saturating_sub(1)
+}
+
+priv fn ret_far(mut cpu: Cpu, opcode: u8) {
+    let release = if opcode == 0xC8 || opcode == 0xCA {
+        fetch_u16(mut cpu)
+    } else {
+        0u16
+    }
+    cpu.regs.ip = pop(mut cpu)
+    let cs = pop(mut cpu)
+    cpu.regs.set_segment(Seg.Cs, cs)
+    let sp = cpu.regs.word(Reg16.Sp).wrapping_add(release)
+    cpu.regs.set_word(Reg16.Sp, sp)
+    cpu.call_depth = cpu.call_depth.saturating_sub(1)
+}
+
+priv fn into(mut cpu: Cpu) {
+    if cpu.regs.flags.get(OF) {
+        cpu.interrupt(4)
+    }
+}
+
+priv fn call_far_immediate(mut cpu: Cpu) {
+    let offset = fetch_u16(mut cpu)
+    let segment = fetch_u16(mut cpu)
+    let cs = cpu.regs.segment(Seg.Cs)
+    let ret_ip = cpu.regs.ip
+    push(mut cpu, cs)
+    push(mut cpu, ret_ip)
+    cpu.call_depth = cpu.call_depth.saturating_add(1)
+    cpu.regs.ip = offset
+    cpu.regs.set_segment(Seg.Cs, segment)
+}
+
+priv fn jmp_far_immediate(mut cpu: Cpu) {
+    let offset = fetch_u16(mut cpu)
+    let segment = fetch_u16(mut cpu)
+    cpu.regs.ip = offset
+    cpu.regs.set_segment(Seg.Cs, segment)
+}
+
+priv fn operand_seg(cpu: Cpu) -> Seg {
+    match cpu.seg_override {
+        .Some(s) => s,
+        .None => Seg.Ds,
+    }
+}
+
+priv fn salc(mut cpu: Cpu) {
+    let carry = cpu.regs.flags.get(CF)
+    cpu.regs.set_byte(Reg8.Al, if carry { 0xFF } else { 0x00 })
+}
+
+priv fn escape(mut cpu: Cpu) -> Result<(), ExecError> {
+    let _ = decode_from(mut cpu)?
+    .Ok(())
+}
+
+priv fn ff_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let m = decode_from(mut cpu)?
+    let digit = m.reg & 0b111
+    if digit == 0 {
+        return inc_dec(mut cpu, m.rm, 16, true)
+    } else if digit == 1 {
+        return inc_dec(mut cpu, m.rm, 16, false)
+    } else if digit == 2 {
+        let ret_ip = cpu.regs.ip
+        let target = read_operand(cpu, m.rm, 16)
+        push(mut cpu, ret_ip)
+        cpu.call_depth = cpu.call_depth.saturating_add(1)
+        cpu.regs.ip = target
+        return .Ok(())
+    } else if digit == 4 {
+        let target = read_operand(cpu, m.rm, 16)
+        cpu.regs.ip = target
+        return .Ok(())
+    } else if digit == 3 || digit == 5 {
+        match m.rm {
+            .Mem { seg, base, disp } => {
+                let at = offset_of(cpu.regs, base, disp)
+                let segment_base = cpu.regs.segment(seg)
+                let offset = cpu.mem.read_u16(segment_base, at)
+                let segment = cpu.mem.read_u16(segment_base, at.wrapping_add(2))
+                if digit == 3 {
+                    let cs = cpu.regs.segment(Seg.Cs)
+                    let ret_ip = cpu.regs.ip
+                    push(mut cpu, cs)
+                    push(mut cpu, ret_ip)
+                    cpu.call_depth = cpu.call_depth.saturating_add(1)
+                }
+                cpu.regs.ip = offset
+                cpu.regs.set_segment(Seg.Cs, segment)
+                return .Ok(())
+            }
+            _ => return .Err(ExecError.UnsupportedFFGroup(digit)),
+        }
+    } else if digit == 6 || digit == 7 {
+        let value = match m.rm {
+            .Reg(n) => {
+                if Reg16.from_bits(n) == Reg16.Sp {
+                    pushed_register(cpu.regs, Reg16.Sp)
+                } else {
+                    read_operand(cpu, m.rm, 16)
+                }
+            }
+            _ => read_operand(cpu, m.rm, 16),
+        }
+        push(mut cpu, value)
+        return .Ok(())
+    }
+    .Err(ExecError.UnsupportedFFGroup(opcode))
+}
+
+// ------------------------------------------------------------ decode helpers
+
+priv fn alu_op(index: u8) -> AluOp {
+    let op = index & 0b111
+    if op == 0 {
+        AluOp.Add
+    } else if op == 1 {
+        AluOp.Or
+    } else if op == 2 {
+        AluOp.Adc
+    } else if op == 3 {
+        AluOp.Sbb
+    } else if op == 4 {
+        AluOp.And
+    } else if op == 5 {
+        AluOp.Sub
+    } else if op == 6 {
+        AluOp.Xor
+    } else {
+        AluOp.Cmp
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum AluOp {
+    Add
+    Or
+    Adc
+    Sbb
+    And
+    Sub
+    Xor
+    Cmp
+}
+
+priv fn apply(mut cpu: Cpu, op: AluOp, left: u16, right: u16, bits: u8, mask: u16) -> u16 {
+    let carry = cpu.regs.flags.get(CF)
+    match op {
+        .Add => alu_add(left, right, false, mask, bits, mut cpu.regs.flags)
+        .Adc => alu_add(left, right, carry, mask, bits, mut cpu.regs.flags)
+        .Sub | .Cmp => alu_sub(left, right, false, mask, bits, mut cpu.regs.flags)
+        .Sbb => alu_sub(left, right, carry, mask, bits, mut cpu.regs.flags)
+        .And => alu_logic(left, right, LogicOp.And, mask, bits, mut cpu.regs.flags)
+        .Or => alu_logic(left, right, LogicOp.Or, mask, bits, mut cpu.regs.flags)
+        .Xor => alu_logic(left, right, LogicOp.Xor, mask, bits, mut cpu.regs.flags)
+    }
+}
+
+priv fn decode_from(mut cpu: Cpu) -> Result<ModRm, ExecError> {
+    let seg = cpu.regs.segment(Seg.Cs)
+    let start = cpu.regs.ip
+    let window: [u8; 4] = [0, 0, 0, 0]
+    let i = 0u64
+    while i < 4 {
+        window[i] = cpu.mem.read_u8(seg, start.wrapping_add(i.to_u16()))
+        i += 1u64
+    }
+    let cursor = 0u16
+    let result = decode_modrm(window, mut cursor, Seg.Ds)
+    cpu.regs.ip = start.wrapping_add(cursor)
+    let decoded = match result {
+        .Ok(m) => m,
+        .Err(e) => return .Err(from_decode(e)),
+    }
+    match decoded.rm {
+        .Mem { seg: _, base, disp } => {
+            let new_seg = match cpu.seg_override {
+                .Some(s) => s,
+                .None => base.default_segment(),
+            }
+            .Ok(ModRm {
+                reg: decoded.reg
+                mod_bits: decoded.mod_bits
+                rm: Operand.Mem { seg: new_seg, base: base, disp: disp }
+            })
+        }
+        _ => .Ok(decoded),
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum RegArg {
+    R8(Reg8)
+    R16(Reg16)
+}
+
+priv fn RegArg.from_bits(field: u8, bits: u8) -> RegArg {
+    if bits == 8 {
+        RegArg.R8(Reg8.from_bits(field))
+    } else {
+        RegArg.R16(Reg16.from_bits(field))
+    }
+}
+
+priv fn RegArg.read(r: RegArg, regs: Registers) -> u16 {
+    match r {
+        .R8(reg) => regs.byte(reg).to_u16()
+        .R16(reg) => regs.word(reg)
+    }
+}
+
+priv fn RegArg.write(r: RegArg, mut regs: Registers, value: u16) {
+    match r {
+        .R8(reg) => regs.set_byte(reg, value.to_u8())
+        .R16(reg) => regs.set_word(reg, value)
+    }
+}
+
+priv fn width(bits: u8) -> u16 {
+    if bits == 8 { 0x00FF } else { 0xFFFF }
+}
+
+/// `D7` is `XLAT`: AL takes the table byte at operand_seg:[BX + unsigned AL].
+priv fn xlat(mut cpu: Cpu) {
+    let index = cpu.regs.byte(Reg8.Al).to_u16()
+    let at = cpu.regs.word(Reg16.Bx).wrapping_add(index)
+    let table = cpu.regs.segment(operand_seg(cpu))
+    let value = cpu.mem.read_u8(table, at)
+    cpu.regs.set_byte(Reg8.Al, value)
+}
+
+// ------------------------------------------------------- shifts and rotates
+
+priv fn msb(bits: u8) -> u16 {
+    if bits == 8 { 0x80 } else { 0x8000 }
+}
+priv fn lsb(_bits: u8) -> u16 {
+    0x0001
+}
+
+priv fn signed_overflow_shift(before: u16, after: u16, op: u8, bits: u8, _cf: bool) -> bool {
+    if op <= 4 {
+        ((after & msb(bits)) != 0) != ((before & msb(bits)) != 0)
+    } else if op == 5 {
+        (before & msb(bits)) != 0
+    } else {
+        false
+    }
+}
+
+priv fn shift_left(value: u16, count: u16, bits: u8) -> (u16, bool) {
+    let mask = width(bits)
+    let v = value & mask
+    let cf = false
+    let i = 0u16
+    while i < count {
+        cf = (v & msb(bits)) != 0
+        v = (v << 1u16) & mask
+        i += 1u16
+    }
+    (v, cf)
+}
+
+priv fn shift_right(value: u16, count: u16, bits: u8, arithmetic: bool) -> (u16, bool) {
+    let mask = width(bits)
+    let r = value & mask
+    let cf = false
+    let i = 0u16
+    while i < count {
+        cf = (r & lsb(bits)) != 0
+        if arithmetic {
+            let fill = if (r & msb(bits)) != 0 { msb(bits) } else { 0u16 }
+            r = (r >> 1u16) | fill
+        } else {
+            r = (r >> 1u16) & mask
+        }
+        i += 1u16
+    }
+    (r, cf)
+}
+
+priv fn rotate(value: u16, count: u16, bits: u8, carry_in: bool, op: u8) -> (u16, bool, bool) {
+    let mask = width(bits)
+    let top = msb(bits)
+    let v = value & mask
+    let carry = carry_in
+    let overflow = false
+    let i = 0u16
+    while i < count {
+        let before = v
+        if op == 0 {
+            carry = (before & top) != 0
+            let bit: u16 = if carry { 1 } else { 0 }
+            v = ((before << 1u16) & mask) | bit
+        } else if op == 1 {
+            carry = (before & 1u16) != 0
+            let bit: u16 = if carry { top } else { 0 }
+            v = (before >> 1u16) | bit
+        } else if op == 2 {
+            let next = (before & top) != 0
+            let bit: u16 = if carry { 1 } else { 0 }
+            v = ((before << 1u16) & mask) | bit
+            carry = next
+        } else {
+            let next = (before & 1u16) != 0
+            let bit: u16 = if carry { top } else { 0 }
+            v = (before >> 1u16) | bit
+            carry = next
+        }
+        overflow = sign_bit(before, bits) != sign_bit(v, bits)
+        i += 1u16
+    }
+    let cf = if op == 0 {
+        (v & 1u16) != 0
+    } else if op == 1 {
+        (v & top) != 0
+    } else {
+        carry
+    }
+    (v, cf, overflow)
+}
+
+priv fn shift_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if (opcode & 1) != 0 { 16 } else { 8 }
+    let from_cl = opcode >= 0xD2
+    let m = decode_from(mut cpu)?
+    let op = m.reg & 0b111
+    let count: u16 = if from_cl {
+        cpu.regs.byte(Reg8.Cl).to_u16()
+    } else {
+        1u16
+    }
+    let value = read_operand(cpu, m.rm, bits)
+    let carry_in = cpu.regs.flags.get(CF)
+    let out = if op <= 3 {
+        rotate(value, count, bits, carry_in, op)
+    } else if op == 4 {
+        let pair = shift_left(value, count, bits)
+        (pair.0, pair.1, false)
+    } else if op == 5 {
+        let pair = shift_right(value, count, bits, false)
+        (pair.0, pair.1, false)
+    } else if op == 6 {
+        (if count == 0 { value } else { width(bits) }, false, false)
+    } else {
+        let pair = shift_right(value, count, bits, true)
+        (pair.0, pair.1, false)
+    }
+    let result = out.0
+    let cf = out.1
+    let rotate_overflow = out.2
+    let rotates = op <= 3
+    if count != 0 {
+        cpu.regs.flags.set(CF, cf)
+        if rotates {
+            cpu.regs.flags.set(OF, rotate_overflow)
+        } else if count == 1 {
+            cpu.regs.flags.set(OF, signed_overflow_shift(value, result, op, bits, cf))
+        }
+        if !rotates {
+            set_result_flags(result, bits, mut cpu.regs.flags)
+        }
+    }
+    write_operand(mut cpu, m.rm, bits, result)
+    .Ok(())
+}
+
+// ------------------------------------------------------------- BCD and decimal
+
+priv fn daa(mut cpu: Cpu, add: bool) {
+    let old_cf = cpu.regs.flags.get(CF)
+    let old_af = cpu.regs.flags.get(AF)
+    let al = cpu.regs.byte(Reg8.Al)
+    let old_al = al
+    let low = (al & 0x0F) > 9 || old_af
+    if add {
+        if low {
+            al = al.wrapping_add(0x06u8)
+        }
+    } else if low {
+        al = al.wrapping_sub(0x06u8)
+    }
+    cpu.regs.flags.set(AF, low)
+    let cf = old_cf
+    let tens = old_cf || (old_al > 0x99 && (!old_af || old_al >= 0xA0))
+    if tens {
+        cf = true
+        al = if add {
+            al.wrapping_add(0x60u8)
+        } else {
+            al.wrapping_sub(0x60u8)
+        }
+    }
+    cpu.regs.flags.set(CF, cf)
+    cpu.regs.set_byte(Reg8.Al, al)
+    cpu.regs.flags.set(ZF, al == 0)
+    cpu.regs.flags.set(SF, (al & 0x80) != 0)
+    cpu.regs.flags.set(PF, parity_even(al))
+}
+
+priv fn aaa(mut cpu: Cpu, add: bool) {
+    let old_af = cpu.regs.flags.get(AF)
+    let al = cpu.regs.byte(Reg8.Al)
+    let adjust = add
+    let carry = (al & 0x0F) > 9 || old_af
+    if carry {
+        let delta: u8 = if adjust { 0x06u8 } else { 0xFAu8 }
+        al = al.wrapping_add(delta)
+        let ah = cpu.regs.byte(Reg8.Ah)
+        cpu.regs.set_byte(Reg8.Ah, ah.wrapping_add(if adjust { 1u8 } else { 0xFFu8 }))
+    }
+    al &= 0x0F
+    cpu.regs.set_byte(Reg8.Al, al)
+    cpu.regs.flags.set(AF, carry)
+    cpu.regs.flags.set(CF, carry)
+}
+
+priv fn aam(mut cpu: Cpu) {
+    let base = fetch_u8(mut cpu)
+    if base == 0 {
+        divide_error(mut cpu)
+        return
+    }
+    let al = cpu.regs.byte(Reg8.Al)
+    cpu.regs.set_byte(Reg8.Ah, al / base)
+    let rem = al % base
+    cpu.regs.set_byte(Reg8.Al, rem)
+    set_result_flags(rem.to_u16(), 8, mut cpu.regs.flags)
+}
+
+priv fn aad(mut cpu: Cpu) {
+    let base = fetch_u8(mut cpu)
+    let al = cpu.regs.byte(Reg8.Al)
+    if base == 0 {
+        cpu.regs.set_byte(Reg8.Ah, 0)
+        cpu.regs.flags.set(CF, false)
+        cpu.regs.flags.set(AF, false)
+        set_result_flags(al.to_u16(), 8, mut cpu.regs.flags)
+        return
+    }
+    let sum = (cpu.regs.byte(Reg8.Ah).to_u16() * base.to_u16() + al.to_u16()) & 0x00FF
+    cpu.regs.set_word(Reg16.Ax, sum)
+    set_result_flags(sum, 8, mut cpu.regs.flags)
+}
+
+// ---------------------------------------------------------------- multiply and divide
+
+priv fn mul_group(mut cpu: Cpu, opcode: u8) -> Result<(), ExecError> {
+    let bits: u8 = if opcode == 0xF6 { 8 } else { 16 }
+    let m = decode_from(mut cpu)?
+    let op = m.reg & 0b111
+    let operand = read_operand(cpu, m.rm, bits)
+    let ax = cpu.regs.word(Reg16.Ax)
+    let dx = cpu.regs.word(Reg16.Dx)
+
+    if op == 0 || op == 1 {
+        let right = if bits == 16 {
+            fetch_u16(mut cpu)
+        } else {
+            fetch_u8(mut cpu).to_u16()
+        }
+        let result = read_operand(cpu, m.rm, bits) & right
+        cpu.regs.flags.set(CF, false)
+        cpu.regs.flags.set(OF, false)
+        set_result_flags(result, bits, mut cpu.regs.flags)
+        return .Ok(())
+    }
+    if op == 2 {
+        let value = read_operand(cpu, m.rm, bits)
+        let result = (~value) & width(bits)
+        write_operand(mut cpu, m.rm, bits, result)
+        return .Ok(())
+    }
+    if op == 3 {
+        let value = read_operand(cpu, m.rm, bits)
+        let result = 0u16.wrapping_sub(value) & width(bits)
+        write_operand(mut cpu, m.rm, bits, result)
+        cpu.regs.flags.set(CF, value != 0)
+        cpu.regs.flags.set(AF, (value & 0x0F) != 0)
+        cpu.regs.flags.set(OF, sign_bit(value, bits) && sign_bit(result, bits))
+        set_result_flags(result, bits, mut cpu.regs.flags)
+        return .Ok(())
+    }
+
+    let lo: u16 = 0u16
+    let hi: u16 = 0u16
+    if bits == 8 && op == 4 {
+        let a = cpu.regs.byte(Reg8.Al).to_u16()
+        let product = a * operand.to_u8().to_u16()
+        set_mul_flags(mut cpu, (product >> 8u16) == 0)
+        lo = product & 0x00FF
+        hi = product >> 8u16
+    } else if bits == 16 && op == 4 {
+        let product = ax.to_u32() * operand.to_u32()
+        set_mul_flags(mut cpu, (product >> 16u32) == 0)
+        lo = product.to_u16()
+        hi = (product >> 16u32).to_u16()
+    } else if bits == 8 && op == 5 {
+        let a = cpu.regs.byte(Reg8.Al).to_i8().to_i16()
+        let b = operand.to_u8().to_i8().to_i16()
+        let product = a * b
+        let as_word = product.to_u16()
+        let low = as_word & 0x00FF
+        let expected = low.to_u8().to_i8().to_i16().to_u16()
+        set_mul_flags(mut cpu, as_word == expected)
+        lo = low
+        hi = as_word >> 8u16
+    } else if bits == 16 && op == 5 {
+        let a = ax.to_i16().to_i32()
+        let b = operand.to_i16().to_i32()
+        let product = a * b
+        let as_word = product.to_u32()
+        let low = as_word.to_u16()
+        let expected = low.to_i16().to_i32().to_u32() >> 16u32
+        set_mul_flags(mut cpu, (as_word >> 16u32) == expected)
+        lo = low
+        hi = (as_word >> 16u32).to_u16()
+    } else if bits == 8 && op == 6 {
+        let divisor = operand.to_u8()
+        if divisor == 0 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = ax / divisor.to_u16()
+        if quotient > 0xFF {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = (ax % divisor.to_u16()).to_u8()
+        lo = quotient
+        hi = remainder.to_u16()
+    } else if bits == 16 && op == 6 {
+        let divisor = operand
+        if divisor == 0 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let wide = (dx.to_u32() << 16u32) | ax.to_u32()
+        let quotient = wide / divisor.to_u32()
+        if quotient > 0xFFFF {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = wide % divisor.to_u32()
+        lo = quotient.to_u16()
+        hi = remainder.to_u16()
+    } else if bits == 8 && op == 7 {
+        let divisor = operand.to_u8().to_i8()
+        let dividend = ax.to_i16()
+        if divisor == 0 || (dividend == std.i16.MIN && divisor == -1) {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = dividend / divisor.to_i16()
+        if quotient < -127 || quotient > 127 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = dividend % divisor.to_i16()
+        lo = quotient.to_u8().to_u16()
+        hi = remainder.to_u8().to_u16()
+    } else if bits == 16 && op == 7 {
+        let divisor = operand.to_i16()
+        let dividend = ((dx.to_u32() << 16u32) | ax.to_u32()).to_i32()
+        if divisor == 0 || (dividend == std.i32.MIN && divisor == -1) {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let quotient = dividend / divisor.to_i32()
+        if quotient < -32767 || quotient > 32767 {
+            divide_error(mut cpu)
+            return .Ok(())
+        }
+        let remainder = dividend % divisor.to_i32()
+        lo = quotient.to_u16()
+        hi = remainder.to_u16()
+    } else {
+        return .Err(ExecError.UnknownOpcode(opcode))
+    }
+
+    let rep = match cpu.rep { .Some(_) => true, .None => false }
+    let final_lo = if (op == 4 || op == 5) && rep {
+        0u16.wrapping_sub(lo)
+    } else if op == 7 && rep {
+        0u16.wrapping_sub(lo)
+    } else {
+        lo
+    }
+    let final_hi = if (op == 4 || op == 5) && rep {
+        let borrow: u16 = if lo != 0 { 1u16 } else { 0u16 }
+        (~hi).wrapping_add(1u16).wrapping_sub(borrow)
+    } else {
+        hi
+    }
+
+    if bits == 8 {
+        cpu.regs.set_word(Reg16.Ax, (final_lo & 0x00FF) | (final_hi << 8u16))
+    } else {
+        cpu.regs.set_word(Reg16.Ax, final_lo)
+        cpu.regs.set_word(Reg16.Dx, final_hi)
+    }
+    .Ok(())
+}
+
+priv fn set_mul_flags(mut cpu: Cpu, fits: bool) {
+    cpu.regs.flags.set(CF, !fits)
+    cpu.regs.flags.set(OF, !fits)
+}
+
+priv fn divide_error(mut cpu: Cpu) {
+    cpu.interrupt(0)
+}

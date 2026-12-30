@@ -1,0 +1,986 @@
+namespace emo8067.tui.app
+
+const STORES: str = "org 100h\nmov ax, 1234h\nmov [0300h], ax\nmov bx, 5678h\nhlt\n"
+
+const CALL: str = "org 100h\ncall f\nhlt\nf:\nmov ax, 1234h\nret\n"
+
+@derive(Eq, Show)
+priv enum TestLoad {
+    Bad { message: str }
+}
+
+priv fn app_of(source: str, name: str) -> Result<App, TestLoad> needs { std.sys.Fs } {
+    let path = "/${name}.asm"
+    let written: Result<(), TestLoad> = try {
+        std.sys.write_text(path, source)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(.Bad { message: "write failed" })
+    }
+    match written {
+        .Ok(_) => {}
+        .Err(error) => return .Err(error)
+    }
+    match App.new(.Some(path)) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn empty_app() -> Result<App, TestLoad> needs { std.sys.Fs } {
+    match App.new(.None) {
+        .Ok(app) => .Ok(app)
+        .Err(message) => .Err(.Bad { message: message })
+    }
+}
+
+priv fn press(mut app: App, code: u32) {
+    app.key(tui.KeyEvent { code: code, mods: 0u8 })
+}
+
+priv fn press_mod(mut app: App, code: u32, mods: u8) {
+    app.key(tui.KeyEvent { code: code, mods: mods })
+}
+
+priv fn type_text(mut app: App, text: str) {
+    let i: u64 = 0
+    while i < text.len() {
+        let byte = std.text.byte(text, i)
+        press(mut app, byte.to_u32())
+        i += 1u64
+    }
+}
+
+priv fn run_command(mut app: App, command: str) -> Vec<str> {
+    if !app.console_open {
+        press(mut app, ':')
+    }
+    let before = app.debugger.console.output.len()
+    type_text(mut app, command)
+    press(mut app, terminal.KEY_ENTER)
+    let out: Vec<str> = []
+    let i = before
+    while i < app.debugger.console.output.len() {
+        out.push(app.debugger.console.output[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn said(mut app: App, command: str) -> Vec<str> {
+    let lines = run_command(mut app, command)
+    let out: Vec<str> = []
+    let i: u64 = 1
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn status_is(app: App, want: str) -> bool {
+    match app.debugger.status {
+        .Some(s) => s == want
+        .None => false
+    }
+}
+
+priv fn status_none(app: App) -> bool {
+    match app.debugger.status {
+        .None => true
+        .Some(_) => false
+    }
+}
+
+test "tui app watchpoint fires at the write" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "watchpoint-fires")?
+        app.debugger.ui.memory_at = 0x0300
+        press(mut app, 'w')
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert status_is(app, "the machine wrote 0000:0300")
+        assert app.debugger.cpu.regs.ip == 0x0107
+        assert !app.debugger.finished
+        assert app.debugger.cpu.mem.read_u8(0x0000, 0x0300) == 0x34
+    }
+}
+
+test "tui app write elsewhere does not fire the watchpoint" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "watchpoint-miss")?
+        app.debugger.ui.memory_at = 0x0400
+        press(mut app, 'w')
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert status_none(app)
+        assert app.debugger.finished
+    }
+}
+
+test "tui app word write fires the watchpoint on either half" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "watchpoint-word")?
+        app.debugger.ui.memory_at = 0x0301
+        press(mut app, 'w')
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert status_is(app, "the machine wrote 0000:0300")
+    }
+}
+
+test "tui app watchpoint comes off with w again" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "watchpoint-off")?
+        app.debugger.ui.memory_at = 0x0300
+        press(mut app, 'w')
+        assert app.debugger.breakpoints.watchpoints().len() == 1
+        press(mut app, 'w')
+        assert app.debugger.breakpoints.watchpoints().len() == 0
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert status_none(app)
+        assert app.debugger.finished
+    }
+}
+
+test "tui app step back puts the bytes back" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "step-back-bytes")?
+        press(mut app, terminal.KEY_F1 + 7u32)
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.mem.read_u8(0x0000, 0x0300) == 0x34
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.cpu.mem.read_u8(0x0000, 0x0300) == 0x00
+        assert app.debugger.cpu.regs.ip == 0x0103
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+    }
+}
+
+test "tui app step back with nothing to rewind is refused" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "step-back-empty")?
+        let ip = app.debugger.cpu.regs.ip
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert status_is(app, "There are no recorded back steps ....")
+        assert app.debugger.cpu.regs.ip == ip
+        assert app.debugger.steps == 0
+        assert app.debugger.executed.len() == 0
+    }
+}
+
+test "tui app step back over a call puts the depth back" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\ncall f\nhlt\nf:\nmov ax, 1234h\nret\n", "step-back-call")?
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.call_depth == 1
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.cpu.call_depth == 0
+        assert app.debugger.cpu.regs.ip == 0x0100
+    }
+}
+
+test "tui app step back over a halt leaves a machine that can be stepped" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "step-back-halt")?
+        press(mut app, terminal.KEY_F1 + 7u32)
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.finished
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert !app.debugger.finished
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.regs.ip == 0x0104
+    }
+}
+
+test "tui app step over runs a near call to its end" {
+    provide { std.sys.MemFs } {
+        let app = app_of(CALL, "step-over-near")?
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0103
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        assert app.debugger.cpu.call_depth == 0
+    }
+}
+
+test "tui app step over runs a far call to its end" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\ncall 0000:0200h\nhlt\n", "step-over-far")?
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0200, 0xCB)
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0105
+        assert app.debugger.cpu.call_depth == 0
+    }
+}
+
+test "tui app step over runs an indirect call to its end" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov bx, 0200h\ncall bx\nhlt\n", "step-over-indirect")?
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0200, 0xB8)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0201, 0x34)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0202, 0x12)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0203, 0xC3)
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.regs.ip == 0x0103
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0105
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+    }
+}
+
+test "tui app step over of a plain instruction is one step" {
+    provide { std.sys.MemFs } {
+        let app = app_of(STORES, "step-over-plain")?
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0103
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+    }
+}
+
+test "tui app step over of an interrupt runs the handler" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nint 10h\nmov ax, 1234h\nhlt\n", "step-over-int")?
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0040, 0x00)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0041, 0x02)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0042, 0x00)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0043, 0x00)
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0200, 0xCF)
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0102
+        assert app.debugger.cpu.call_depth == 0
+    }
+}
+
+test "tui app step over budget says so" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\ncall f\nhlt\nf:\njmp f\n", "step-over-budget")?
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert status_is(app, "the budget of 100000 instructions ran out")
+    }
+}
+
+test "tui app console p steps over" {
+    provide { std.sys.MemFs } {
+        let app = app_of(CALL, "console-p")?
+        press(mut app, ':')
+        type_text(mut app, "p")
+        press(mut app, terminal.KEY_ENTER)
+        assert app.debugger.cpu.regs.ip == 0x0103
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        let said_lines = app.debugger.console.output
+        let i: u64 = 0
+        while i < said_lines.len() {
+            assert !std.text.contains(said_lines[i], "call tracking")
+            i += 1u64
+        }
+    }
+}
+
+test "tui app instruction that writes nothing leaves watchpoint silent" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nmov [0300h], ax\nnop\nhlt\n", "watchpoint-silent")?
+        app.debugger.ui.memory_at = 0x0300
+        press(mut app, 'w')
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert status_none(app)
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert status_is(app, "the machine wrote 0000:0300")
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert status_none(app)
+    }
+}
+
+test "tui app watchpoint fires with the journal off" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov [0300h], ax\nhlt\n", "watchpoint-no-journal")?
+        app.debugger.cpu.disable_history()
+        app.debugger.ui.memory_at = 0x0300
+        press(mut app, 'w')
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert status_is(app, "the machine wrote 0000:0300")
+    }
+}
+
+test "tui app step over stops at a breakpoint" {
+    provide { std.sys.MemFs } {
+        let app = app_of(CALL, "step-over-breakpoint")?
+        assert app.debugger.breakpoints.add(0x0000, 0x0104, .None).is_ok()
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0104
+        assert status_is(app, "the machine stopped at a breakpoint")
+    }
+}
+
+test "tui app step over stops at a breakpoint inside the procedure" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\ncall f\nhlt\nf:\nnop\nmov ax, 1234h\nret\n", "step-over-breakpoint-inside")?
+        assert app.debugger.breakpoints.add(0x0000, 0x0105, .None).is_ok()
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0105
+        assert status_is(app, "the machine stopped at a breakpoint")
+    }
+}
+
+test "tui app run and step over say the budget the same way" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\njmp $", "run-budget")?
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert status_is(app, "the budget of 100000 instructions ran out")
+        let second = app_of("org 100h\ncall f\nhlt\nf:\njmp f\n", "over-budget")?
+        press(mut second, terminal.KEY_F1 + 6u32)
+        assert status_is(second, "the budget of 100000 instructions ran out")
+    }
+}
+
+test "tui app step back takes the address that ran off the list" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [0x90, 0x90])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.ip = 0x0000
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.executed.len() == 1
+        assert app.debugger.executed[0] == 0x0000
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.executed.len() == 2
+        assert app.debugger.executed[1] == 0x0001
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.executed.len() == 1
+        assert app.debugger.executed[0] == 0x0000
+    }
+}
+
+test "tui app step back after a failing step takes the failed address" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [0x90, 0xC4, 0xC0])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.ip = 0x0000
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.executed.len() == 1
+        press(mut app, terminal.KEY_F1 + 7u32)
+        match app.debugger.status {
+            .Some(text) => assert std.text.starts_with(text, "the machine stopped")
+            .None => assert false
+        }
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.executed.len() == 1
+        assert app.debugger.executed[0] == 0x0000
+    }
+}
+
+test "tui app step over steps from an address with a breakpoint on it" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [0xB8, 0x34, 0x12, 0xBB, 0x78, 0x56, 0xF4])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.ip = 0x0000
+        assert app.debugger.breakpoints.add(0x0000, 0x0000, .None).is_ok()
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip != 0x0000
+        assert !status_is(app, "the machine stopped at a breakpoint")
+    }
+}
+
+test "tui app step over runs nested calls" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [
+            0xE8, 0x01, 0x00, 0xF4, 0xE8, 0x01, 0x00, 0xC3, 0xB8, 0x34, 0x12, 0xC3
+        ])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.ip = 0x0000
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.cpu.regs.ip == 0x0003
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        assert app.debugger.cpu.call_depth == 0
+    }
+}
+
+test "tui app step back after a too big step says so" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [0xF3, 0xAB, 0x90])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.set_word(.Cx, 0xFFFF)
+        app.debugger.cpu.regs.set_word(.Di, 0x0300)
+        app.debugger.cpu.regs.ip = 0x0000
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.history.is_broken()
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert status_is(app, "the step was too big to undo")
+    }
+}
+
+test "tui app function keys are numbered from one" {
+    assert key_of(terminal.KEY_F1) == .Some((emo8067.core.SCAN_FUNCTION_FIRST, 0u8))
+    assert key_of(terminal.KEY_F1 + 11u32) == .Some((0x58u8, 0u8))
+    assert key_of(terminal.KEY_F1 - 1u32) is .None
+    assert key_of(terminal.KEY_F1 + 12u32) is .None
+}
+
+test "tui app console registers show the panel format" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "registers")?
+        let lines = said(mut app, "r")
+        let text = std.text.join(lines, "\n")
+        assert std.text.contains(text, "AX 0000")
+        assert std.text.contains(text, "IP 0100")
+        assert std.text.contains(text, "0000:0100")
+        assert std.text.contains(text, "MOV AX")
+    }
+}
+
+test "tui app console reads and writes a register" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "register")?
+        let lines = said(mut app, "r AX")
+        assert lines.len() == 1
+        assert lines[0] == "AX 0000"
+        let lines = said(mut app, "r AX BEEF")
+        assert lines.len() == 1
+        assert lines[0] == "AX BEEF"
+        assert app.debugger.cpu.regs.word(.Ax) == 0xBEEF
+    }
+}
+
+test "tui app console flags show and write one" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "flags")?
+        let lines = said(mut app, "rf")
+        let i: u64 = 0
+        let saw_cf = false
+        let saw_if = false
+        while i < lines.len() {
+            if lines[i] == "CF 0" { saw_cf = true }
+            if lines[i] == "IF 1" { saw_if = true }
+            i += 1u64
+        }
+        assert saw_cf
+        assert saw_if
+        let lines = said(mut app, "rf CF 1")
+        assert lines.len() == 1
+        assert lines[0] == "CF 1"
+        assert app.debugger.cpu.regs.flags.get(emo8067.core.CF)
+    }
+}
+
+test "tui app console step steps the machine" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-step")?
+        let before = app.debugger.cpu.regs.ip
+        let _ = said(mut app, "t")
+        assert app.debugger.steps == 1
+        assert app.debugger.cpu.regs.ip != before
+    }
+}
+
+test "tui app console dump shows memory and the next block" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-dump")?
+        let lines = said(mut app, "d 0100")
+        assert std.text.starts_with(lines[0], "0000:0100 ")
+        assert std.text.contains(lines[0], "B8 34 12 F4")
+        let next = said(mut app, "d")
+        assert std.text.starts_with(next[0], "0000:0180 ")
+    }
+}
+
+test "tui app console reads and writes ports" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-port")?
+        let lines = said(mut app, "i 0123")
+        assert lines.len() == 1
+        assert lines[0] == "port 0123 = FF"
+        app.debugger.cpu.bus.add_traffic_lights()
+        let lines = said(mut app, "ow 0004 00FF")
+        assert lines.len() == 1
+        assert lines[0] == "wrote 00FF to port 0004"
+        let lines = said(mut app, "iw 0004")
+        assert lines.len() == 1
+        assert lines[0] == "port 0004 = 00FF"
+    }
+}
+
+test "tui app console compare shows only differing bytes" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-compare")?
+        let index: u16 = 0
+        while index < 8u16 {
+            app.debugger.cpu.mem.write_u8(0x0000, 0x0300 + index, 0x10)
+            app.debugger.cpu.mem.write_u8(0x0000, 0x0400 + index, 0x10)
+            index += 1u16
+        }
+        app.debugger.cpu.mem.write_u8(0x0000, 0x0403, 0xBB)
+        let lines = said(mut app, "c 0300 0400")
+        assert lines.len() == 1
+        assert std.text.contains(lines[0], "0000:0303")
+        assert std.text.contains(lines[0], "10")
+        assert std.text.contains(lines[0], "0000:0403")
+        assert std.text.contains(lines[0], "BB")
+        assert said(mut app, "c 0300 0300").len() == 0
+    }
+}
+
+test "tui app console unknown command is refused and changes nothing" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-unknown")?
+        press(mut app, terminal.KEY_F1 + 8u32)
+        let steps = app.debugger.steps
+        let executed = app.debugger.executed.len()
+        let breakpoints = app.debugger.breakpoints.breakpoints().len()
+        let lines = said(mut app, "x")
+        assert std.text.contains(lines[0], "the console does not know the command: x")
+        assert app.debugger.steps == steps
+        assert app.debugger.executed.len() == executed
+        assert app.debugger.breakpoints.breakpoints().len() == breakpoints
+    }
+}
+
+test "tui app console refuses bad hex and out of range values" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-refusal")?
+        let lines = said(mut app, "d 12ZZ")
+        assert std.text.contains(lines[0], "not a hexadecimal number: 12ZZ")
+        let lines = said(mut app, "r AX 12345")
+        assert std.text.contains(lines[0], "value out of range")
+        assert app.debugger.cpu.regs.word(.Ax) == 0
+        assert app.debugger.steps == 0
+    }
+}
+
+test "tui app console says not implemented honestly" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-not-impl")?
+        let lines = said(mut app, "d bx+5")
+        assert std.text.contains(lines[0], "not implemented: effective addresses")
+        let lines = said(mut app, "d lion L 10")
+        assert std.text.contains(lines[0], "not implemented: symbols")
+        assert std.text.contains(lines[0], "no symbol table")
+        assert app.debugger.steps == 0
+    }
+}
+
+test "tui app console echoes and keeps the log" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-log")?
+        let lines = run_command(mut app, "r AX")
+        assert lines[0] == "> r AX"
+        let _ = run_command(mut app, "r AX")
+        assert app.debugger.console.output.len() == 4
+        assert app.debugger.console.output[0] == "> r AX"
+        assert app.debugger.console.output[1] == "AX 0000"
+        assert app.debugger.console.output[2] == "> r AX"
+        assert app.debugger.console.output[3] == "AX 0000"
+    }
+}
+
+test "tui app console dump reads a memory reference and DS segment" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ax, 1234h\nhlt\n", "console-ref")?
+        let lines = said(mut app, "d 0000:0100")
+        assert std.text.starts_with(lines[0], "0000:0100 ")
+        let second = app_of("org 100h\n#ds=0200#\nhlt\n", "console-segment")?
+        let lines = said(mut second, "d DS:0100")
+        assert std.text.starts_with(lines[0], "0200:0100 ")
+    }
+}
+
+test "tui app console step over command" {
+    provide { std.sys.MemFs } {
+        let app = app_of(CALL, "console-step-over")?
+        let lines = said(mut app, "p")
+        assert app.debugger.cpu.regs.ip == 0x0103
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234
+        assert lines.len() > 0
+    }
+}
+
+const DATA: u16 = 0x0040
+
+priv fn asking(name: str) -> Result<App, TestLoad> needs { std.sys.Fs } {
+    let app = app_of("org 100h\nmov ah, 0\nint 16h\nhlt\n", name)?
+    press(mut app, terminal.KEY_F1 + 7u32)
+    press(mut app, terminal.KEY_F1 + 7u32)
+    assert app.debugger.cpu.regs.segment(.Cs) == 0xF400
+    assert app.debugger.cpu.regs.ip == 0x01C0
+    assert app.debugger.cpu.keys_waiting() == 0
+    .Ok(app)
+}
+
+priv fn at_head(app: App) -> (u8, u8) {
+    let head = app.debugger.cpu.mem.read_u16(DATA, 0x001A)
+    (
+        app.debugger.cpu.mem.read_u8(DATA, head),
+        app.debugger.cpu.mem.read_u8(DATA, head + 1u16)
+    )
+}
+
+priv fn guest_buffer_is_baseline(app: App) -> bool {
+    if app.debugger.cpu.mem.read_u16(DATA, 0x001A) != 0x001E { return false }
+    if app.debugger.cpu.mem.read_u16(DATA, 0x001C) != 0x001E { return false }
+    if app.debugger.cpu.keys_waiting() != 0 { return false }
+    let offset = 0x001Eu16
+    while offset < 0x0030u16 {
+        if app.debugger.cpu.mem.read_u8(DATA, offset) != 0 {
+            return false
+        }
+        offset += 1u16
+    }
+    true
+}
+
+test "tui app takeover q reaches guest once" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-q")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, 'q')
+        assert !app.quit
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x71u8, 0x10u8)
+    }
+}
+
+test "tui app takeover colon reaches guest once" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-colon")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, ':')
+        assert !app.console_open
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x3Au8, 0x27u8)
+    }
+}
+
+test "tui app takeover ctrl-c quits and never reaches guest" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-ctrl-c")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press_mod(mut app, 'c', terminal.MOD_CTRL)
+        assert app.quit
+        assert app.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app outside takeover q quits and colon opens console" {
+    provide { std.sys.MemFs } {
+        let app = asking("outside-q")?
+        press(mut app, 'q')
+        assert app.quit
+        assert app.debugger.cpu.keys_waiting() == 0
+        let second = asking("outside-colon")?
+        press(mut second, ':')
+        assert second.console_open
+        assert second.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app no key both quits and reaches guest and none is doubled" {
+    provide { std.sys.MemFs } {
+        let keys: [tui.KeyEvent; 11] = [
+            tui.KeyEvent { code: 'q', mods: 0u8 }
+            tui.KeyEvent { code: 'q', mods: terminal.MOD_CTRL }
+            tui.KeyEvent { code: 'c', mods: terminal.MOD_CTRL }
+            tui.KeyEvent { code: 'c', mods: 0u8 }
+            tui.KeyEvent { code: ':', mods: 0u8 }
+            tui.KeyEvent { code: 'x', mods: 0u8 }
+            tui.KeyEvent { code: 'z', mods: 0u8 }
+            tui.KeyEvent { code: '?', mods: 0u8 }
+            tui.KeyEvent { code: terminal.KEY_F1 + 7u32, mods: 0u8 }
+            tui.KeyEvent { code: terminal.KEY_UP, mods: 0u8 }
+            tui.KeyEvent { code: terminal.KEY_ESCAPE, mods: 0u8 }
+        ]
+        assert keys.len() == 11
+        let takeover = false
+        while true {
+            let n: u64 = 0
+            while n < keys.len() {
+                let app = asking("matrix-${takeover}-${n}")?
+                if takeover {
+                    press(mut app, 'x')
+                    assert app.screen_open
+                }
+                let before = app.debugger.cpu.keys_waiting()
+                let quit_before = app.quit
+                app.key(keys[n])
+                let after = app.debugger.cpu.keys_waiting()
+                assert !(app.quit && after > before)
+                assert after - before <= 1
+                assert !quit_before
+                n += 1u64
+            }
+            if takeover { break }
+            takeover = true
+        }
+    }
+}
+
+test "tui app debugger keys still act in the takeover" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-debugger")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.steps == 3
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, '?')
+        assert app.help
+        press(mut app, '?')
+        assert !app.help
+        press(mut app, 'b')
+        assert app.conditions_open
+        assert !app.screen_open
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, 'x')
+        assert !app.screen_open
+    }
+}
+
+test "tui app q in takeover of machine that takes no keys neither quits nor arrives" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nnop\nhlt\n", "not-started")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, 'q')
+        assert !app.quit
+        assert app.debugger.cpu.keys_waiting() == 0
+        let halted = app_of("org 100h\nhlt\n", "halted")?
+        press(mut halted, terminal.KEY_F1 + 7u32)
+        assert halted.debugger.finished
+        press(mut halted, 'x')
+        press(mut halted, 'q')
+        assert !halted.quit
+        assert halted.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app closing takeover also delivers its key to a guest that is asking" {
+    provide { std.sys.MemFs } {
+        let app = asking("closing-x")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, 'x')
+        assert !app.screen_open
+        assert app.debugger.cpu.keys_waiting() == 1
+        let second = asking("closing-esc")?
+        press(mut second, 'x')
+        assert second.screen_open
+        press(mut second, terminal.KEY_ESCAPE)
+        assert !second.screen_open
+        assert second.debugger.cpu.keys_waiting() == 1
+    }
+}
+
+test "tui app unbound keys are the guests while asking" {
+    provide { std.sys.MemFs } {
+        let app = asking("guest-unbound")?
+        press(mut app, 'a')
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x61u8, 0x1Eu8)
+    }
+}
+
+test "tui app bound keys are the debuggers while asking" {
+    provide { std.sys.MemFs } {
+        let app = asking("guest-bound")?
+        press(mut app, '?')
+        assert app.help
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, '?')
+        assert !app.help
+        press(mut app, 'x')
+        assert app.screen_open
+        assert app.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app takeover arrows reach the guest with set 1 codes" {
+    provide { std.sys.MemFs } {
+        let codes: [u32; 4] = [terminal.KEY_UP, terminal.KEY_LEFT, terminal.KEY_RIGHT, terminal.KEY_DOWN]
+        let scans: [u8; 4] = [0x48u8, 0x4Bu8, 0x4Du8, 0x50u8]
+        let i: u64 = 0
+        while i < 4u64 {
+            let app = asking("guest-arrow-${i}")?
+            press(mut app, 'x')
+            assert app.screen_open
+            press(mut app, codes[i])
+            assert app.debugger.cpu.keys_waiting() == 1
+            assert at_head(app) == (0u8, scans[i])
+            i += 1u64
+        }
+    }
+}
+
+test "tui app unbound takeover z reaches guest once" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-z")?
+        press(mut app, 'x')
+        press(mut app, 'z')
+        assert app.debugger.cpu.keys_waiting() == 1
+    }
+}
+
+test "tui app q quits outside takeover and is guests inside" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nhlt\n", "quit")?
+        press(mut app, 'q')
+        assert app.quit
+        assert app.debugger.cpu.keys_waiting() == 0
+        let second = asking("quit-takeover")?
+        press(mut second, 'x')
+        assert second.screen_open
+        press(mut second, 'q')
+        assert !second.quit
+        assert second.debugger.cpu.keys_waiting() == 1
+        assert at_head(second) == (0x71u8, 0x10u8)
+        press_mod(mut second, 'c', terminal.MOD_CTRL)
+        assert second.quit
+        assert second.debugger.cpu.keys_waiting() == 1
+    }
+}
+
+test "tui app takeover console key is guests and closing gives console back" {
+    provide { std.sys.MemFs } {
+        let app = asking("takeover-console")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, ':')
+        assert !app.console_open
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x3Au8, 0x27u8)
+        press(mut app, 'x')
+        assert !app.screen_open
+        press(mut app, ':')
+        assert app.console_open
+    }
+}
+
+test "tui app takeover does not forward keys that run the machine" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nnop\nnop\nhlt\n", "exec-keys")?
+        press(mut app, 'x')
+        assert app.screen_open
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.steps == 1
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, terminal.KEY_F1 + 6u32)
+        assert app.debugger.steps == 2
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.steps == 1
+        assert status_none(app)
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert app.debugger.steps == 0
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, terminal.KEY_F1 + 4u32)
+        assert app.debugger.finished
+        assert app.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app key with no set code is not a keystroke" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nhlt\n", "no-code")?
+        press(mut app, terminal.KEY_MENU)
+        assert app.debugger.cpu.keys_waiting() == 0
+    }
+}
+
+test "tui app key while guest not asking does not reach it" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nmov ah, 0\nint 16h\nhlt\n", "not-asking")?
+        press(mut app, 'a')
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.steps == 1
+        press(mut app, 'a')
+        assert app.debugger.cpu.keys_waiting() == 0
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.regs.ip == 0x01C0
+        press(mut app, 'a')
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x61u8, 0x1Eu8)
+    }
+}
+
+test "tui app key while a key is waiting does not reach guest" {
+    provide { std.sys.MemFs } {
+        let app = asking("one-at-a-time")?
+        press(mut app, 'a')
+        assert app.debugger.cpu.keys_waiting() == 1
+        press(mut app, 'z')
+        assert app.debugger.cpu.keys_waiting() == 1
+        assert at_head(app) == (0x61u8, 0x1Eu8)
+    }
+}
+
+test "tui app baseline keys leave guest buffer untouched" {
+    provide { std.sys.MemFs } {
+        let app = app_of("org 100h\nhlt\n", "baseline-unbound")?
+        let keys: [u32; 23] = [
+            'a', 'B', '9', ' ', terminal.KEY_ENTER, terminal.KEY_ESCAPE,
+            terminal.KEY_BACKSPACE, terminal.KEY_TAB, terminal.KEY_UP, terminal.KEY_DOWN,
+            terminal.KEY_LEFT, terminal.KEY_RIGHT, terminal.KEY_HOME, terminal.KEY_END,
+            terminal.KEY_PAGE_UP, terminal.KEY_PAGE_DOWN, terminal.KEY_INSERT,
+            terminal.KEY_DELETE, terminal.KEY_F1, terminal.KEY_F1 + 4u32,
+            terminal.KEY_F1 + 9u32, terminal.KEY_F1 + 10u32, terminal.KEY_F1 + 11u32
+        ]
+        let i: u64 = 0
+        while i < keys.len() {
+            press(mut app, keys[i])
+            i += 1u64
+        }
+        assert guest_buffer_is_baseline(app)
+
+        let bound = app_of("org 100h\nhlt\n", "baseline-bound")?
+        press(mut bound, 'w')
+        press(mut bound, 'e')
+        press(mut bound, 'g')
+        press(mut bound, '1')
+        press(mut bound, '5')
+        press(mut bound, 'b')
+        press(mut bound, ':')
+        assert guest_buffer_is_baseline(bound)
+
+        let takeover = app_of("org 100h\nhlt\n", "baseline-takeover")?
+        press(mut takeover, 'x')
+        assert guest_buffer_is_baseline(takeover)
+        press(mut takeover, 'w')
+        press(mut takeover, 'a')
+        press(mut takeover, terminal.KEY_UP)
+        press(mut takeover, terminal.KEY_ENTER)
+        assert guest_buffer_is_baseline(takeover)
+
+        let help = app_of("org 100h\nhlt\n", "baseline-help")?
+        press(mut help, '?')
+        assert guest_buffer_is_baseline(help)
+        press(mut help, 'a')
+        assert guest_buffer_is_baseline(help)
+    }
+}
+
+test "tui app refusal says bulk write threw history away" {
+    provide { std.sys.MemFs } {
+        let app = empty_app()?
+        app.debugger.cpu.mem.load_at(0x0000, [0xA3, 0x00, 0x01, 0xF3, 0xA5])
+        app.debugger.cpu.regs.set_segment(.Cs, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Es, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Ds, 0x0000)
+        app.debugger.cpu.regs.set_segment(.Ss, 0x0000)
+        app.debugger.cpu.regs.set_word(.Cx, 0x8000)
+        app.debugger.cpu.regs.set_word(.Si, 0x0300)
+        app.debugger.cpu.regs.set_word(.Di, 0x0400)
+        app.debugger.cpu.regs.ip = 0x0000
+        press(mut app, terminal.KEY_F1 + 7u32)
+        press(mut app, terminal.KEY_F1 + 7u32)
+        assert app.debugger.cpu.history.is_discarded()
+        press(mut app, terminal.KEY_F1 + 5u32)
+        press(mut app, terminal.KEY_F1 + 5u32)
+        assert status_is(app, "the history was discarded by a step that wrote too much")
+    }
+}

@@ -1,0 +1,837 @@
+namespace emo8067.asm.operands
+
+/// A memory reference, in the parts the 8086's addressing needs.
+@derive(Eq, Show, Default)
+pub struct Memory {
+    /// The segment the reference is in, when the source named one.
+    pub segment: Option<str>
+    /// A name the program gives a value to, as in `num1[bx]`.
+    pub label: Option<str>
+    /// The base register, when the source named one.
+    pub base: Option<str>
+    /// The index register, when the source named one.
+    pub index: Option<str>
+    /// The displacement, when the source gave one.
+    pub displacement: Option<i64>
+    /// The width the source asked for, when it said: `BYTE PTR` or `WORD PTR`.
+    pub width: Option<emo8067.asm.modrm.Width>
+}
+
+/// One operand of a source line.
+@derive(Eq, Show)
+pub enum Operand {
+    /// A register, by name: `AX`, `CL`, `CS`.
+    Register(str)
+    /// An immediate, by value.
+    Immediate(i64)
+    /// A memory reference, by its parts.
+    Memory(Memory)
+    /// A relative jump's target, by address.
+    Relative(i64)
+    /// A name the program gives a value to.
+    Name(str)
+    /// A far pointer: an offset and a segment, as `0FFFFh:0000h`.
+    Far(u16, u16)
+}
+
+/// The MOD, the R/M and the displacement bytes this reference needs.
+pub fn Memory.encode(m: Memory) -> Result<(emo8067.asm.modrm.Mod, u8, Vec<u8>), emo8067.asm.addressing.Error> {
+    let base: Option<emo8067.asm.addressing.Reg> = match m.base {
+        .Some(name) => emo8067.asm.addressing.register(name),
+        .None => .None,
+    }
+    let index: Option<emo8067.asm.addressing.Reg> = match m.index {
+        .Some(name) => emo8067.asm.addressing.register(name),
+        .None => .None,
+    }
+    let label: Option<str> = match m.label {
+        .Some(name) => .Some(name.clone()),
+        .None => .None,
+    }
+    let address = emo8067.asm.addressing.Address {
+        label: label
+        base: base
+        index: index
+        displacement: m.displacement
+    }
+    emo8067.asm.addressing.encode(address)
+}
+
+/// Whether the reference names no register at all, which is the direct
+/// form: `[1234h]`.
+pub fn Memory.is_direct(m: Memory) -> bool {
+    m.base is .None && m.index is .None && m.displacement is .Some(_)
+}
+
+/// What went wrong.
+@derive(Eq, Show)
+pub enum Error {
+    /// The source gave the wrong number of operands.
+    Count { form: str, got: u64 }
+    /// The source gave an operand the form does not take.
+    Type { form: str, position: u64 }
+    /// The form is one the assembler cannot encode yet.
+    Unsupported { form: str }
+    /// The addressing does not work.
+    Addressing { form: str, reason: str }
+    /// A conditional jump whose displacement does not fit in a byte, in the
+    /// reference's own words.
+    OutOfRange { message: str }
+}
+
+/// Encode one instruction: the form from the document's table, and the
+/// operands the source gave.
+///
+/// The form is the document's own: `r/m8,r8`, `AL,i8`, `r16,r/m16`. Which
+/// operand goes in the `REG` field and which in the `R/M` field is the
+/// instruction's business, not the field's, so it is decided here.
+pub fn encode(
+    opcode: u8,
+    mnemonic: str,
+    form: str,
+    operands: [Operand],
+    address: u16,
+) -> Result<Vec<u8>, Error> {
+    encode_inner(opcode, mnemonic, form, operands, .None, address, true)
+}
+
+/// The same, with the range of a short jump's displacement left unchecked.
+pub fn encode_at(
+    opcode: u8,
+    mnemonic: str,
+    form: str,
+    operands: [Operand],
+    address: u16,
+    check_range: bool,
+) -> Result<Vec<u8>, Error> {
+    encode_inner(opcode, mnemonic, form, operands, .None, address, check_range)
+}
+
+/// The encoding, with the REG field pinned when a group's digit chose the
+/// form.
+priv fn encode_inner(
+    opcode: u8,
+    mnemonic: str,
+    form: str,
+    operands: [Operand],
+    digit: Option<u8>,
+    address: u16,
+    check_range: bool,
+) -> Result<Vec<u8>, Error> {
+    match emo8067.asm.groups.find_text(opcode, mnemonic, form) {
+        .Some(group) => {
+            // A group is chosen by the operation the source asked for: ADD in
+            // Group 1 is the digit whose cell says ADD. The form says which
+            // cell it is, so the digit is known.
+            let group_form = group.operands()
+            return encode_inner(
+                opcode,
+                mnemonic,
+                group_form,
+                operands,
+                .Some(group.digit),
+                address,
+                check_range,
+            )
+        }
+        .None => {}
+    }
+    let parts: Vec<str> = []
+    for raw in form.split(",") {
+        let part = raw.trim()
+        // The guide's qualifiers count for nothing: `RET (intra)` is a return
+        // with no operand, and the `(intra)` is not one.
+        if part == "(intra)" || part == "(inter)" || part == "b" || part == "w" {
+            continue
+        }
+        parts.push(part.clone())
+    }
+    // A cell with no form at all is an instruction with no operands:
+    // `PUSHF`, `CLD`, `HLT`.
+    if parts.len() == 1 && parts[0].is_empty() {
+        parts.clear()
+    }
+    if parts.len() != operands.len() {
+        return .Err(Error.Count {
+            form: form.clone()
+            got: operands.len()
+        })
+    }
+    let out: Vec<u8> = []
+    out.push(opcode)
+    // A named register and an immediate: the opcode carries the register,
+    // so `MOV CX,i16` is the `B9` opcode with the word that follows.
+    if parts.len() == 2 && (parts[1] == "i8" || parts[1] == "i16") && is_register_name(parts[0]) {
+        let width: emo8067.asm.modrm.Width = if parts[1] == "i8" { .Byte } else { .Word }
+        let value = match immediate(operands[1], width) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, width)
+        return .Ok(out)
+    }
+    // An instruction with no operands: the opcode is the whole of it.
+    if parts.len() == 0 {
+        return .Ok(out)
+    }
+    // A register against a register: the first is the REG field and the
+    // second the R/M field.
+    if parts.len() == 2
+        && ((parts[0] == "r/m8" && parts[1] == "r8")
+            || (parts[0] == "r8" && parts[1] == "r/m8")
+            || (parts[0] == "r/m16" && parts[1] == "r16")
+            || (parts[0] == "r16" && parts[1] == "r/m16"))
+    {
+        let reg_part: u64 = if parts[0].starts_with("r/m") { 1 } else { 0 }
+        let rm_part: u64 = if parts[0].starts_with("r/m") { 0 } else { 1 }
+        let width: emo8067.asm.modrm.Width = if parts[0].ends_with("8") { .Byte } else { .Word }
+        let reg: u8 = match digit {
+            .Some(d) => d,
+            .None => match register(operands[reg_part], width) {
+                .Ok(v) => v,
+                .Err(error) => return .Err(error),
+            },
+        }
+        let modrm: emo8067.asm.modrm.Mod = .Register
+        let rm: u8 = 0
+        let displacement: Vec<u8> = []
+        // The R/M field is a register or a memory reference, and a memory
+        // reference brings its own MOD and its displacement.
+        match operands[rm_part] {
+            .Register(name) => {
+                match width.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: rm_part
+                        })
+                    }
+                }
+            }
+            .Memory(memory) => {
+                match memory.encode() {
+                    .Ok(encoded) => {
+                        modrm = encoded.0
+                        rm = encoded.1
+                        displacement = encoded.2
+                    }
+                    .Err(error) => {
+                        return .Err(Error.Addressing {
+                            form: form.clone()
+                            reason: "${error}"
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: rm_part
+                })
+            }
+        }
+        out.push(emo8067.asm.modrm.byte_for(modrm, reg, rm))
+        for b in displacement {
+            out.push(b)
+        }
+        return .Ok(out)
+    }
+    // An immediate against a register or a reference: the group's form,
+    // where the digit is in the REG field, and the `MOV r/m,i` form,
+    // where the digit is ignored and the REG field is zero.
+    if parts.len() == 2
+        && ((parts[0] == "r/m8" && parts[1] == "i8")
+            || (parts[0] == "r/m16" && parts[1] == "i16")
+            || (parts[0] == "m8" && parts[1] == "i8")
+            || (parts[0] == "m16" && parts[1] == "i16"))
+    {
+        let width: emo8067.asm.modrm.Width = if parts[0].ends_with("8") { .Byte } else { .Word }
+        let modrm: emo8067.asm.modrm.Mod = .Register
+        let rm: u8 = 0
+        let displacement: Vec<u8> = []
+        match operands[0] {
+            .Register(name) => {
+                // The R/M field of the 8086 reaches only four of the
+                // eight byte registers.
+                match width.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: 0
+                        })
+                    }
+                }
+            }
+            .Memory(memory) => {
+                match memory.encode() {
+                    .Ok(encoded) => {
+                        modrm = encoded.0
+                        rm = encoded.1
+                        displacement = encoded.2
+                    }
+                    .Err(error) => {
+                        return .Err(Error.Addressing {
+                            form: form.clone()
+                            reason: "${error}"
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Unsupported {
+                    form: form.clone()
+                })
+            }
+        }
+        // The group's digit is the operation, and it goes in the REG
+        // field; the table's own `MOV m8,i8` has no digit and its REG
+        // field is zero.
+        let reg: u8 = match digit {
+            .Some(d) => d,
+            .None => 0,
+        }
+        out.push(emo8067.asm.modrm.byte_for(modrm, reg, rm))
+        for b in displacement {
+            out.push(b)
+        }
+        let value = match immediate(operands[1], width) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, width)
+        return .Ok(out)
+    }
+    // A jump to a label: the displacement is where the target is, less
+    // where the instruction ends.
+    if parts.len() == 1
+        && (parts[0] == "short" || parts[0] == "short (intra)" || parts[0] == "near")
+    {
+        let width: u64 = if parts[0] == "near" { 2 } else { 1 }
+        let target: i64 = match operands[0] {
+            .Relative(value) => value,
+            .Immediate(value) => value,
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: 0
+                })
+            }
+        }
+        let end = address.to_i64() + 1 + width.to_i64()
+        let displacement = target - end
+        if check_range && width == 1 && !(displacement >= -128 && displacement <= 127) {
+            // The reference's own words for a jump that is out of range.
+            return .Err(Error.OutOfRange {
+                message: "conditional jump is out of range: allowed values are from -128 to 127"
+            })
+        }
+        // The opcode is already the first byte.
+        let word = displacement.to_u16()
+        out.push((word & 0x00FF).to_u8())
+        if width == 2 {
+            out.push((word >> 8u16).to_u8())
+        }
+        return .Ok(out)
+    }
+    // A far pointer: the offset first, then the segment.
+    if parts.len() == 1 && parts[0] == "far" {
+        match operands[0] {
+            .Far(offset, segment) => {
+                push_word(mut out, offset)
+                push_word(mut out, segment)
+                return .Ok(out)
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: 0
+                })
+            }
+        }
+    }
+    // An immediate against the accumulator.
+    if parts.len() == 2
+        && ((parts[0] == "AL" && parts[1] == "i8") || (parts[0] == "AX" && parts[1] == "i16"))
+    {
+        let width: emo8067.asm.modrm.Width = if parts[0] == "AL" { .Byte } else { .Word }
+        let value = match immediate(operands[1], width) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, width)
+        return .Ok(out)
+    }
+    // A shift: the count is one or the count register, and the
+    // operation is in the digit.
+    if parts.len() == 2
+        && ((parts[0] == "r/m8" && (parts[1] == "1" || parts[1] == "CL"))
+            || (parts[0] == "r/m16" && (parts[1] == "1" || parts[1] == "CL")))
+    {
+        let width: emo8067.asm.modrm.Width = if parts[0].ends_with("8") { .Byte } else { .Word }
+        let reg: u8 = match digit {
+            .Some(d) => d,
+            .None => {
+                return .Err(Error.Unsupported {
+                    form: form.clone()
+                })
+            }
+        }
+        let modrm: emo8067.asm.modrm.Mod = .Register
+        let rm: u8 = 0
+        let displacement: Vec<u8> = []
+        match operands[0] {
+            .Register(name) => {
+                match width.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: 0
+                        })
+                    }
+                }
+            }
+            .Memory(memory) => {
+                match memory.encode() {
+                    .Ok(encoded) => {
+                        modrm = encoded.0
+                        rm = encoded.1
+                        displacement = encoded.2
+                    }
+                    .Err(error) => {
+                        return .Err(Error.Addressing {
+                            form: form.clone()
+                            reason: "${error}"
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: 0
+                })
+            }
+        }
+        out.push(emo8067.asm.modrm.byte_for(modrm, reg, rm))
+        for b in displacement {
+            out.push(b)
+        }
+        // The count: one, or the count register.
+        if parts[1] == "CL" {
+            match width.field_of("CL") {
+                .Some(field) => out.push(0xC0 | field),
+                .None => {
+                    return .Err(Error.Type {
+                        form: form.clone()
+                        position: 1
+                    })
+                }
+            }
+        }
+        return .Ok(out)
+    }
+    // A named register and an immediate: the opcode carries the
+    // register, so `MOV CL,i8` is B1h with the byte that follows.
+    if parts.len() == 2
+        && is_register_name(parts[0])
+        && (parts[1] == "i8" || parts[1] == "i16")
+    {
+        if !operand_names(operands[0], parts[0]) {
+            return .Err(Error.Type {
+                form: form.clone()
+                position: 0
+            })
+        }
+        let width: emo8067.asm.modrm.Width = if parts[1] == "i8" { .Byte } else { .Word }
+        let value = match immediate(operands[1], width) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, width)
+        return .Ok(out)
+    }
+    // A direct address: the opcode and a word of address, with no ModR/M
+    // byte at all - the guide's `m8` and `m16`.
+    if parts.len() == 2
+        && ((parts[0] == "AL" && parts[1] == "m8")
+            || (parts[0] == "AX" && parts[1] == "m16")
+            || (parts[0] == "m8" && parts[1] == "AL")
+            || (parts[0] == "m16" && parts[1] == "AX"))
+    {
+        let direct = match direct_address(operands[0]) {
+            .Some(v) => v,
+            .None => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: 0
+                })
+            }
+        }
+        push_word(mut out, direct)
+        return .Ok(out)
+    }
+    // A direct address, the way the reference writes a label's address
+    // in place of a register: `mov m, al`.
+    if parts.len() == 2
+        && ((parts[0] == "r8" && parts[1] == "m8")
+            || (parts[0] == "r16" && parts[1] == "m16")
+            || (parts[0] == "m8" && parts[1] == "r8")
+            || (parts[0] == "m16" && parts[1] == "r16"))
+    {
+        let address_part: u64 = if parts[0].starts_with("m") { 0 } else { 1 }
+        let other_part: u64 = if parts[0].starts_with("m") { 1 } else { 0 }
+        let direct = match direct_address(operands[address_part]) {
+            .Some(v) => v,
+            .None => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: address_part
+                })
+            }
+        }
+        let width: emo8067.asm.modrm.Width = if parts[other_part].ends_with("8") { .Byte } else { .Word }
+        let rm: u8 = 0
+        match operands[other_part] {
+            .Register(name) => {
+                match width.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: other_part
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: other_part
+                })
+            }
+        }
+        out.push(emo8067.asm.modrm.byte_for(.Register, 0, rm))
+        push_word(mut out, direct)
+        return .Ok(out)
+    }
+    // An immediate and a register, or a register and a port: the opcode
+    // carries both.
+    if parts.len() == 2
+        && (parts[0] == "i8" && (parts[1] == "AL" || parts[1] == "AX"))
+    {
+        let value = match immediate(operands[0], .Byte) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, .Byte)
+        return .Ok(out)
+    }
+    // `IN AL,DX` and `OUT DX,AL`: the opcode carries both.
+    if parts.len() == 2 && is_register_name(parts[0]) && is_register_name(parts[1]) {
+        return .Ok(out)
+    }
+    // A register or a segment on its own: the opcode carries it.
+    if parts.len() == 1 && (is_register_name(parts[0]) || is_segment_name(parts[0])) {
+        if !operand_names(operands[0], parts[0]) {
+            return .Err(Error.Type {
+                form: form.clone()
+                position: 0
+            })
+        }
+        return .Ok(out)
+    }
+    // A return, near or far, with or without an immediate.
+    if parts.len() == 1 && (parts[0] == "(intra)" || parts[0] == "(inter)") {
+        return .Ok(out)
+    }
+    if parts.len() == 1 && (parts[0] == "i16 (intra)" || parts[0] == "i16 (inter)") {
+        let value = match immediate(operands[0], .Word) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        out.push_u64_le(value.to_u64())
+        return .Ok(out)
+    }
+    // One operand in the R/M field: the group puts the operation in the
+    // REG field and the operand in the R/M field. `INC AL` is FE C0h
+    // and `MUL BL` is F6 E3h. The guide's own indirect calls and jumps
+    // are here too: `CALL m16 (inter)` is FF /3.
+    if parts.len() == 1
+        && (parts[0] == "r/m8"
+            || parts[0] == "r/m16"
+            || parts[0] == "r16/m16"
+            || parts[0] == "MEM16"
+            || parts[0] == "r16/m16 (intra)"
+            || parts[0] == "r/m16 (intra)"
+            || parts[0] == "m16 (inter)"
+            || parts[0] == "m8"
+            || parts[0] == "m16")
+    {
+        let width: emo8067.asm.modrm.Width = if parts[0].ends_with("8") { .Byte } else { .Word }
+        let modrm: emo8067.asm.modrm.Mod = .Register
+        let rm: u8 = 0
+        let displacement: Vec<u8> = []
+        match operands[0] {
+            .Register(name) => {
+                match width.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: 0
+                        })
+                    }
+                }
+            }
+            .Memory(memory) => {
+                match memory.encode() {
+                    .Ok(encoded) => {
+                        modrm = encoded.0
+                        rm = encoded.1
+                        displacement = encoded.2
+                    }
+                    .Err(error) => {
+                        return .Err(Error.Addressing {
+                            form: form.clone()
+                            reason: "${error}"
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: 0
+                })
+            }
+        }
+        let reg: u8 = match digit {
+            .Some(d) => d,
+            .None => 0,
+        }
+        out.push(emo8067.asm.modrm.byte_for(modrm, reg, rm))
+        for b in displacement {
+            out.push(b)
+        }
+        return .Ok(out)
+    }
+    // A segment register and a memory operand, either way round: the REG
+    // field carries the segment.
+    if parts.len() == 2
+        && ((parts[0] == "r/m16" && parts[1] == "sreg")
+            || (parts[0] == "r16/m16" && parts[1] == "sreg")
+            || (parts[0] == "sreg" && parts[1] == "r/m16")
+            || (parts[0] == "sreg" && parts[1] == "r16/m16"))
+    {
+        let segment_part: u64 = if parts[0] == "sreg" { 0 } else { 1 }
+        let memory_part: u64 = if parts[0] == "sreg" { 1 } else { 0 }
+        let segment = match segment_field(operands[segment_part]) {
+            .Some(v) => v,
+            .None => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: segment_part
+                })
+            }
+        }
+        let modrm: emo8067.asm.modrm.Mod = .Register
+        let rm: u8 = 0
+        let displacement: Vec<u8> = []
+        match operands[memory_part] {
+            .Register(name) => {
+                match emo8067.asm.modrm.Width.Word.rm_field_of(name) {
+                    .Some(field) => rm = field,
+                    .None => {
+                        return .Err(Error.Type {
+                            form: form.clone()
+                            position: memory_part
+                        })
+                    }
+                }
+            }
+            .Memory(memory) => {
+                match memory.encode() {
+                    .Ok(encoded) => {
+                        modrm = encoded.0
+                        rm = encoded.1
+                        displacement = encoded.2
+                    }
+                    .Err(error) => {
+                        return .Err(Error.Addressing {
+                            form: form.clone()
+                            reason: "${error}"
+                        })
+                    }
+                }
+            }
+            _ => {
+                return .Err(Error.Type {
+                    form: form.clone()
+                    position: memory_part
+                })
+            }
+        }
+        out.push(emo8067.asm.modrm.byte_for(modrm, segment, rm))
+        for b in displacement {
+            out.push(b)
+        }
+        return .Ok(out)
+    }
+    // An immediate on its own: the accumulator forms of the ALU groups.
+    if parts.len() == 1 && (parts[0] == "i8" || parts[0] == "i16") {
+        let width: emo8067.asm.modrm.Width = if parts[0] == "i8" { .Byte } else { .Word }
+        let value = match immediate(operands[0], width) {
+            .Ok(v) => v,
+            .Err(error) => return .Err(error),
+        }
+        push_immediate(mut out, value, width)
+        return .Ok(out)
+    }
+    .Err(Error.Unsupported {
+        form: form.clone()
+    })
+}
+
+/// Whether a word names a register, of any width.
+priv fn is_register_name(word: str) -> bool {
+    word == "AL" || word == "CL" || word == "DL" || word == "BL"
+        || word == "AH" || word == "CH" || word == "DH" || word == "BH"
+        || word == "AX" || word == "CX" || word == "DX" || word == "BX"
+        || word == "SP" || word == "BP" || word == "SI" || word == "DI"
+}
+
+/// Whether a word names a segment register.
+priv fn is_segment_name(word: str) -> bool {
+    word == "ES" || word == "CS" || word == "SS" || word == "DS"
+}
+
+/// Whether the operand is the register or segment the form names.
+priv fn operand_names(operand: Operand, name: str) -> bool {
+    match operand {
+        .Register(other) => other == name,
+        _ => false,
+    }
+}
+
+/// The field value of a segment register: `00` ES, `01` CS, `10` SS, `11` DS.
+priv fn segment_field(operand: Operand) -> Option<u8> {
+    match operand {
+        .Register(name) => {
+            if name == "ES" {
+                .Some(0)
+            } else if name == "CS" {
+                .Some(1)
+            } else if name == "SS" {
+                .Some(2)
+            } else if name == "DS" {
+                .Some(3)
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
+/// The address of a direct reference, when the operand names one.
+priv fn direct_address(operand: Operand) -> Option<u16> {
+    match operand {
+        .Immediate(value) => to_u16_checked(value),
+        .Memory(memory) => {
+            if memory.base is .Some(_) || memory.index is .Some(_) {
+                return .None
+            }
+            match memory.displacement {
+                .Some(value) => to_u16_checked(value),
+                .None => .None,
+            }
+        }
+        _ => .None,
+    }
+}
+
+priv fn to_u16_checked(value: i64) -> Option<u16> {
+    if value < 0 || value > 0xFFFF {
+        .None
+    } else {
+        .Some(value.to_u16())
+    }
+}
+
+/// The field value of a register operand.
+priv fn register(operand: Operand, width: emo8067.asm.modrm.Width) -> Result<u8, Error> {
+    match operand {
+        .Register(name) => {
+            match width.field_of(name) {
+                .Some(v) => .Ok(v),
+                .None => .Err(Error.Type {
+                    form: registers_text(width)
+                    position: 0
+                }),
+            }
+        }
+        _ => .Err(Error.Type {
+            form: registers_text(width)
+            position: 0
+        }),
+    }
+}
+
+/// The bytes of an immediate operand, at the width the form asks for.
+///
+/// A negative value is two's complement: `-5` is `FBh` in a byte and
+/// `FFF3h` in a word.
+priv fn immediate(operand: Operand, width: emo8067.asm.modrm.Width) -> Result<i64, Error> {
+    let value: i64 = match operand {
+        .Immediate(v) => v,
+        _ => {
+            return .Err(Error.Type {
+                form: "immediate"
+                position: 0
+            })
+        }
+    }
+    let low: i64 = if width == .Byte { -0x80 } else { -0x8000 }
+    if value < low || (width == .Byte && value > 0xFF) || (width == .Word && value > 0xFFFF) {
+        let form = if width == .Byte {
+            "a value that fits in 0xff"
+        } else {
+            "a value that fits in 0xffff"
+        }
+        return .Err(Error.Type {
+            form: form
+            position: 0
+        })
+    }
+    .Ok(value)
+}
+
+priv fn registers_text(width: emo8067.asm.modrm.Width) -> str {
+    let names: Vec<str> = []
+    if width == .Byte {
+        for name in emo8067.asm.modrm.REG8 {
+            names.push(name.clone())
+        }
+    } else {
+        for name in emo8067.asm.modrm.REG16 {
+            names.push(name.clone())
+        }
+    }
+    std.text.join(names, ",")
+}
+
+priv fn push_immediate(mut out: Vec<u8>, value: i64, width: emo8067.asm.modrm.Width) {
+    let word = value.to_u16()
+    out.push((word & 0x00FF).to_u8())
+    if width == .Word {
+        out.push((word >> 8u16).to_u8())
+    }
+}
+
+priv fn push_word(mut out: Vec<u8>, value: u16) {
+    out.push((value & 0x00FF).to_u8())
+    out.push((value >> 8u16).to_u8())
+}

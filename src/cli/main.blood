@@ -1,0 +1,833 @@
+namespace emo8067.cli
+
+/// The size of a page of memory, in bytes.
+const PAGE: u64 = 4096
+
+/// The exit code of a run that spent its step budget while the guest was
+/// waiting for a key.
+const EXIT_WAITING_FOR_A_KEY: u8 = 3
+
+/// How many pages of memory there are (1 MiB / 4096).
+const PAGES: u64 = 256
+
+const USAGE: str = "emo8067 — headless 8086 runner and disassembler\n\nUSAGE:\n    emo8067 run <file.asm|file.bin> [options]\n    emo8067 disasm <file.asm|file.bin> [options]\n\nRUN OPTIONS:\n    --load SEG:OFF     load the file at SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --load-seg SEG     the segment to load the file in (default 0100, or 0000)\n    --org SEG:OFF      set CS and IP to SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --ss SEG           set SS                           (default 0100, or 0000)\n    --sp VALUE         set SP                           (default FFFE)\n    --ds SEG           set DS                           (default 0100, or 0000)\n    --max N            stop after N instructions       (default 100000)\n    --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right\n                       a character set 1 has no code for gets scan code 0\n    --include DIR      look for includes in DIR        (repeatable)\n    --golden           print the memory that is not zero, page by page\n    --trace            print one line per instruction\n    --dump ADDR:LEN    hex dump of memory at physical ADDR\n    --device-socket P serve the I/O bus on a unix socket at P\n\nDISASM OPTIONS:\n    --at SEG:OFF       start the listing at SEG:OFF    (default: where the image loads)\n    --count N          how many instructions to list   (default: all of them)\n    --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)\n    --include DIR      look for includes in DIR        (repeatable)\n\nEXIT CODES:\n    0  the run ended (halted, or the budget ran out)\n    1  the run failed\n    2  the command line is wrong\n    3  the step budget ran out while the guest waited for a key\n"
+
+priv fn write_stdout(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("emo8067: failed to write stdout")
+        }
+    }
+}
+
+priv fn println_out(text: str) needs { std.sys.Stdio } {
+    write_stdout("${text}\n")
+}
+
+priv fn eprintln_err(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let raw_args = std.os.args()
+        match dispatch(raw_args.view_of()) {
+            .Ok(code) => code
+            .Err(e) => {
+                eprintln_err("emo8067: ${e}")
+                2u8
+            }
+        }
+    }
+}
+
+/// The command the arguments name.
+pub fn dispatch(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio } {
+    if args.len() == 0 || args[0] == "-h" || args[0] == "--help" {
+        write_stdout(USAGE)
+        return .Ok(0u8)
+    }
+    let rest: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        rest.push(args[i].clone())
+        i += 1u64
+    }
+    let cmd = args[0]
+    if cmd == "run" {
+        run_command(rest.view_of())
+    } else if cmd == "disasm" {
+        disasm_command(rest.view_of())
+    } else {
+        .Err("unknown command `${cmd}`\n\n${USAGE}")
+    }
+}
+
+pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio } {
+    let path: Option<str> = .None
+    let load: Option<u32> = .None
+    let load_seg: Option<u16> = .None
+    let org: Option<(u16, u16)> = .None
+    let ss: Option<u16> = .None
+    let sp: Option<u16> = .None
+    let ds: Option<u16> = .None
+    let max: u64 = 100_000
+    let keys: Option<str> = .None
+    let trace = false
+    let golden = false
+    let dump: Option<(u32, u64)> = .None
+    let device_socket: Option<str> = .None
+    let includes: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--load" {
+            let v = next_val(args, i, a)?
+            let (s, o) = parse_addr(v)?
+            load = .Some(s.to_u32() * 16u32 + o.to_u32())
+            i += 1u64
+        } else if a == "--load-seg" {
+            let v = next_val(args, i, a)?
+            load_seg = .Some(parse_hex(v)?)
+            i += 1u64
+        } else if a == "--org" {
+            let v = next_val(args, i, a)?
+            org = .Some(parse_addr(v)?)
+            i += 1u64
+        } else if a == "--ss" {
+            let v = next_val(args, i, a)?
+            ss = .Some(parse_hex(v)?)
+            i += 1u64
+        } else if a == "--sp" {
+            let v = next_val(args, i, a)?
+            sp = .Some(parse_hex(v)?)
+            i += 1u64
+        } else if a == "--ds" {
+            let v = next_val(args, i, a)?
+            ds = .Some(parse_hex(v)?)
+            i += 1u64
+        } else if a == "--max" {
+            let v = next_val(args, i, a)?
+            let parsed: Result<u64, str> = try {
+                .Ok(std.num.parse_u64(v)?)
+            } catch {
+                std.Malformed { .. } => .Err("bad --max")
+                std.Overflow { .. } => .Err("bad --max")
+            }
+            max = parsed?
+            i += 1u64
+        } else if a == "--keys" {
+            let v = next_val(args, i, a)?
+            keys = .Some(v.clone())
+            i += 1u64
+        } else if a == "--device-socket" {
+            let v = next_val(args, i, a)?
+            device_socket = .Some(v.clone())
+            i += 1u64
+        } else if a == "--trace" {
+            trace = true
+        } else if a == "--golden" {
+            golden = true
+        } else if a == "--include" {
+            let v = next_val(args, i, a)?
+            includes.push(v.clone())
+            i += 1u64
+        } else if a == "--dump" {
+            let v = next_val(args, i, a)?
+            let (addr_s, len_s) = match split_colon_cli(v) {
+                .Some(pair) => pair
+                .None => return .Err("--dump wants ADDR:LEN")
+            }
+            let addr = parse_hex_u32(addr_s)?
+            let len = parse_hex(len_s)?.to_u64()
+            dump = .Some((addr, len))
+            i += 1u64
+        } else if a.starts_with("--") {
+            return .Err("unknown option `${a}`")
+        } else {
+            path = .Some(a.clone())
+        }
+        i += 1u64
+    }
+
+    let input_path = match path {
+        .Some(p) => p
+        .None => return .Err("no input file")
+    }
+    let (image, origin, initial) = image_of(input_path, includes)?
+
+    let (default_seg, default_off): (u16, u16) = match origin {
+        .Some(o) => (0x0000u16, o)
+        .None => (0x0100u16, 0x0000u16)
+    }
+    let lseg = match load_seg {
+        .Some(v) => v
+        .None => match declared(initial, .LoadSegment) {
+            .Some(v) => v
+            .None => match declared(initial, .Cs) {
+                .Some(v) => v
+                .None => default_seg
+            }
+        }
+    }
+    let loff = match declared(initial, .LoadOffset) {
+        .Some(v) => v
+        .None => match declared(initial, .Ip) {
+            .Some(v) => v
+            .None => default_off
+        }
+    }
+    let load_phys = match load {
+        .Some(v) => v
+        .None => lseg.to_u32() * 16u32 + loff.to_u32()
+    }
+    let cs = match org {
+        .Some((seg, _)) => seg
+        .None => match declared(initial, .Cs) {
+            .Some(v) => v
+            .None => lseg
+        }
+    }
+    let ip = match org {
+        .Some((_, off)) => off
+        .None => match declared(initial, .Ip) {
+            .Some(v) => v
+            .None => loff
+        }
+    }
+    let ss_val = match ss {
+        .Some(v) => v
+        .None => match declared(initial, .Ss) {
+            .Some(v) => v
+            .None => lseg
+        }
+    }
+    let sp_val = match sp {
+        .Some(v) => v
+        .None => match declared(initial, .Sp) {
+            .Some(v) => v
+            .None => 0xFFFEu16
+        }
+    }
+    let ds_val = match ds {
+        .Some(v) => v
+        .None => match declared(initial, .Ds) {
+            .Some(v) => v
+            .None => lseg
+        }
+    }
+    let es_val = match declared(initial, .Es) {
+        .Some(v) => v
+        .None => ds_val
+    }
+
+    let cpu = emo8067.core.Cpu.new()
+    match cpu.mem.load_at(load_phys, image.view_of()) {
+        .Ok(_) => {}
+        .Err(_) => {
+            let hex_load = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(load_phys.to_u64(), 1))
+            return .Err("image does not fit: 0x${hex_load} + ${image.len()} bytes spills past 1 MiB")
+        }
+    }
+
+    cpu.regs.set_segment(.Cs, cs)
+    cpu.regs.ip = ip
+    cpu.regs.set_segment(.Ss, ss_val)
+    cpu.regs.set_word(.Sp, sp_val)
+    cpu.regs.set_segment(.Ds, ds_val)
+    cpu.regs.set_segment(.Es, es_val)
+
+    let k: u64 = 0
+    while k < initial.len() {
+        let reg = initial[k].0
+        let val = initial[k].1
+        let byte = (val & 0x00FF).to_u8()
+        match reg {
+            .Al => cpu.regs.set_byte(.Al, byte)
+            .Ah => cpu.regs.set_byte(.Ah, byte)
+            .Bl => cpu.regs.set_byte(.Bl, byte)
+            .Bh => cpu.regs.set_byte(.Bh, byte)
+            .Cl => cpu.regs.set_byte(.Cl, byte)
+            .Ch => cpu.regs.set_byte(.Ch, byte)
+            .Dl => cpu.regs.set_byte(.Dl, byte)
+            .Dh => cpu.regs.set_byte(.Dh, byte)
+            .Si => cpu.regs.set_word(.Si, val)
+            .Di => cpu.regs.set_word(.Di, val)
+            .Bp => cpu.regs.set_word(.Bp, val)
+            _ => {}
+        }
+        k += 1u64
+    }
+
+    let server: Option<emo8067.core.DeviceServer> = match device_socket {
+        .Some(sock_path) => {
+            let bound: Result<emo8067.core.DeviceServer, str> = try {
+                .Ok(emo8067.core.DeviceServer.bind(sock_path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err("${sock_path}: could not bind device socket")
+            }
+            match bound {
+                .Ok(s) => .Some(s)
+                .Err(msg) => return .Err(msg)
+            }
+        }
+        .None => .None
+    }
+
+    let script: Vec<(u8, u8)> = match keys {
+        .Some(ks) => script_of(ks)
+        .None => []
+    }
+    let next_key: u64 = 0
+    let executed: u64 = 0
+    let failure: Option<str> = .None
+    while executed < max {
+        let polled: Result<(), str> = .Ok(())
+        server = match move server {
+            .Some(s) => {
+                polled = try {
+                    s.poll(mut cpu.bus)?
+                    .Ok(())
+                } catch {
+                    std.sys.IoError { .. } => .Err("device socket error")
+                }
+                .Some(s)
+            }
+            .None => .None
+        }
+        match polled {
+            .Ok(_) => {}
+            .Err(msg) => {
+                failure = .Some(msg)
+                break
+            }
+        }
+        while next_key < script.len() {
+            let pair = script[next_key]
+            if !cpu.push_key(pair.0, pair.1) {
+                break
+            }
+            next_key += 1u64
+        }
+        let before = cpu.regs.ip
+        match cpu.step() {
+            .Ok(info) => {
+                executed += 1u64
+                if trace {
+                    let cs_s = fmt_u16(cpu.regs.segment(.Cs))
+                    let ip_s = fmt_u16(before)
+                    let op_s = fmt_u8(info.opcode)
+                    let nip_s = fmt_u16(info.next_ip)
+                    println_out("${cs_s}:${ip_s}  ${op_s}   -> ${cs_s}:${nip_s}")
+                }
+                if cpu.stop_reason == .Halted {
+                    break
+                }
+                match cpu.stop_reason {
+                    .Interrupt(n) => {
+                        if !handler_installed(cpu, n) {
+                            let n_s = std.text.ascii_lower_str(fmt_u8(n))
+                            failure = .Some("took INT 0x${n_s}")
+                            break
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            .Err(e) => {
+                let cs_s = fmt_u16(cpu.regs.segment(.Cs))
+                let ip_s = fmt_u16(before)
+                failure = .Some("${e} at ${cs_s}:${ip_s}")
+                break
+            }
+        }
+    }
+
+    match move server {
+        .Some(s) => s.close()
+        .None => {}
+    }
+
+    let never_reached = (script.len() - next_key) + cpu.keys_waiting()
+    if never_reached > 0 {
+        eprintln_err("emo8067: ${never_reached} of the script's keys never reached the guest")
+    }
+
+    print_state(cpu, executed, max, failure)
+    if golden {
+        pages(cpu)
+    }
+    match dump {
+        .Some((addr, len)) => hexdump(cpu, addr, len)
+        .None => {}
+    }
+
+    let waiting = failure == .None && executed >= max && cpu.asking_for_a_key()
+    if failure != .None {
+        .Ok(1u8)
+    } else if waiting {
+        .Ok(EXIT_WAITING_FOR_A_KEY)
+    } else {
+        .Ok(0u8)
+    }
+}
+
+/// The keys a script holds: scan code and ASCII byte for each.
+pub fn script_of(script: str) -> Vec<(u8, u8)> {
+    let bytes = std.bytes.of_str(script)
+    let keys: Vec<(u8, u8)> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        at += 1u64
+        if b == 10u8 || b == 13u8 {
+            keys.push((emo8067.core.SCAN_ENTER, 0x0Du8))
+        } else if b == 92u8 {
+            if starts_at(bytes.view_of(), at, "up") {
+                keys.push((emo8067.core.SCAN_UP, 0u8))
+                at += 2u64
+            } else if starts_at(bytes.view_of(), at, "down") {
+                keys.push((emo8067.core.SCAN_DOWN, 0u8))
+                at += 4u64
+            } else if starts_at(bytes.view_of(), at, "left") {
+                keys.push((emo8067.core.SCAN_LEFT, 0u8))
+                at += 4u64
+            } else if starts_at(bytes.view_of(), at, "right") {
+                keys.push((emo8067.core.SCAN_RIGHT, 0u8))
+                at += 5u64
+            } else if at < bytes.len() {
+                let next = bytes[at]
+                at += 1u64
+                if next == 110u8 || next == 114u8 {
+                    keys.push((emo8067.core.SCAN_ENTER, 0x0Du8))
+                } else if next == 101u8 {
+                    keys.push((emo8067.core.SCAN_ESCAPE, 0x1Bu8))
+                } else if next == 98u8 {
+                    keys.push((emo8067.core.SCAN_BACKSPACE, 0x08u8))
+                } else if next == 116u8 {
+                    keys.push((emo8067.core.SCAN_TAB, 0x09u8))
+                } else if next < 128u8 {
+                    keys.push((emo8067.core.scan_code(next), next))
+                }
+            } else {
+                keys.push((emo8067.core.scan_code(92u8), 92u8))
+            }
+        } else if b < 128u8 {
+            keys.push((emo8067.core.scan_code(b), b))
+        }
+    }
+    keys
+}
+
+priv fn starts_at(haystack: [u8], at: u64, needle: str) -> bool {
+    let nb = std.bytes.of_str(needle)
+    if at + nb.len() > haystack.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < nb.len() {
+        if haystack[at + i] != nb[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// The disassembler: a listing of a file, one instruction per line.
+pub fn disasm_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let path: Option<str> = .None
+    let at: Option<(u16, u16)> = .None
+    let count: Option<u64> = .None
+    let load: Option<(u16, u16)> = .None
+    let includes: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--at" {
+            let v = next_val(args, i, a)?
+            at = .Some(parse_addr(v)?)
+            i += 1u64
+        } else if a == "--count" {
+            let v = next_val(args, i, a)?
+            let parsed: Result<u64, str> = try {
+                .Ok(std.num.parse_u64(v)?)
+            } catch {
+                std.Malformed { .. } => .Err("bad --count")
+                std.Overflow { .. } => .Err("bad --count")
+            }
+            count = .Some(parsed?)
+            i += 1u64
+        } else if a == "--load" {
+            let v = next_val(args, i, a)?
+            load = .Some(parse_addr(v)?)
+            i += 1u64
+        } else if a == "--include" {
+            let v = next_val(args, i, a)?
+            includes.push(v.clone())
+            i += 1u64
+        } else if a.starts_with("--") {
+            return .Err("unknown option `${a}`")
+        } else {
+            path = .Some(a.clone())
+        }
+        i += 1u64
+    }
+
+    let input_path = match path {
+        .Some(p) => p
+        .None => return .Err("no input file")
+    }
+    let (image, origin, _initial) = image_of(input_path, includes)?
+    let (segment, offset): (u16, u16) = match load {
+        .Some(pair) => pair
+        .None => match origin {
+            .Some(o) => (0x0000u16, o)
+            .None => (0x0100u16, 0x0000u16)
+        }
+    }
+    let (at_seg, at_off): (u16, u16) = match at {
+        .Some(pair) => pair
+        .None => (segment, offset)
+    }
+    if at_seg != segment {
+        return .Err("${fmt_u16(at_seg)}:${fmt_u16(at_off)} is not in the loaded segment ${fmt_u16(segment)}")
+    }
+    if at_off < offset {
+        return .Err("${fmt_u16(at_seg)}:${fmt_u16(at_off)} is before the image, which starts at ${fmt_u16(offset)}")
+    }
+    let start = (at_off - offset).to_u64()
+    if start > image.len() {
+        return .Err("${fmt_u16(at_seg)}:${fmt_u16(at_off)} is past the end of the image")
+    }
+
+    listing(image.view_of(), segment, at_off, start, count)
+    .Ok(0u8)
+}
+
+@overflow(wrap)
+priv fn wrap_add_u16_cli(a: u16, b: u16) -> u16 {
+    a + b
+}
+
+priv fn listing(image: [u8], segment: u16, address: u16, start: u64, count: Option<u64>) needs { std.sys.Stdio } {
+    let at = address
+    let index = start
+    let listed: u64 = 0
+    while index < image.len() {
+        match count {
+            .Some(max_n) => {
+                if listed >= max_n {
+                    break
+                }
+            }
+            .None => {}
+        }
+        let rest: Vec<u8> = []
+        let k = index
+        while k < image.len() {
+            rest.push(image[k])
+            k += 1u64
+        }
+        match emo8067.asm.disasm.disassemble(rest.view_of(), at) {
+            .Ok(inst) => {
+                let take = if inst.length < rest.len() { inst.length } else { rest.len() }
+                let chunk: Vec<u8> = []
+                let j: u64 = 0
+                while j < take {
+                    chunk.push(rest[j])
+                    j += 1u64
+                }
+                println_out("${fmt_u16(segment)}:${fmt_u16(at)}  ${hex_bytes(chunk.view_of())}  ${inst.text}")
+                index += inst.length
+                at = wrap_add_u16_cli(at, inst.length.to_u16())
+                listed += 1u64
+            }
+            .Err(err) => {
+                let (taken, reason) = refusal(rest.len(), err)
+                let chunk: Vec<u8> = []
+                let j: u64 = 0
+                let lim = if taken < rest.len() { taken } else { rest.len() }
+                while j < lim {
+                    chunk.push(rest[j])
+                    j += 1u64
+                }
+                println_out("${fmt_u16(segment)}:${fmt_u16(at)}  ${hex_bytes(chunk.view_of())}  ; ${reason}")
+                break
+            }
+        }
+    }
+}
+
+priv fn refusal(rest_len: u64, err: emo8067.asm.disasm.Error) -> (u64, str) {
+    match err {
+        .Truncated => (rest_len, "truncated instruction")
+        .Undefined { message } => (1u64, message.clone())
+        .Unsupported { form } => (1u64, "unsupported form: ${form}")
+    }
+}
+
+priv fn hex_bytes(bytes: [u8]) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < bytes.len() {
+        if i > 0 {
+            out.push(" ")
+        }
+        out.push(fmt_u8(bytes[i]))
+        i += 1u64
+    }
+    out
+}
+
+priv fn declared(initial: [(emo8067.asm.program.Register, u16)], register: emo8067.asm.program.Register) -> Option<u16> {
+    let i = initial.len()
+    while i > 0 {
+        i -= 1u64
+        if initial[i].0 == register {
+            return .Some(initial[i].1)
+        }
+    }
+    .None
+}
+
+priv fn is_asm_path(path: str) -> bool {
+    std.text.ascii_lower_str(path).ends_with(".asm")
+}
+
+priv fn image_of(
+    path: str,
+    includes: [str]
+) -> Result<(Vec<u8>, Option<u16>, Vec<(emo8067.asm.program.Register, u16)>), str> needs { std.sys.Fs } {
+    if is_asm_path(path) {
+        let inc: Vec<str> = []
+        let i: u64 = 0
+        while i < includes.len() {
+            inc.push(includes[i].clone())
+            i += 1u64
+        }
+        match emo8067.asm.program.assemble_file(path, inc) {
+            .Ok(program) => .Ok((program.bytes, .Some(program.origin), program.initial))
+            .Err(err) => .Err("${path}: ${emo8067.asm.program.Error.text(err)}")
+        }
+    } else {
+        let read: Result<Vec<u8>, str> = try {
+            .Ok(std.sys.Fs.read(path)?)
+        } catch {
+            std.sys.IoError { .. } => .Err("${path}: could not read file")
+        }
+        let bytes = read?
+        .Ok((bytes, .None, []))
+    }
+}
+
+priv fn handler_installed(cpu: emo8067.core.Cpu, n: u8) -> bool {
+    let at = n.to_u16() * 4u16
+    cpu.mem.read_u16(0x0000, at) != 0 || cpu.mem.read_u16(0x0000, at + 2u16) != 0
+}
+
+priv fn next_val(args: [str], i: u64, flag: str) -> Result<str, str> {
+    if i + 1u64 < args.len() {
+        .Ok(args[i + 1u64].clone())
+    } else {
+        .Err("`${flag}` needs a value")
+    }
+}
+
+priv fn parse_hex(s: str) -> Result<u16, str> {
+    let v = parse_hex_u32(s)?
+    if v > 0xFFFF {
+        return .Err("`${s}` is not a hex number")
+    }
+    .Ok(v.to_u16())
+}
+
+priv fn parse_hex_u32(s: str) -> Result<u32, str> {
+    let bs = std.bytes.of_str(s)
+    let start: u64 = 0
+    if bs.len() >= 2 && bs[0] == 48u8 && (bs[1] == 120u8 || bs[1] == 88u8) {
+        start = 2u64
+    } else if bs.len() >= 1 && bs[0] == 36u8 {
+        start = 1u64
+    }
+    if start >= bs.len() {
+        return .Err("`${s}` is not a hex number")
+    }
+    let acc: u64 = 0
+    let i = start
+    while i < bs.len() {
+        let b = bs[i]
+        let digit: Option<u64> = if b >= 48u8 && b <= 57u8 {
+            .Some((b - 48u8).to_u64())
+        } else if b >= 97u8 && b <= 102u8 {
+            .Some((b - 97u8 + 10u8).to_u64())
+        } else if b >= 65u8 && b <= 70u8 {
+            .Some((b - 65u8 + 10u8).to_u64())
+        } else {
+            .None
+        }
+        match digit {
+            .Some(d) => {
+                acc = acc * 16u64 + d
+                if acc > 0xFFFF_FFFF {
+                    return .Err("`${s}` is not a hex number")
+                }
+            }
+            .None => return .Err("`${s}` is not a hex number")
+        }
+        i += 1u64
+    }
+    .Ok(acc.to_u32())
+}
+
+priv fn split_colon_cli(s: str) -> Option<(str, str)> {
+    let bs = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bs.len() {
+        if bs[i] == 58u8 {
+            let left: Vec<u8> = []
+            let j: u64 = 0
+            while j < i {
+                left.push(bs[j])
+                j += 1u64
+            }
+            let right: Vec<u8> = []
+            let k = i + 1u64
+            while k < bs.len() {
+                right.push(bs[k])
+                k += 1u64
+            }
+            return .Some((
+                std.text.from_utf8_lossy(left.view_of()),
+                std.text.from_utf8_lossy(right.view_of())
+            ))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn parse_addr(s: str) -> Result<(u16, u16), str> {
+    let (a, b) = match split_colon_cli(s) {
+        .Some(pair) => pair
+        .None => return .Err("`${s}` wants SEG:OFF")
+    }
+    let seg = parse_hex(a)?
+    let off = parse_hex(b)?
+    .Ok((seg, off))
+}
+
+priv fn fmt_u8(v: u8) -> str {
+    std.text.fmt_hex_u64_upper(v.to_u64(), 2)
+}
+
+priv fn fmt_u16(v: u16) -> str {
+    std.text.fmt_hex_u64_upper(v.to_u64(), 4)
+}
+
+priv fn print_state(cpu: emo8067.core.Cpu, executed: u64, max: u64, failure: Option<str>) needs { std.sys.Stdio } {
+    let r = cpu.regs
+    let suffix = if executed >= max { " (step budget exhausted)" } else { "" }
+    println_out("--- stopped after ${executed} instruction(s)${suffix} ---")
+    println_out("CS:IP  ${fmt_u16(r.segment(.Cs))}:${fmt_u16(r.ip)}   SS:SP  ${fmt_u16(r.segment(.Ss))}:${fmt_u16(r.word(.Sp))}   DS ${fmt_u16(r.segment(.Ds))}  ES ${fmt_u16(r.segment(.Es))}")
+    println_out("AX ${fmt_u16(r.word(.Ax))}  BX ${fmt_u16(r.word(.Bx))}  CX ${fmt_u16(r.word(.Cx))}  DX ${fmt_u16(r.word(.Dx))}")
+    println_out("SI ${fmt_u16(r.word(.Si))}  DI ${fmt_u16(r.word(.Di))}  BP ${fmt_u16(r.word(.Bp))}  SP ${fmt_u16(r.word(.Sp))}")
+    let fhex = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(r.flags.bits.to_u64(), 4))
+    println_out("FLAGS 0x${fhex}  ${flag_line(r.flags)}")
+    match failure {
+        .Some(f) => println_out("STOP  ${f}")
+        .None => {}
+    }
+}
+
+priv fn flag_line(f: emo8067.core.Flags) -> str {
+    let names: Vec<str> = []
+    if f.get(emo8067.core.OF) { names.push("OF") }
+    if f.get(emo8067.core.DF) { names.push("DF") }
+    if f.get(emo8067.core.IF) { names.push("IF") }
+    if f.get(emo8067.core.TF) { names.push("TF") }
+    if f.get(emo8067.core.SF) { names.push("SF") }
+    if f.get(emo8067.core.ZF) { names.push("ZF") }
+    if f.get(emo8067.core.AF) { names.push("AF") }
+    if f.get(emo8067.core.PF) { names.push("PF") }
+    if f.get(emo8067.core.CF) { names.push("CF") }
+    std.text.join(names, " ")
+}
+
+priv fn pages(cpu: emo8067.core.Cpu) needs { std.sys.Stdio } {
+    println_out("--- memory ---")
+    let page: u64 = 0
+    while page < PAGES {
+        let base = page * PAGE
+        let bytes = cpu.mem.slice(base.to_u32(), PAGE)
+        let any_nonzero = false
+        let i: u64 = 0
+        while i < bytes.len() {
+            if bytes[i] != 0 {
+                any_nonzero = true
+                break
+            }
+            i += 1u64
+        }
+        if any_nonzero {
+            println_out("page ${std.text.fmt_hex_u64_upper(base, 5)}")
+            let row: u64 = 0
+            while row * 16u64 < bytes.len() {
+                let start = row * 16u64
+                let row_nz = false
+                let k: u64 = 0
+                while k < 16 && start + k < bytes.len() {
+                    if bytes[start + k] != 0 {
+                        row_nz = true
+                        break
+                    }
+                    k += 1u64
+                }
+                if row_nz {
+                    let chunk: Vec<u8> = []
+                    let j: u64 = 0
+                    while j < 16 && start + j < bytes.len() {
+                        chunk.push(bytes[start + j])
+                        j += 1u64
+                    }
+                    println_out("${std.text.fmt_hex_u64_upper(base + start, 5)}  ${hex_bytes(chunk.view_of())}")
+                }
+                row += 1u64
+            }
+        }
+        page += 1u64
+    }
+}
+
+priv fn hexdump(cpu: emo8067.core.Cpu, addr: u32, len: u64) needs { std.sys.Stdio } {
+    let ahex = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(addr.to_u64(), 6))
+    println_out("--- 0x${ahex} (${len} bytes) ---")
+    let rows = (len + 15u64) / 16u64
+    let row: u64 = 0
+    while row < rows {
+        let base = row * 16u64
+        let cells = cpu.mem.slice(addr + base.to_u32(), 16)
+        let hex = hex_bytes(cells)
+        let padded = hex.clone()
+        while padded.len() < 47 {
+            padded.push(" ")
+        }
+        let ascii_bytes: Vec<u8> = []
+        let i: u64 = 0
+        while i < cells.len() {
+            let b = cells[i]
+            if b >= 0x20u8 && b < 0x7Fu8 {
+                ascii_bytes.push(b)
+            } else {
+                ascii_bytes.push(46u8)
+            }
+            i += 1u64
+        }
+        let ascii = std.text.from_utf8_lossy(ascii_bytes.view_of())
+        println_out("${std.text.fmt_hex_u64_upper(base, 8)}  ${padded}  |${ascii}|")
+        row += 1u64
+    }
+}
