@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # The assembler (T13)
 
 Objective: an assembler that takes the reference's MASM-style source and

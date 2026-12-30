@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # T12 — the headless batch runner and the `.asm` harness
 
 Objective: a CLI that assembles a program and runs it headless, and a harness

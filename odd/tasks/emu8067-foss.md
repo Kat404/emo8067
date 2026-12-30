@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # emu8067 — FOSS cross-platform Intel 8086 emulator
 
 Objective: reimplement emu8086 as a clean-room, free-software, cross-platform Intel 8086 emulator + assembler/disassembler, using RE of `emu8086.exe` only as a behavioral reference (opcode semantics, flag rules, UI/UX and edge cases), never as source to copy.

@@ -49,7 +49,8 @@ printing lists as unused and the hardware executes as `POP CS`.
 | `tools` | Opcode-table generator, transcription helpers and the reference gate (`differential.py`). |
 | `tests/differential` | Authored differential corpus and the recorded Rust-oracle reference outputs. |
 | `design/DESIGN.md` | Design tokens, layout, glyphs and interaction rules. |
-| `odd/tasks/blood-rewrite.md` | Rewrite plan, specifications, task table and log. |
+| `odd/tasks/blood-rewrite.md` | Completed rewrite plan, specifications, task table and log (historical record). |
+| `odd/research` | Opcode/capture research sources and historical research notes; `documentation-guide.md` is the canonical opcode table source. |
 | `odd/HANDOFF.md` | Current session state and historical context. |
 | `re/FINDINGS.md` | Reverse-engineering report on the reference implementation (the only tracked `re/` deliverable; local artifacts are gitignored). |
 
@@ -106,8 +107,8 @@ checked arithmetic (overflow checks on).
 
 ## Status
 
-The project has been rewritten from Rust to Blood; the Rust tree was removed
-at the T16 cutover (`odd/tasks/blood-rewrite.md`). The core covers the 20-bit
+The project is 100% Blood on `main`; PR #9 merged the Rust-to-Blood rewrite
+at `e6fc1ef` (2026-12-30) and the old Rust tree is gone. The core covers the 20-bit
 address space, registers, FLAGS, ModR/M decoding, the 8086/8088 instruction
 set with exact flag semantics, the BIOS video/keyboard services, devices and
 the return-to-BIOS interrupt path, history/rewind, the assembler and

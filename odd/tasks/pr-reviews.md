@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # The four open pull requests' review findings — verify, correct, publish
 
 Objective: correct every comment, observation and correction signalled on the four open stacked pull requests, each in its own pull request, before any further construction outside them. Branches: `feat/bios-keyboard` (#2), `feat/graphics-modes` (#4), `feat/gui` (#5), `feat/ci` (#3). Delivery: the existing stack — every unit is a commit on its own pull request's head branch, no new pull request; strategy `ask-on-risk`. Test runner: `cargo nextest run --workspace`, with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` as gates; the 85-example gate and the 646 000-capture gate stand aside (their inputs are gitignored).

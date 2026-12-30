@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # The video BIOS — `INT 10h` — and the keyboard of the BIOS — `INT 16h`
 
 Objective: the BIOS's services, in the core, so a guest that asks the BIOS

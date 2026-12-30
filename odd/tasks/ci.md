@@ -1,10 +1,6 @@
-> **Historical Rust plan — superseded.** This document records the design of the
-> Rust-era CI (`cargo fmt`, clippy, nextest). After the T16 cutover the live
-> CI is `.github/workflows/blood.yml` (Blood 0.0.26, Clang 18+,
-> `blood check --frozen`, `blood lint`, `blood test --all-reaching --release`),
-> `.github/workflows/hardware-gate.yml`, and the plan in
-> `odd/tasks/blood-rewrite.md` (T15–T24). Kept verbatim for history; do not
-> treat its Cargo commands as current.
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
 
 # The CI — the tree's own witness
 

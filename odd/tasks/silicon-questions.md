@@ -1,3 +1,7 @@
+> **Historical Rust-era plan — superseded and kept for the record.** The
+> implementation is now the Blood package on `main` (PR #9 merged at
+> `e6fc1ef`, 2026-12-30). See `README.md` and `odd/tasks/blood-rewrite.md`.
+
 # The two open silicon questions — `8C`/`8E` with a displacement, and the carry of a rotate by more than one
 
 Objective: let the chip close the two questions the handoff still lists as
