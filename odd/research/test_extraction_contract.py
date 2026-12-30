@@ -28,6 +28,7 @@ sys.dont_write_bytecode = True
 from extract_capture_oracle import (
     DEFAULT_BASE,
     EXPECTED_ABSENT,
+    GROUP_DIGITS,
     SOURCE_COMMIT,
     cache_root,
     fetch,
@@ -93,6 +94,7 @@ class ExtractionContract(unittest.TestCase):
             EXPECTED_ABSENT,
             {"0F", "26", "2E", "36", "3E", "9B", "F0", "F1", "F2", "F3", "F4"},
         )
+        self.assertEqual(GROUP_DIGITS, {"FE": (0, 1)})
 
     def test_fetch_404_is_absent_and_a_network_failure_fails_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:

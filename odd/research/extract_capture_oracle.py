@@ -164,6 +164,10 @@ GROUP_OPCODES = {
     "FF",
 }
 
+# FE only has /0 and /1 (INC/DEC r/m8); the other group opcodes have all
+# eight /digit files in the pinned capture set.
+GROUP_DIGITS = {"FE": (0, 1)}
+
 # The capture set has no file at all for these opcodes (segment prefixes,
 # POP CS, WAIT, LOCK and HLT). A 404 for them is data; a 404 anywhere else or
 # any transient network failure is a failed run, never a silent hole.
@@ -513,9 +517,10 @@ def main() -> int:
     opcodes = opcode_list(args.opcodes)
     for opcode in opcodes:
         if opcode in GROUP_OPCODES:
-            # A group opcode has one file per /digit, and the digit is part
-            # of the instruction, so it is part of the oracle's name too.
-            names = [f"{opcode}.{d}.json.gz" for d in range(8)]
+            # A group opcode has one file per valid /digit, and the digit is
+            # part of the instruction, so it is part of the oracle's name too.
+            digits = GROUP_DIGITS.get(opcode, range(8))
+            names = [f"{opcode}.{d}.json.gz" for d in digits]
             no_flat.append(opcode)
         else:
             names = [f"{opcode}.json.gz"]
