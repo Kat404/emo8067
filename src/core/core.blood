@@ -9,4 +9,7 @@ pub enum StopReason {
     Halted
     /// An interrupt vector was taken; the payload is its number.
     Interrupt(u8)
+    /// The guest returned to the operating system; the payload is the
+    /// DOS exit code (`INT 21h/4Ch` AL, or zero for `INT 20h`).
+    Exit(u8)
 }

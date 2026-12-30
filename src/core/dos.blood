@@ -1,0 +1,702 @@
+namespace emo8067.core
+
+/// The ROM entry for the DOS services, installed lazily at `INT 21h`.
+pub const DOS_ENTRY_OFFSET: u16 = 0x0200
+
+/// The ROM entry for `INT 20h` (return control to the operating system).
+pub const TERMINATE_ENTRY_OFFSET: u16 = 0x0220
+
+/// One virtual file in the DOS memory filesystem.
+@derive(Eq, Show)
+pub struct DosFile {
+    pub path: str
+    pub data: Vec<u8>
+    pub attr: u8
+    pub alive: bool
+}
+
+/// One open file handle.
+@derive(Copy, Eq, Show)
+pub struct DosHandle {
+    pub number: u16
+    pub file: u64
+    pub pos: u64
+    pub mode: u8
+    pub open: bool
+}
+
+/// DOS state: virtual files/directories, handles, current directory and the
+/// console output stream.
+@derive(Eq, Show)
+pub struct DosState {
+    pub files: Vec<DosFile>
+    pub dirs: Vec<str>
+    pub handles: Vec<DosHandle>
+    pub next_handle: u16
+    pub current_dir: str
+    pub drive: u8
+    pub output: Vec<u8>
+}
+
+pub fn DosState.new() -> DosState {
+    DosState {
+        files: []
+        dirs: []
+        handles: []
+        next_handle: 5u16
+        current_dir: ""
+        drive: 0u8
+        output: []
+    }
+}
+
+/// Install the DOS, mouse and terminate vectors on first use.
+pub fn install_lazy_vector(mut cpu: Cpu, n: u8) {
+    if n == 0x21u8 {
+        ensure_vector_at(mut cpu, 0x21u8, DOS_ENTRY_OFFSET)
+    } else if n == 0x33u8 {
+        ensure_vector_at(mut cpu, 0x33u8, MOUSE_ENTRY_OFFSET)
+    } else if n == 0x20u8 {
+        ensure_vector_at(mut cpu, 0x20u8, TERMINATE_ENTRY_OFFSET)
+    }
+}
+
+priv fn ensure_vector_at(mut cpu: Cpu, n: u8, offset: u16) {
+    let at = n.to_u16() * 4u16
+    if cpu.mem.read_u16(0x0000, at) == 0u16 && cpu.mem.read_u16(0x0000, at + 2u16) == 0u16 {
+        cpu.mem.write_u16(0x0000, at, offset)
+        cpu.mem.write_u16(0x0000, at + 2u16, ENTRY_SEGMENT)
+        cpu.mem.write_u8(ENTRY_SEGMENT, offset, ENTRY_BYTE)
+    }
+}
+
+/// Stop the program cleanly with a DOS exit code.
+pub fn terminate_program(mut cpu: Cpu, code: u8) {
+    cpu.halted = true
+    cpu.stop_reason = StopReason.Exit(code)
+}
+
+/// Run one DOS service at the lazily installed `INT 21h` entry.
+///
+/// Returns false only for the blocking console-input services when the
+/// keyboard buffer is empty; the machine then stays at the entry, one step
+/// at a time, exactly as the keyboard BIOS service does.
+pub fn dos_service(mut cpu: Cpu) -> bool {
+    let ah = cpu.regs.byte(Reg8.Ah)
+    if ah == 0x01u8 { return dos_read_char(mut cpu, true) }
+    if ah == 0x02u8 { dos_write_char(mut cpu); return true }
+    if ah == 0x05u8 { dos_output_byte(mut cpu, cpu.regs.byte(Reg8.Dl)); cpu.regs.set_byte(Reg8.Al, cpu.regs.byte(Reg8.Dl)); return true }
+    if ah == 0x06u8 { return dos_direct_io(mut cpu) }
+    if ah == 0x07u8 || ah == 0x08u8 { return dos_read_char(mut cpu, false) }
+    if ah == 0x09u8 { dos_write_string(mut cpu); return true }
+    if ah == 0x0Au8 { return dos_read_line(mut cpu) }
+    if ah == 0x0Bu8 { dos_input_status(mut cpu); return true }
+    if ah == 0x0Cu8 { return dos_flush_and_read(mut cpu) }
+    if ah == 0x0Eu8 { cpu.dos.drive = cpu.regs.byte(Reg8.Dl); cpu.regs.set_byte(Reg8.Al, 5u8); return true }
+    if ah == 0x19u8 { cpu.regs.set_byte(Reg8.Al, cpu.dos.drive); return true }
+    if ah == 0x25u8 { dos_set_vector(mut cpu); return true }
+    if ah == 0x2Au8 { dos_get_date(mut cpu); return true }
+    if ah == 0x2Cu8 { dos_get_time(mut cpu); return true }
+    if ah == 0x35u8 { dos_get_vector(mut cpu); return true }
+    if ah == 0x39u8 { dos_make_dir(mut cpu); return true }
+    if ah == 0x3Au8 { dos_remove_dir(mut cpu); return true }
+    if ah == 0x3Bu8 { dos_chdir(mut cpu); return true }
+    if ah == 0x3Cu8 { dos_create_file(mut cpu); return true }
+    if ah == 0x3Du8 { dos_open_file(mut cpu); return true }
+    if ah == 0x3Eu8 { dos_close_file(mut cpu); return true }
+    if ah == 0x3Fu8 { dos_read_file(mut cpu); return true }
+    if ah == 0x40u8 { dos_write_file(mut cpu); return true }
+    if ah == 0x41u8 { dos_delete_file(mut cpu); return true }
+    if ah == 0x42u8 { dos_seek_file(mut cpu); return true }
+    if ah == 0x43u8 { dos_file_attr(mut cpu); return true }
+    if ah == 0x47u8 { dos_get_cwd(mut cpu); return true }
+    if ah == 0x4Cu8 {
+        terminate_program(mut cpu, cpu.regs.byte(Reg8.Al))
+        return true
+    }
+    if ah == 0x56u8 { dos_rename(mut cpu); return true }
+    dos_fail(mut cpu, 1u16)
+    true
+}
+
+// ------------------------------------------------------------- console
+
+priv fn dos_output_byte(mut cpu: Cpu, b: u8) {
+    cpu.dos.output.push(b)
+}
+
+priv fn dos_write_char(mut cpu: Cpu) {
+    let b = cpu.regs.byte(Reg8.Dl)
+    dos_output_byte(mut cpu, b)
+    cpu.regs.set_byte(Reg8.Al, b)
+}
+
+priv fn dos_write_string(mut cpu: Cpu) {
+    let segment = cpu.regs.segment(Seg.Ds)
+    let start = cpu.regs.word(Reg16.Dx)
+    let i = 0u16
+    while i < 0xFFFFu16 {
+        let b = cpu.mem.read_u8(segment, start.wrapping_add(i))
+        if b == 0x24u8 { break }
+        dos_output_byte(mut cpu, b)
+        i += 1u16
+    }
+    cpu.regs.set_byte(Reg8.Al, 0x24u8)
+}
+
+priv fn dos_take_char(mut cpu: Cpu) -> Option<u8> {
+    match take_keystroke(mut cpu) {
+        .Some(pair) => .Some(pair.1)
+        .None => .None
+    }
+}
+
+priv fn dos_read_char(mut cpu: Cpu, echo: bool) -> bool {
+    let c = match dos_take_char(mut cpu) {
+        .Some(value) => value
+        .None => return false
+    }
+    cpu.regs.set_byte(Reg8.Al, c)
+    if echo { dos_output_byte(mut cpu, c) }
+    true
+}
+
+priv fn dos_direct_io(mut cpu: Cpu) -> bool {
+    let dl = cpu.regs.byte(Reg8.Dl)
+    if dl == 0xFFu8 {
+        match dos_take_char(mut cpu) {
+            .Some(c) => {
+                cpu.regs.set_byte(Reg8.Al, c)
+                set_zero_flag(mut cpu, false)
+            }
+            .None => {
+                cpu.regs.set_byte(Reg8.Al, 0u8)
+                set_zero_flag(mut cpu, true)
+            }
+        }
+        return true
+    }
+    dos_output_byte(mut cpu, dl)
+    cpu.regs.set_byte(Reg8.Al, dl)
+    true
+}
+
+priv fn dos_read_line(mut cpu: Cpu) -> bool {
+    let segment = cpu.regs.segment(Seg.Ds)
+    let base = cpu.regs.word(Reg16.Dx)
+    let size = cpu.mem.read_u8(segment, base).to_u64()
+    let max_chars: u64 = if size > 1u64 { size - 1u64 } else { 0u64 }
+    let count = cpu.mem.read_u8(segment, base.wrapping_add(1u16)).to_u64()
+    if count > max_chars { count = max_chars }
+    while count < max_chars {
+        match dos_take_char(mut cpu) {
+            .None => return false
+            .Some(c) => {
+                if c == 0x0Du8 || c == 0x0Au8 {
+                    cpu.mem.write_u8(segment, base.wrapping_add(2u16).wrapping_add(count.to_u16()), 0x0Du8)
+                    cpu.mem.write_u8(segment, base.wrapping_add(1u16), count.to_u8())
+                    dos_output_byte(mut cpu, 0x0Du8)
+                    dos_output_byte(mut cpu, 0x0Au8)
+                    return true
+                }
+                if c == 0x08u8 {
+                    if count > 0u64 {
+                        count -= 1u64
+                        cpu.mem.write_u8(segment, base.wrapping_add(1u16), count.to_u8())
+                        dos_output_byte(mut cpu, 0x08u8)
+                    }
+                } else {
+                    cpu.mem.write_u8(segment, base.wrapping_add(2u16).wrapping_add(count.to_u16()), c)
+                    count += 1u64
+                    cpu.mem.write_u8(segment, base.wrapping_add(1u16), count.to_u8())
+                    dos_output_byte(mut cpu, c)
+                }
+            }
+        }
+    }
+    cpu.mem.write_u8(segment, base.wrapping_add(2u16).wrapping_add(count.to_u16()), 0x0Du8)
+    true
+}
+
+priv fn dos_input_status(mut cpu: Cpu) {
+    match peek_keystroke(cpu) {
+        .Some(_) => cpu.regs.set_byte(Reg8.Al, 0xFFu8)
+        .None => cpu.regs.set_byte(Reg8.Al, 0u8)
+    }
+}
+
+priv fn flush_keyboard(mut cpu: Cpu) {
+    let tail = cpu.mem.read_u16(DATA_SEGMENT, 28u16)
+    cpu.mem.write_u16(DATA_SEGMENT, 26u16, tail)
+}
+
+priv fn dos_flush_and_read(mut cpu: Cpu) -> bool {
+    let target = cpu.regs.byte(Reg8.Al)
+    flush_keyboard(mut cpu)
+    if target == 0x01u8 { return dos_read_char(mut cpu, true) }
+    if target == 0x07u8 || target == 0x08u8 { return dos_read_char(mut cpu, false) }
+    if target == 0x0Au8 { return dos_read_line(mut cpu) }
+    if target == 0x06u8 { return dos_direct_io(mut cpu) }
+    true
+}
+
+// ------------------------------------------------------------- vectors/date
+
+priv fn dos_set_vector(mut cpu: Cpu) {
+    let n = cpu.regs.byte(Reg8.Al)
+    let at = n.to_u16() * 4u16
+    cpu.mem.write_u16(0x0000, at, cpu.regs.word(Reg16.Dx))
+    cpu.mem.write_u16(0x0000, at + 2u16, cpu.regs.segment(Seg.Ds))
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_get_vector(mut cpu: Cpu) {
+    let n = cpu.regs.byte(Reg8.Al)
+    let at = n.to_u16() * 4u16
+    cpu.regs.set_word(Reg16.Bx, cpu.mem.read_u16(0x0000, at))
+    cpu.regs.set_segment(Seg.Es, cpu.mem.read_u16(0x0000, at + 2u16))
+    dos_clear_carry(mut cpu)
+}
+
+/// Deterministic virtual date: 1980-01-01, Tuesday (AL = 2).
+priv fn dos_get_date(mut cpu: Cpu) {
+    cpu.regs.set_word(Reg16.Cx, 1980u16)
+    cpu.regs.set_byte(Reg8.Dh, 1u8)
+    cpu.regs.set_byte(Reg8.Dl, 1u8)
+    cpu.regs.set_byte(Reg8.Al, 2u8)
+}
+
+/// Deterministic virtual time: 00:00:00.00.
+priv fn dos_get_time(mut cpu: Cpu) {
+    cpu.regs.set_byte(Reg8.Ch, 0u8)
+    cpu.regs.set_byte(Reg8.Cl, 0u8)
+    cpu.regs.set_byte(Reg8.Dh, 0u8)
+    cpu.regs.set_byte(Reg8.Dl, 0u8)
+}
+
+// ------------------------------------------------------------- paths/files
+
+priv fn dos_frame_flags(cpu: Cpu) -> u16 {
+    let segment = cpu.regs.segment(Seg.Ss)
+    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
+    cpu.mem.read_u16(segment, at)
+}
+
+priv fn dos_write_frame_flags(mut cpu: Cpu, flags: u16) {
+    let segment = cpu.regs.segment(Seg.Ss)
+    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
+    cpu.mem.write_u16(segment, at, flags)
+}
+
+priv fn dos_set_carry(mut cpu: Cpu, value: bool) {
+    let flags = dos_frame_flags(cpu)
+    let updated = if value { flags | CF } else { flags & ~CF }
+    dos_write_frame_flags(mut cpu, updated)
+}
+
+priv fn dos_clear_carry(mut cpu: Cpu) {
+    dos_set_carry(mut cpu, false)
+}
+
+priv fn dos_fail(mut cpu: Cpu, code: u16) {
+    cpu.regs.set_word(Reg16.Ax, code)
+    dos_set_carry(mut cpu, true)
+}
+
+priv fn dos_success(mut cpu: Cpu, value: u16) {
+    cpu.regs.set_word(Reg16.Ax, value)
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_cstr(cpu: Cpu, segment: u16, offset: u16) -> str {
+    let bytes: Vec<u8> = []
+    let i = 0u64
+    while i < 260u64 {
+        let b = cpu.mem.read_u8(segment, offset.wrapping_add(i.to_u16()))
+        if b == 0u8 { break }
+        bytes.push(b)
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn dos_abs_path(cpu: Cpu, raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw.trim())
+    let slashed = std.text.replace(lower, "\\", "/")
+    let rest = slashed
+    if rest.len() >= 2u64 && rest.byte(1u64) == 58u8 {
+        rest = rest[2..].clone()
+    }
+    if rest.starts_with("/") {
+        rest = rest[1..].clone()
+    } else if cpu.dos.current_dir.len() > 0u64 {
+        rest = "${cpu.dos.current_dir}/${rest}"
+    }
+    while rest.starts_with("/") {
+        rest = rest[1..].clone()
+    }
+    while std.text.contains(rest, "//") {
+        rest = std.text.replace(rest, "//", "/")
+    }
+    while rest.len() > 0u64 && rest.ends_with("/") {
+        rest = rest[0..rest.len() - 1u64].clone()
+    }
+    rest
+}
+
+priv fn dos_path_of(cpu: Cpu) -> str {
+    let raw = dos_cstr(cpu, cpu.regs.segment(Seg.Ds), cpu.regs.word(Reg16.Dx))
+    dos_abs_path(cpu, raw)
+}
+
+priv fn dos_new_path_of(cpu: Cpu) -> str {
+    let raw = dos_cstr(cpu, cpu.regs.segment(Seg.Es), cpu.regs.word(Reg16.Di))
+    dos_abs_path(cpu, raw)
+}
+
+priv fn dos_parent(path: str) -> str {
+    let last = 0u64
+    let found = false
+    let i = 0u64
+    while i < path.len() {
+        if path.byte(i) == 47u8 {
+            last = i
+            found = true
+        }
+        i += 1u64
+    }
+    if found { path[0..last].clone() } else { "" }
+}
+
+priv fn dos_find_file(cpu: Cpu, path: str) -> Option<u64> {
+    let i = 0u64
+    while i < cpu.dos.files.len() {
+        if cpu.dos.files[i].alive && cpu.dos.files[i].path == path {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn dos_has_dir(cpu: Cpu, path: str) -> bool {
+    if path.len() == 0u64 { return true }
+    let i = 0u64
+    while i < cpu.dos.dirs.len() {
+        if cpu.dos.dirs[i] == path { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn dos_dir_index(cpu: Cpu, path: str) -> Option<u64> {
+    let i = 0u64
+    while i < cpu.dos.dirs.len() {
+        if cpu.dos.dirs[i] == path { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn dos_find_handle(cpu: Cpu, number: u16) -> Option<u64> {
+    let i = 0u64
+    while i < cpu.dos.handles.len() {
+        if cpu.dos.handles[i].open && cpu.dos.handles[i].number == number {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn dos_make_dir(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    if path.len() == 0u64 || dos_has_dir(cpu, path) {
+        dos_fail(mut cpu, 5u16)
+        return
+    }
+    let parent = dos_parent(path)
+    if !dos_has_dir(cpu, parent) {
+        dos_fail(mut cpu, 3u16)
+        return
+    }
+    cpu.dos.dirs.push(path)
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_remove_dir(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    let idx = match dos_dir_index(cpu, path) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 3u16); return }
+    }
+    let prefix = "${path}/"
+    let i = 0u64
+    while i < cpu.dos.files.len() {
+        if cpu.dos.files[i].alive && cpu.dos.files[i].path.starts_with(prefix) {
+            dos_fail(mut cpu, 5u16)
+            return
+        }
+        i += 1u64
+    }
+    let j = 0u64
+    while j < cpu.dos.dirs.len() {
+        if j != idx && cpu.dos.dirs[j].len() > 0u64 && cpu.dos.dirs[j].starts_with(prefix) {
+            dos_fail(mut cpu, 5u16)
+            return
+        }
+        j += 1u64
+    }
+    cpu.dos.dirs[idx] = ""
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_chdir(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    if path.len() == 0u64 || dos_has_dir(cpu, path) {
+        cpu.dos.current_dir = path
+        dos_clear_carry(mut cpu)
+    } else {
+        dos_fail(mut cpu, 3u16)
+    }
+}
+
+priv fn dos_create_file(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    if path.len() == 0u64 {
+        dos_fail(mut cpu, 3u16)
+        return
+    }
+    let parent = dos_parent(path)
+    if !dos_has_dir(cpu, parent) {
+        dos_fail(mut cpu, 3u16)
+        return
+    }
+    let attr = (cpu.regs.word(Reg16.Cx) & 0x00FFu16).to_u8()
+    let file_index: u64 = match dos_find_file(cpu, path) {
+        .Some(i) => {
+            cpu.dos.files[i].data.clear()
+            cpu.dos.files[i].attr = attr
+            i
+        }
+        .None => {
+            let idx = cpu.dos.files.len()
+            cpu.dos.files.push(DosFile { path: path, data: [], attr: attr, alive: true })
+            idx
+        }
+    }
+    let handle = cpu.dos.next_handle
+    cpu.dos.next_handle += 1u16
+    cpu.dos.handles.push(DosHandle { number: handle, file: file_index, pos: 0u64, mode: 1u8, open: true })
+    dos_success(mut cpu, handle)
+}
+
+priv fn dos_open_file(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    let file_index = match dos_find_file(cpu, path) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 2u16); return }
+    }
+    let handle = cpu.dos.next_handle
+    cpu.dos.next_handle += 1u16
+    cpu.dos.handles.push(DosHandle {
+        number: handle
+        file: file_index
+        pos: 0u64
+        mode: cpu.regs.byte(Reg8.Al)
+        open: true
+    })
+    dos_success(mut cpu, handle)
+}
+
+priv fn dos_close_file(mut cpu: Cpu) {
+    let number = cpu.regs.word(Reg16.Bx)
+    match dos_find_handle(cpu, number) {
+        .Some(i) => {
+            cpu.dos.handles[i].open = false
+            cpu.regs.set_word(Reg16.Ax, 0u16)
+            dos_clear_carry(mut cpu)
+        }
+        .None => dos_fail(mut cpu, 6u16),
+    }
+}
+
+priv fn dos_read_file(mut cpu: Cpu) {
+    let number = cpu.regs.word(Reg16.Bx)
+    let hi = match dos_find_handle(cpu, number) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 6u16); return }
+    }
+    let file_index = cpu.dos.handles[hi].file
+    if file_index >= cpu.dos.files.len() || !cpu.dos.files[file_index].alive {
+        dos_fail(mut cpu, 6u16)
+        return
+    }
+    let want = cpu.regs.word(Reg16.Cx).to_u64()
+    let pos = cpu.dos.handles[hi].pos
+    let len = cpu.dos.files[file_index].data.len()
+    let available = if pos < len { len - pos } else { 0u64 }
+    let count = if want < available { want } else { available }
+    let segment = cpu.regs.segment(Seg.Ds)
+    let offset = cpu.regs.word(Reg16.Dx)
+    let data: Vec<u8> = []
+    let i = 0u64
+    while i < count {
+        data.push(cpu.dos.files[file_index].data[pos + i])
+        i += 1u64
+    }
+    i = 0u64
+    while i < count {
+        cpu.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), data[i])
+        i += 1u64
+    }
+    cpu.dos.handles[hi].pos = pos + count
+    dos_success(mut cpu, count.to_u16())
+}
+
+priv fn dos_write_file(mut cpu: Cpu) {
+    let number = cpu.regs.word(Reg16.Bx)
+    let hi = match dos_find_handle(cpu, number) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 6u16); return }
+    }
+    let file_index = cpu.dos.handles[hi].file
+    if file_index >= cpu.dos.files.len() || !cpu.dos.files[file_index].alive {
+        dos_fail(mut cpu, 6u16)
+        return
+    }
+    let count = cpu.regs.word(Reg16.Cx).to_u64()
+    let pos = cpu.dos.handles[hi].pos
+    if count == 0u64 {
+        cpu.dos.files[file_index].data.resize_u8(pos, 0u8)
+        cpu.dos.handles[hi].pos = pos
+        dos_success(mut cpu, 0u16)
+        return
+    }
+    let segment = cpu.regs.segment(Seg.Ds)
+    let offset = cpu.regs.word(Reg16.Dx)
+    let data: Vec<u8> = []
+    let i = 0u64
+    while i < count {
+        data.push(cpu.mem.read_u8(segment, offset.wrapping_add(i.to_u16())))
+        i += 1u64
+    }
+    let want = pos + count
+    if want > cpu.dos.files[file_index].data.len() {
+        cpu.dos.files[file_index].data.resize_u8(want, 0u8)
+    }
+    i = 0u64
+    while i < count {
+        cpu.dos.files[file_index].data[pos + i] = data[i]
+        i += 1u64
+    }
+    cpu.dos.handles[hi].pos = want
+    dos_success(mut cpu, count.to_u16())
+}
+
+priv fn dos_delete_file(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    match dos_find_file(cpu, path) {
+        .Some(i) => {
+            cpu.dos.files[i].alive = false
+            cpu.dos.files[i].data.clear()
+            dos_clear_carry(mut cpu)
+        }
+        .None => dos_fail(mut cpu, 2u16),
+    }
+}
+
+priv fn dos_seek_file(mut cpu: Cpu) {
+    let number = cpu.regs.word(Reg16.Bx)
+    let hi = match dos_find_handle(cpu, number) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 6u16); return }
+    }
+    let file_index = cpu.dos.handles[hi].file
+    let len = cpu.dos.files[file_index].data.len()
+    let origin = cpu.regs.byte(Reg8.Al)
+    let base: i64 = if origin == 0u8 { 0i64 } else if origin == 1u8 { cpu.dos.handles[hi].pos.to_i64() } else if origin == 2u8 { len.to_i64() } else {
+        dos_fail(mut cpu, 1u16)
+        return
+    }
+    let raw = (cpu.regs.word(Reg16.Cx).to_u64() << 16u64) | cpu.regs.word(Reg16.Dx).to_u64()
+    let offset: i64 = if (cpu.regs.word(Reg16.Cx) & 0x8000u16) != 0u16 {
+        raw.to_i64() - 4294967296i64
+    } else {
+        raw.to_i64()
+    }
+    let next = base + offset
+    if next < 0i64 {
+        dos_fail(mut cpu, 19u16)
+        return
+    }
+    let next_u = next.to_u64()
+    cpu.dos.handles[hi].pos = next_u
+    cpu.regs.set_word(Reg16.Ax, (next_u & 0xFFFFu64).to_u16())
+    cpu.regs.set_word(Reg16.Dx, ((next_u >> 16u64) & 0xFFFFu64).to_u16())
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_file_attr(mut cpu: Cpu) {
+    let path = dos_path_of(cpu)
+    let idx = match dos_find_file(cpu, path) {
+        .Some(i) => i
+        .None => { dos_fail(mut cpu, 2u16); return }
+    }
+    if cpu.regs.byte(Reg8.Al) == 1u8 {
+        cpu.dos.files[idx].attr = (cpu.regs.word(Reg16.Cx) & 0x00FFu16).to_u8()
+    } else {
+        cpu.regs.set_word(Reg16.Cx, cpu.dos.files[idx].attr.to_u16())
+    }
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_get_cwd(mut cpu: Cpu) {
+    let segment = cpu.regs.segment(Seg.Ds)
+    let offset = cpu.regs.word(Reg16.Si)
+    let path = cpu.dos.current_dir.clone()
+    let i = 0u64
+    while i < path.len() && i < 63u64 {
+        cpu.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), path.byte(i))
+        i += 1u64
+    }
+    cpu.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), 0u8)
+    dos_clear_carry(mut cpu)
+}
+
+priv fn dos_rename(mut cpu: Cpu) {
+    let old_path = dos_path_of(cpu)
+    let new_path = dos_new_path_of(cpu)
+    match dos_find_file(cpu, old_path) {
+        .Some(i) => {
+            cpu.dos.files[i].path = new_path
+            dos_clear_carry(mut cpu)
+            return
+        }
+        .None => {}
+    }
+    match dos_dir_index(cpu, old_path) {
+        .Some(i) => {
+            let prefix = "${old_path}/"
+            let j = 0u64
+            while j < cpu.dos.dirs.len() {
+                if j != i && cpu.dos.dirs[j].len() > 0u64 && cpu.dos.dirs[j].starts_with(prefix) {
+                    let suffix = cpu.dos.dirs[j][old_path.len()..].clone()
+                    cpu.dos.dirs[j] = "${new_path}${suffix}"
+                }
+                j += 1u64
+            }
+            let j2 = 0u64
+            while j2 < cpu.dos.files.len() {
+                if cpu.dos.files[j2].alive && cpu.dos.files[j2].path.starts_with(prefix) {
+                    let suffix = cpu.dos.files[j2].path[old_path.len()..].clone()
+                    cpu.dos.files[j2].path = "${new_path}${suffix}"
+                }
+                j2 += 1u64
+            }
+            cpu.dos.dirs[i] = new_path
+            dos_clear_carry(mut cpu)
+        }
+        .None => dos_fail(mut cpu, 2u16),
+    }
+}

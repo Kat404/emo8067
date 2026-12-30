@@ -14,7 +14,8 @@ a real open item, not a reminder.
 **Current state (2026-12-30):** the Blood workspace is pinned to 0.0.27
 (`workspace.blood`, lock refreshed; `blood rewrite` reports 0 files to
 change). `main` is at `e6fc1ef` (PR #9 merged); PR #10 carries the GUI
-package split, and this upgrade is on `feat/blood-0.0.27`. The
+package split, PR #11 the 0.0.27 upgrade, and `feat/dos-mouse` adds the DOS
+and mouse services (see `odd/tasks/dos-mouse.md`). The
 Blood workspace has 576 tests (533 root + 43 GUI), lint 0 findings, 199
 differential comparisons and the 646,000-case capture gate green. The root
 package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency; the

@@ -1,0 +1,53 @@
+namespace emo8067.core
+
+/// The ROM entry for the mouse driver, installed lazily at `INT 33h`.
+pub const MOUSE_ENTRY_OFFSET: u16 = 0x0240
+
+/// What the mouse driver reports through `INT 33h`.
+@derive(Copy, Eq, Show)
+pub struct MouseState {
+    pub x: u16
+    pub y: u16
+    pub buttons: u8
+    pub visible: bool
+}
+
+pub fn MouseState.new() -> MouseState {
+    MouseState { x: 0u16, y: 0u16, buttons: 0u8, visible: false }
+}
+
+/// Let the host place the mouse and set its button bits (bit 0 left, bit 1
+/// right).
+pub fn Cpu.set_mouse(mut cpu: Cpu, x: u16, y: u16, buttons: u8) {
+    cpu.mouse.x = x
+    cpu.mouse.y = y
+    cpu.mouse.buttons = buttons & 0x03u8
+}
+
+/// Run the mouse services of `INT 33h`.
+///
+/// The driver is always present (as the reference's mMOUSE is): AX = 0000h
+/// resets it and reports 0FFFFh with two buttons, 0001h shows the pointer,
+/// 0002h hides it, and 0003h returns buttons in BX and position in CX:DX.
+pub fn mouse_service(mut cpu: Cpu) {
+    let function = cpu.regs.word(Reg16.Ax)
+    if function == 0u16 {
+        cpu.mouse.x = 0u16
+        cpu.mouse.y = 0u16
+        cpu.mouse.buttons = 0u8
+        cpu.mouse.visible = false
+        cpu.regs.set_word(Reg16.Ax, 0xFFFFu16)
+        cpu.regs.set_word(Reg16.Bx, 2u16)
+    } else if function == 1u16 {
+        cpu.mouse.visible = true
+    } else if function == 2u16 {
+        cpu.mouse.visible = false
+    } else if function == 3u16 {
+        cpu.regs.set_word(Reg16.Bx, cpu.mouse.buttons.to_u16())
+        cpu.regs.set_word(Reg16.Cx, cpu.mouse.x)
+        cpu.regs.set_word(Reg16.Dx, cpu.mouse.y)
+    } else if function == 4u16 {
+        cpu.mouse.x = cpu.regs.word(Reg16.Cx)
+        cpu.mouse.y = cpu.regs.word(Reg16.Dx)
+    }
+}

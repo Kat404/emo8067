@@ -129,6 +129,20 @@ the return-to-BIOS interrupt path, history/rewind, the assembler and
 disassembler, the debugger controller and both front ends. The Blood suite,
 the transcription gates and the recorded reference gate are green in CI.
 
+### DOS and mouse services
+
+`INT 21h` implements DOS console I/O (`01h`, `02h`, `05h`, `06h`, `07h`, `08h`,
+`09h`, `0Ah`, `0Bh`, `0Ch`), drive/vector/date-time (`0Eh`, `19h`, `25h`, `2Ah`,
+`2Ch`, `35h`), termination (`4Ch`; `INT 20h`), and an in-memory DOS filesystem
+(`39h`, `3Ah`, `3Bh`, `3Ch`, `3Dh`, `3Eh`, `3Fh`, `40h`, `41h`, `42h`, `43h`,
+`47h`, `56h`). `INT 33h` implements the mouse driver (`0000h`–`0004h`). The
+ROM entries for `INT 20h`, `INT 21h` and `INT 33h` are installed lazily on
+first use, so programs that never call them keep the original reset layout.
+DOS console bytes are emitted by `run` under a `--- dos output ---` section;
+`INT 21h/4Ch` prints `EXIT  <code>` and maps code 0 to CLI exit 0 and nonzero
+to CLI exit 1. The virtual date/time is deterministic (`1980-01-01`,
+`00:00:00.00`).
+
 ## Licence
 
 This project is released into the public domain under

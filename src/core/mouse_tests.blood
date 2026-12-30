@@ -1,0 +1,45 @@
+namespace emo8067.core
+
+priv fn mouse_cpu() -> Cpu {
+    let cpu = Cpu.new()
+    cpu.regs.set_segment(.Cs, 0x1000)
+    cpu.regs.set_segment(.Ss, 0x1000)
+    cpu.regs.set_word(.Sp, 0x0100)
+    cpu.regs.ip = 0
+    cpu
+}
+
+priv fn mouse_call(mut cpu: Cpu, ax: u16) {
+    cpu.regs.set_word(.Ax, ax)
+    cpu.interrupt(0x33)
+    assert cpu.step().is_ok()
+}
+
+test "mouse: reset reports two buttons and hides the pointer" {
+    let cpu = mouse_cpu()
+    cpu.set_mouse(1, 2, 3)
+    mouse_call(mut cpu, 0u16)
+    assert cpu.regs.word(.Ax) == 0xFFFF
+    assert cpu.regs.word(.Bx) == 2
+    assert !cpu.mouse.visible
+    assert cpu.mouse.x == 0 && cpu.mouse.y == 0 && cpu.mouse.buttons == 0
+}
+
+test "mouse: show hide and status return position and buttons" {
+    let cpu = mouse_cpu()
+    mouse_call(mut cpu, 1u16)
+    assert cpu.mouse.visible
+    mouse_call(mut cpu, 2u16)
+    assert !cpu.mouse.visible
+
+    cpu.set_mouse(120, 40, 3)
+    mouse_call(mut cpu, 3u16)
+    assert cpu.regs.word(.Bx) == 3
+    assert cpu.regs.word(.Cx) == 120
+    assert cpu.regs.word(.Dx) == 40
+
+    cpu.regs.set_word(.Cx, 9)
+    cpu.regs.set_word(.Dx, 8)
+    mouse_call(mut cpu, 4u16)
+    assert cpu.mouse.x == 9 && cpu.mouse.y == 8
+}

@@ -1,0 +1,272 @@
+namespace emo8067.core
+
+priv fn dos_machine() -> Cpu {
+    let cpu = Cpu.new()
+    cpu.regs.set_segment(.Cs, 0x1000)
+    cpu.regs.set_segment(.Ds, 0x1000)
+    cpu.regs.set_segment(.Es, 0x1000)
+    cpu.regs.set_segment(.Ss, 0x1000)
+    cpu.regs.set_word(.Sp, 0x0100)
+    cpu.regs.ip = 0
+    cpu
+}
+
+priv fn dos_setstr(mut cpu: Cpu, segment: u16, offset: u16, text: str) {
+    let i = 0u64
+    while i < text.len() {
+        cpu.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), text.byte(i))
+        i += 1u64
+    }
+    cpu.mem.write_u8(segment, offset.wrapping_add(i.to_u16()), 0u8)
+}
+
+priv fn dos_call(mut cpu: Cpu, ah: u8, al: u8) {
+    cpu.regs.set_byte(.Ah, ah)
+    cpu.regs.set_byte(.Al, al)
+    cpu.interrupt(0x21)
+    assert cpu.step().is_ok()
+}
+
+priv fn dos_output(cpu: Cpu) -> str {
+    std.text.from_utf8_lossy(cpu.dos.output.view_of())
+}
+
+test "dos: 09 writes a dollar-terminated string and 4c exits" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0200, "hello world$")
+    cpu.regs.set_word(.Dx, 0x0200)
+    dos_call(mut cpu, 0x09u8, 0u8)
+    assert dos_output(cpu) == "hello world"
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.byte(.Al) == 0x24
+
+    dos_call(mut cpu, 0x4Cu8, 7u8)
+    assert cpu.stop_reason == StopReason.Exit(7)
+    assert cpu.halted
+}
+
+test "dos: 02 writes a character and returns it in al" {
+    let cpu = dos_machine()
+    cpu.regs.set_byte(.Dl, 0x41)
+    dos_call(mut cpu, 0x02u8, 0u8)
+    assert cpu.regs.byte(.Al) == 0x41
+    assert dos_output(cpu) == "A"
+}
+
+test "dos: 06 direct console io reads or writes without waiting" {
+    let cpu = dos_machine()
+    cpu.regs.set_byte(.Dl, 0x42)
+    dos_call(mut cpu, 0x06u8, 0u8)
+    assert cpu.regs.byte(.Al) == 0x42
+    assert dos_output(cpu) == "B"
+
+    cpu.regs.set_byte(.Dl, 0xFF)
+    dos_call(mut cpu, 0x06u8, 0u8)
+    assert cpu.regs.flags.get(ZF)
+    assert cpu.regs.byte(.Al) == 0x00
+
+    assert cpu.push_key(scan_code(0x7A), 0x7A)
+    cpu.regs.set_byte(.Dl, 0xFF)
+    dos_call(mut cpu, 0x06u8, 0u8)
+    assert !cpu.regs.flags.get(ZF)
+    assert cpu.regs.byte(.Al) == 0x7A
+}
+
+test "dos: 01 waits for a key and echoes it and 0b polls" {
+    let cpu = dos_machine()
+    cpu.regs.set_byte(.Ah, 0x01)
+    cpu.regs.set_byte(.Al, 0)
+    cpu.interrupt(0x21)
+    let _ = cpu.step()
+    assert cpu.regs.segment(.Cs) == ENTRY_SEGMENT
+    assert cpu.regs.ip == DOS_ENTRY_OFFSET
+    assert cpu.asking_for_a_key()
+    assert cpu.push_key(scan_code(0x61), 0x61)
+    let _ = cpu.step()
+    assert cpu.regs.byte(.Al) == 0x61
+    assert dos_output(cpu) == "a"
+    assert cpu.regs.segment(.Cs) == 0x1000
+
+    let cpu = dos_machine()
+    dos_call(mut cpu, 0x0Bu8, 0u8)
+    assert cpu.regs.byte(.Al) == 0
+    assert cpu.push_key(scan_code(0x62), 0x62)
+    dos_call(mut cpu, 0x0Bu8, 0u8)
+    assert cpu.regs.byte(.Al) == 0xFF
+}
+
+test "dos: 0a reads a line into the dos buffer" {
+    let cpu = dos_machine()
+    cpu.mem.write_u8(0x1000, 0x0300, 10u8)
+    cpu.mem.write_u8(0x1000, 0x0301, 0u8)
+    cpu.regs.set_word(.Dx, 0x0300)
+    assert cpu.push_key(scan_code(0x68), 0x68)
+    assert cpu.push_key(scan_code(0x69), 0x69)
+    assert cpu.push_key(SCAN_ENTER, 0x0D)
+    dos_call(mut cpu, 0x0Au8, 0u8)
+    assert cpu.regs.segment(.Cs) == 0x1000
+    assert cpu.mem.read_u8(0x1000, 0x0301) == 2u8
+    assert cpu.mem.read_u8(0x1000, 0x0302) == 0x68u8
+    assert cpu.mem.read_u8(0x1000, 0x0303) == 0x69u8
+    assert cpu.mem.read_u8(0x1000, 0x0304) == 0x0Du8
+    assert std.text.contains(dos_output(cpu), "hi")
+}
+
+test "dos: 2a and 2c return the deterministic date and time" {
+    let cpu = dos_machine()
+    dos_call(mut cpu, 0x2Au8, 0u8)
+    assert cpu.regs.word(.Cx) == 1980
+    assert cpu.regs.byte(.Dh) == 1
+    assert cpu.regs.byte(.Dl) == 1
+    assert cpu.regs.byte(.Al) == 2
+
+    dos_call(mut cpu, 0x2Cu8, 0u8)
+    assert cpu.regs.byte(.Ch) == 0
+    assert cpu.regs.byte(.Cl) == 0
+    assert cpu.regs.byte(.Dh) == 0
+    assert cpu.regs.byte(.Dl) == 0
+}
+
+test "dos: 25 and 35 set and get an interrupt vector" {
+    let cpu = dos_machine()
+    cpu.regs.set_word(.Dx, 0x1234)
+    dos_call(mut cpu, 0x25u8, 0x90u8)
+    assert cpu.mem.read_u16(0x0000, 0x90u16 * 4u16) == 0x1234
+    assert cpu.mem.read_u16(0x0000, 0x90u16 * 4u16 + 2u16) == 0x1000
+
+    cpu.regs.set_segment(.Es, 0)
+    cpu.regs.set_word(.Bx, 0)
+    dos_call(mut cpu, 0x35u8, 0x90u8)
+    assert cpu.regs.word(.Bx) == 0x1234
+    assert cpu.regs.segment(.Es) == 0x1000
+}
+
+test "dos: file create write close open read and delete" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0400, "c:\\work")
+    cpu.regs.set_word(.Dx, 0x0400)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+
+    dos_setstr(mut cpu, 0x1000, 0x0420, "c:\\work\\a.txt")
+    cpu.regs.set_word(.Dx, 0x0420)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    let h = cpu.regs.word(.Ax)
+
+    dos_setstr(mut cpu, 0x1000, 0x0440, "hello")
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 5)
+    cpu.regs.set_word(.Dx, 0x0440)
+    dos_call(mut cpu, 0x40u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 5
+
+    cpu.regs.set_word(.Bx, h)
+    dos_call(mut cpu, 0x3Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+
+    cpu.regs.set_word(.Dx, 0x0420)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Du8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    let r = cpu.regs.word(.Ax)
+
+    cpu.regs.set_word(.Bx, r)
+    cpu.regs.set_word(.Cx, 5)
+    cpu.regs.set_word(.Dx, 0x0460)
+    dos_call(mut cpu, 0x3Fu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 5
+    assert cpu.mem.read_u8(0x1000, 0x0460) == 0x68
+    assert cpu.mem.read_u8(0x1000, 0x0464) == 0x6F
+
+    cpu.regs.set_word(.Bx, r)
+    dos_call(mut cpu, 0x3Eu8, 0u8)
+
+    cpu.regs.set_word(.Dx, 0x0420)
+    dos_call(mut cpu, 0x41u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    cpu.regs.set_word(.Dx, 0x0420)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Du8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 2
+}
+
+test "dos: seek and attribute services" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0400, "c:\\seek.txt")
+    cpu.regs.set_word(.Dx, 0x0400)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    let h = cpu.regs.word(.Ax)
+    dos_setstr(mut cpu, 0x1000, 0x0440, "abcdef")
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 6)
+    cpu.regs.set_word(.Dx, 0x0440)
+    dos_call(mut cpu, 0x40u8, 0u8)
+
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 0)
+    cpu.regs.set_word(.Dx, 2)
+    dos_call(mut cpu, 0x42u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 2
+
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 3)
+    cpu.regs.set_word(.Dx, 0x0460)
+    dos_call(mut cpu, 0x3Fu8, 0u8)
+    assert cpu.mem.read_u8(0x1000, 0x0460) == 0x63
+    assert cpu.mem.read_u8(0x1000, 0x0462) == 0x65
+
+    cpu.regs.set_word(.Bx, h)
+    dos_call(mut cpu, 0x3Eu8, 0u8)
+
+    cpu.regs.set_word(.Dx, 0x0400)
+    cpu.regs.set_word(.Cx, 7)
+    dos_call(mut cpu, 0x43u8, 1u8)
+    assert !cpu.regs.flags.get(CF)
+    dos_call(mut cpu, 0x43u8, 0u8)
+    assert cpu.regs.word(.Cx) == 7
+}
+
+test "dos: rename and directory services" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0400, "c:\\dir")
+    cpu.regs.set_word(.Dx, 0x0400)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+
+    dos_setstr(mut cpu, 0x1000, 0x0420, "c:\\dir\\old.txt")
+    cpu.regs.set_word(.Dx, 0x0420)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    let h = cpu.regs.word(.Ax)
+    cpu.regs.set_word(.Bx, h)
+    dos_call(mut cpu, 0x3Eu8, 0u8)
+
+    dos_setstr(mut cpu, 0x1000, 0x0440, "c:\\dir\\new.txt")
+    cpu.regs.set_word(.Dx, 0x0420)
+    cpu.regs.set_word(.Di, 0x0440)
+    dos_call(mut cpu, 0x56u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+
+    cpu.regs.set_word(.Dx, 0x0440)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Du8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+
+    cpu.regs.set_word(.Dx, 0x0400)
+    dos_call(mut cpu, 0x3Au8, 0u8)
+    assert cpu.regs.flags.get(CF)
+}
+
+test "dos: int 20h terminates with code zero" {
+    let cpu = dos_machine()
+    cpu.interrupt(0x20)
+    let _ = cpu.step()
+    assert cpu.stop_reason == StopReason.Exit(0)
+    assert cpu.halted
+}

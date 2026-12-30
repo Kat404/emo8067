@@ -74,7 +74,7 @@ test "cli: exit codes cover spinning halted failed and a bad option" {
         assert dispatch(halted_args[0..2]) == .Ok(0u8)
 
         let failed = std.path.join(dir.path(), "failed.asm")
-        std.sys.write_text(failed, "org 100h\nmov ax, 1111h\nint 21h\nhlt\n")?
+        std.sys.write_text(failed, "org 100h\nmov ax, 1111h\nint 99h\nhlt\n")?
         let failed_args: [str; 2] = ["run", failed]
         assert dispatch(failed_args[0..2]) == .Ok(1u8)
 
@@ -112,5 +112,110 @@ test "cli: device socket path binds and serves a halted program" {
         let args: [str; 4] = ["run", source, "--device-socket", socket.clone()]
         assert dispatch(args[0..4]) == .Ok(0u8)
         assert (std.sys.Fs.exists(socket) ?? false)
+    }
+}
+
+test "cli: dos string output and exit code" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-dos")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "hello.asm")
+            std.sys.write_text(src, "org 100h\nmov dx, offset msg\nmov ah, 9\nint 21h\nmov ax, 4c00h\nint 21h\nmsg db \"Hello$\"\n")?
+            let args: [str; 2] = ["run", src]
+            assert dispatch(args[0..2]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "--- dos output ---")
+            assert std.text.contains(out, "Hello")
+            assert std.text.contains(out, "EXIT  0")
+        }
+    }
+}
+
+test "cli: dos nonzero exit code is visible and maps to failure" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-dosexit")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "exit.asm")
+            std.sys.write_text(src, "org 100h\nmov ax, 4c07h\nint 21h\n")?
+            let args: [str; 2] = ["run", src]
+            assert dispatch(args[0..2]) == .Ok(1u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "EXIT  7")
+        }
+    }
+}
+
+test "cli: dos file create write read round trip" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-dosfile")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "file.asm")
+            std.sys.write_text(src, "org 100h\nmov ah, 3ch\nmov cx, 0\nmov dx, offset fname\nint 21h\nmov bx, ax\nmov ah, 40h\nmov cx, 6\nmov dx, offset text\nint 21h\nmov ah, 3eh\nint 21h\nmov ah, 3dh\nmov al, 0\nmov dx, offset fname\nint 21h\nmov bx, ax\nmov ah, 3fh\nmov cx, 6\nmov dx, offset buf\nint 21h\nmov ah, 3eh\nint 21h\nmov dx, offset buf\nmov ah, 9\nint 21h\nmov ax, 4c00h\nint 21h\nfname db \"c:\\cli.txt\", 0\ntext db \"hello$\"\nbuf db 6 dup(' ')\n")?
+            let args: [str; 2] = ["run", src]
+            assert dispatch(args[0..2]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "hello")
+        }
+    }
+}
+
+test "cli: dos input waits and consumes scripted keys" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-dosinput")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let src = std.path.join(dir.path(), "input.asm")
+        std.sys.write_text(src, "org 100h\nmov ah, 1\nint 21h\nmov ax, 4c00h\nint 21h\n")?
+        let wait_args: [str; 4] = ["run", src.clone(), "--max", "5"]
+        assert dispatch(wait_args[0..4]) == .Ok(3u8)
+        let key_args: [str; 4] = ["run", src, "--keys", "a"]
+        assert dispatch(key_args[0..4]) == .Ok(0u8)
+    }
+}
+
+test "cli: mouse init reports found and exits" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-mouse")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "mouse.asm")
+            std.sys.write_text(src, "org 100h\nmov ax, 0\nint 33h\ncmp ax, 0\nje fail\nmov dx, offset msg\nmov ah, 9\nint 21h\nmov ax, 4c00h\nint 21h\nfail:\nmov ax, 4c01h\nint 21h\nmsg db \"mouse found$\"\n")?
+            let args: [str; 2] = ["run", src]
+            assert dispatch(args[0..2]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "mouse found")
+        }
     }
 }
