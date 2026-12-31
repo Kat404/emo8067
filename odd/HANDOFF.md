@@ -24,7 +24,11 @@ GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits
 the DOS MZ EXE image for `#make_exe#` and pins the 16-bit near-jump
 wraparound (`odd/tasks/assembler-edge-cases.md`). The CLI has a `build`
 command (`odd/tasks/build-pipeline.md`), the CLI and debugger share one loader
-and apply `#MEM=` writes before execution.
+and apply `#MEM=` writes before execution. P1/P2 feature parity is on
+`feat/build-pipeline` (PR #16): full BIOS vector/BDA layout and extra BIOS
+interrupts, floppy images/`INT 13h`/`write-boot`, virtual device wiring and
+host IRQ, DOS `48h/4Eh/4Fh/57h`, `.RADIX`, and updated local goldens
+(`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`).
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,

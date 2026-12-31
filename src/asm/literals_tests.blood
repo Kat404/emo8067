@@ -20,6 +20,7 @@ test "literals parse the four ways of writing a number" {
     assert lit_ok("0xFF") == 0xFF
     assert lit_ok("11101100b") == 0xEC
     assert lit_ok("10o") == 8
+    assert lit_ok("42d") == 42
     assert lit_ok("-5") == -5
     assert lit_ok("'A'") == 65
 }

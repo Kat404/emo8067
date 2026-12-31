@@ -68,7 +68,7 @@ test "gui app empty machine opens a window state" {
         let app = gui_empty()?
         assert app.debugger.name == "no program"
         assert app.debugger.cpu.regs.ip == 0
-        assert app.debugger.cpu.mem.read_u8(0, 0) == 0
+        assert app.debugger.cpu.mem.read_u8(0, 0x0500) == 0
         let expected = emo8067.gui.ui.listing(app.panels, emo8067.gui.ui.Here { segment: 0u16, offset: 0u16 })
         assert app.rows == expected
     }

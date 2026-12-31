@@ -118,6 +118,93 @@ test "cli: run applies mem directives" {
     }
 }
 
+test "cli: memory map loads files and can suppress the system area" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-map")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let data = std.path.join(dir.path(), "data.bin")
+        std.sys.write_text(data, "Z")?
+        let map = std.path.join(dir.path(), "custom_memory_map.inf")
+        std.sys.write_text(map, "NO_SYS_INFO\n1000 - data.bin\n")?
+        let src = std.path.join(dir.path(), "main.asm")
+        std.sys.write_text(src, "org 100h\nhlt\n")?
+        provide { std.sys.Stdio.Capture } {
+            let args: [str; 8] = ["run", src.clone(), "--memory-map", map.clone(), "--dump", "1000:2", "--max", "3"]
+            assert dispatch(args[0..8]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "5A 00")
+        }
+        provide { std.sys.Stdio.Capture } {
+            let sys_args: [str; 8] = ["run", src, "--memory-map", map, "--dump", "0410:2", "--max", "3"]
+            assert dispatch(sys_args[0..8]) == .Ok(0u8)
+            let sys_out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(sys_out, "00 00")
+        }
+    }
+}
+
+test "cli: floppy option serves INT 13h sector reads" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-floppy")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let image = Vec.filled<u8>(emo8067.core.FLOPPY_SIZE, 0u8)
+        image[0] = 0xDE
+        image[1] = 0xAD
+        image[2] = 0xBE
+        image[3] = 0xEF
+        let floppy = std.path.join(dir.path(), "floppy.img")
+        std.sys.Fs.write(floppy, image)?
+        let src = std.path.join(dir.path(), "disk.asm")
+        std.sys.write_text(
+            src,
+            "org 100h\nmov ax, 0\nmov es, ax\nmov ax, 0201h\nmov cx, 1\nmov dx, 0\nmov bx, 0500h\nint 13h\nhlt\n",
+        )?
+        provide { std.sys.Stdio.Capture } {
+            let args: [str; 8] = [
+                "run", src, "--floppy", "0:${floppy}", "--dump", "0500:4", "--max", "50",
+            ]
+            assert dispatch(args[0..8]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "DE AD BE EF")
+        }
+    }
+}
+
+test "cli: write-boot installs a sector into a floppy image" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-boot")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let floppy = std.path.join(dir.path(), "floppy.img")
+        let image = Vec.filled<u8>(512u64, 0u8)
+        std.sys.Fs.write(floppy, image)?
+        let boot = std.path.join(dir.path(), "boot.bin")
+        std.sys.write_text(boot, "AB")?
+        let args: [str; 3] = ["write-boot", floppy.clone(), boot]
+        assert dispatch(args[0..3]) == .Ok(0u8)
+        let wrote = std.sys.Fs.read(floppy)?
+        assert wrote.len() == 512
+        assert wrote[0] == 0x41 && wrote[1] == 0x42 && wrote[2] == 0x00
+    }
+}
+
 test "cli: build writes com bin exe and binf artifacts" {
     provide { std.sys.Host } {
         provide { std.sys.Stdio.Capture } {

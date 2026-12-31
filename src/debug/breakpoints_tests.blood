@@ -270,3 +270,38 @@ test "machine loader applies mem directives before execution" {
     let tail = cpu.mem.slice(0x10FFE, 2)
     assert tail[0] == 0x00 && tail[1] == 0xFF
 }
+
+test "machine loader attaches the device named by start directives" {
+    let program = match emo8067.asm.program.assemble_program("#start=Robot.exe#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    assert program.start == .Some("Robot.exe")
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.bus.has(9) && cpu.bus.has(10) && cpu.bus.has(11)
+
+    let led_program = match emo8067.asm.program.assemble_program("#start=LED_Display.exe#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let led_cpu = match emo8067.debug.machine.load(led_program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert led_cpu.bus.has(199)
+}

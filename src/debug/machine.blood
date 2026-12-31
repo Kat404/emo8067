@@ -77,6 +77,7 @@ pub struct LoadInput {
     pub origin: Option<u16>
     pub initial: Vec<(emo8067.asm.program.Register, u16)>
     pub memory: Vec<emo8067.asm.program.MemoryWrite>
+    pub start: Option<str>
 }
 
 /// Command-line overrides of the load model.
@@ -109,6 +110,7 @@ pub fn LoadInput.from_program(program: emo8067.asm.program.Program) -> LoadInput
         origin: .Some(program.origin)
         initial: program.initial.clone()
         memory: program.memory.clone()
+        start: program.start.clone()
     }
 }
 
@@ -188,6 +190,7 @@ pub fn load_input(input: LoadInput, options: LoadOptions) -> Result<emo8067.core
     }
 
     let cpu = emo8067.core.Cpu.new()
+    cpu.attach_start_device(input.start)
     match cpu.mem.load_at(load_phys, input.bytes.view_of()) {
         .Ok(_) => {}
         .Err(_) => {

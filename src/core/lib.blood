@@ -33,6 +33,8 @@ pub struct Cpu {
     pub dos: DosState
     /// Mouse driver state (`INT 33h`).
     pub mouse: MouseState
+    /// Optional floppy images (`FLOPPY_0..3`, `INT 13h`).
+    pub floppy: FloppyState
 }
 
 /// A fresh processor: FLAGS start with interrupts enabled and bit 1 set.
@@ -49,6 +51,7 @@ pub fn Cpu.new() -> Cpu {
         call_depth: 0
         dos: DosState.new()
         mouse: MouseState.new()
+        floppy: FloppyState.new()
     }
     init(mut cpu)
     cpu
@@ -90,6 +93,17 @@ pub fn Cpu.interrupt(mut cpu: Cpu, n: u8) {
     cpu.regs.ip = offset
     cpu.stop_reason = StopReason.Interrupt(n)
     cpu.call_depth = cpu.call_depth.saturating_add(1)
+}
+
+/// Request a hardware interrupt from a peripheral; it is taken only when
+/// interrupts are enabled, and it wakes a halted machine.
+pub fn Cpu.raise_hardware_interrupt(mut cpu: Cpu, n: u8) -> bool {
+    if !cpu.regs.flags.get(IF) {
+        return false
+    }
+    cpu.halted = false
+    cpu.interrupt(n)
+    true
 }
 
 /// Execute exactly one instruction.

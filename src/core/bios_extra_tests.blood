@@ -1,0 +1,122 @@
+namespace emo8067.core
+
+priv fn extra_cpu(code: [u8]) -> Cpu {
+    let cpu = Cpu.new()
+    let _ = cpu.mem.load_at(0x10000, code)
+    cpu.regs.set_segment(Seg.Cs, 0x1000)
+    cpu.regs.set_segment(Seg.Ds, 0x1000)
+    cpu.regs.set_segment(Seg.Es, 0x2000)
+    cpu.regs.set_segment(Seg.Ss, 0x1000)
+    cpu.regs.set_word(Reg16.Sp, 0x0100)
+    cpu.regs.ip = 0
+    cpu
+}
+
+priv fn extra_run(mut cpu: Cpu) {
+    let i = 0u64
+    while i < 1000u64 {
+        if cpu.halted || cpu.stop_reason == .Exit(0) {
+            return
+        }
+        let _ = cpu.step()
+        i += 1u64
+    }
+    assert false
+}
+
+test "bios extra: equipment and memory size return the BDA words" {
+    let c = extra_cpu([0xCD, 0x11, 0xCD, 0x12, 0xF4])
+    extra_run(mut c)
+    assert c.regs.word(Reg16.Ax) == 0x0280
+    assert c.mem.read_u16(DATA_SEGMENT, EQUIPMENT_OFFSET) == EQUIPMENT_DEFAULT
+    assert c.mem.read_u16(DATA_SEGMENT, MEMORY_SIZE_OFFSET) == MEMORY_SIZE_KB
+}
+
+test "bios extra: vectors and default stub match the reference table" {
+    let c = Cpu.new()
+    assert c.mem.read_u16(0x0000, 0x44) == EQUIPMENT_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x48) == MEMORY_SIZE_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x4C) == DISK_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x54) == WAIT_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x68) == TIME_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x80) == TERMINATE_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x84) == DOS_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0xCC) == MOUSE_ENTRY_OFFSET
+    assert c.mem.read_u16(0x0000, 0x88) == DEFAULT_STUB_OFFSET
+    assert c.mem.read_u16(0x0000, 0x8A) == ENTRY_SEGMENT
+    assert c.mem.read_u16(0x0000, 0x64) == 0x0000
+    assert c.mem.read_u16(0x0000, 0x66) == 0xFFFF
+}
+
+test "bios extra: wait clears CF and time leaves AL alone" {
+    let c = extra_cpu([0xCD, 0x15, 0xCD, 0x1A, 0xF4])
+    c.regs.set_byte(Reg8.Ah, 0x86)
+    c.regs.flags.set(CF, true)
+    let _ = c.step()
+    let _ = c.step()
+    assert !c.regs.flags.get(CF)
+    c.regs.set_byte(Reg8.Ah, 0x00)
+    c.regs.set_byte(Reg8.Al, 0x77)
+    c.regs.set_word(Reg16.Cx, 0x1234)
+    c.regs.set_word(Reg16.Dx, 0x5678)
+    let _ = c.step()
+    let _ = c.step()
+    assert c.regs.word(Reg16.Cx) == 0
+    assert c.regs.word(Reg16.Dx) == 0
+    assert c.regs.byte(Reg8.Al) == 0x77
+}
+
+test "bios extra: int 19 vectors to the reset address" {
+    let c = extra_cpu([0xCD, 0x19, 0xF4])
+    let _ = c.step()
+    assert c.stop_reason == .Interrupt(0x19)
+    assert c.regs.segment(.Cs) == 0xFFFF
+    assert c.regs.ip == 0x0000
+    assert c.regs.word(Reg16.Sp) == 0x00FA
+}
+
+test "bios extra: int 13 reads and writes a floppy sector" {
+    let c = extra_cpu([0xCD, 0x13, 0xF4])
+    let image = Vec.filled<u8>(FLOPPY_SIZE, 0u8)
+    image[0] = 0xDE
+    image[1] = 0xAD
+    image[2] = 0xBE
+    image[3] = 0xEF
+    c.attach_floppy(0, image)
+    c.regs.set_word(Reg16.Ax, 0x0201)
+    c.regs.set_word(Reg16.Cx, 0x0001)
+    c.regs.set_word(Reg16.Dx, 0x0000)
+    c.regs.set_word(Reg16.Bx, 0x0000)
+    extra_run(mut c)
+    assert c.regs.byte(Reg8.Ah) == 0
+    assert c.regs.byte(Reg8.Al) == 1
+    assert !c.regs.flags.get(CF)
+    let read = c.mem.slice(0x20000, 4)
+    assert read[0] == 0xDE && read[1] == 0xAD && read[2] == 0xBE && read[3] == 0xEF
+
+    let c = extra_cpu([0xCD, 0x13, 0xF4])
+    let image = Vec.filled<u8>(FLOPPY_SIZE, 0u8)
+    c.attach_floppy(0, image)
+    let _ = c.mem.load_at(0x20000, [0x11, 0x22, 0x33, 0x44])
+    c.regs.set_word(Reg16.Ax, 0x0301)
+    c.regs.set_word(Reg16.Cx, 0x0001)
+    c.regs.set_word(Reg16.Dx, 0x0000)
+    c.regs.set_word(Reg16.Bx, 0x0000)
+    extra_run(mut c)
+    assert c.regs.byte(Reg8.Ah) == 0
+    assert c.regs.byte(Reg8.Al) == 1
+    let written = c.floppy_image(0) ?? []
+    assert written[0] == 0x11 && written[1] == 0x22 && written[2] == 0x33 && written[3] == 0x44
+}
+
+test "bios extra: int 13 refuses a missing disk and bad geometry" {
+    let c = extra_cpu([0xCD, 0x13, 0xF4])
+    c.regs.set_word(Reg16.Ax, 0x0201)
+    c.regs.set_word(Reg16.Cx, 0x0001)
+    c.regs.set_word(Reg16.Dx, 0x0000)
+    c.regs.set_word(Reg16.Bx, 0x0000)
+    extra_run(mut c)
+    assert c.regs.byte(Reg8.Ah) == 1
+    assert c.regs.byte(Reg8.Al) == 0
+    assert c.regs.flags.get(CF)
+}

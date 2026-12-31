@@ -119,6 +119,17 @@ pub fn parse(text: str) -> Result<i64, Error> {
         return .Ok(parsed)
     }
 
+    // Decimal suffix.
+    if body.ends_with("d") || body.ends_with("D") {
+        let digits = body[..body.len() - 1]
+        let parsed = try {
+            std.num.parse_i64(digits)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
     // Negative decimal.
     if body.starts_with("-") {
         let rest = body[1..]

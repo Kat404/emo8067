@@ -52,7 +52,9 @@ def expected_exit(golden: bytes) -> int:
     text = golden.decode("utf-8", "replace")
     if "STOP  took INT " in text:
         return 1
-    if "step budget exhausted" in text and "CS:IP  F400:01C0" in text:
+    if "step budget exhausted" in text and (
+        "CS:IP  F400:01C0" in text or "CS:IP  F400:0200" in text
+    ):
         return 3
     return 0
 

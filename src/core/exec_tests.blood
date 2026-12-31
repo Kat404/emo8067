@@ -254,9 +254,10 @@ test "in and out reach an empty port" {
     cpu.mem.write_u8(0x0000, 0x60, 0xC3)
     let _ = exec_step(mut cpu)
     assert cpu.regs.byte(Reg8.Al) == 0xFF
+    let before = cpu.mem.read_u8(0x0000, 0x61)
     cpu.regs.set_byte(Reg8.Al, 0x5A)
     let _ = exec_step(mut cpu)
-    assert cpu.mem.read_u8(0x0000, 0x61) == 0x00
+    assert cpu.mem.read_u8(0x0000, 0x61) == before
 }
 
 test "push and pop segment registers" {

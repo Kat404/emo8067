@@ -45,6 +45,22 @@ test "dos: 09 writes a dollar-terminated string and 4c exits" {
     assert cpu.halted
 }
 
+test "dos: 05 prints to an attached printer device or the console output" {
+    let cpu = dos_machine()
+    cpu.regs.set_byte(.Dl, 0x41)
+    dos_call(mut cpu, 0x05u8, 0u8)
+    assert cpu.regs.byte(.Al) == 0x41
+    assert dos_output(cpu) == "A"
+
+    let cpu = dos_machine()
+    cpu.bus.add_printer()
+    cpu.regs.set_byte(.Dl, 0x42)
+    dos_call(mut cpu, 0x05u8, 0u8)
+    let printed = cpu.bus.printer_output()
+    assert printed.len() == 1 && printed[0] == 0x42
+    assert std.text.from_utf8_lossy(cpu.dos.output.view_of()).len() == 0
+}
+
 test "dos: 02 writes a character and returns it in al" {
     let cpu = dos_machine()
     cpu.regs.set_byte(.Dl, 0x41)
@@ -269,4 +285,78 @@ test "dos: int 20h terminates with code zero" {
     let _ = cpu.step()
     assert cpu.stop_reason == StopReason.Exit(0)
     assert cpu.halted
+}
+
+test "dos: 48 allocates memory paragraphs" {
+    let cpu = dos_machine()
+    cpu.regs.set_word(.Bx, 0x0100)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 0x1000
+    cpu.regs.set_word(.Bx, 0x0200)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 0x1100
+    cpu.regs.set_word(.Bx, 0)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert cpu.regs.flags.get(CF)
+}
+
+test "dos: 4e and 4f find matching files in the dta" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    for name in ["c:\\work\\a.txt", "c:\\work\\b.txt"] {
+        dos_setstr(mut cpu, 0x1000, 0x0600, name)
+        cpu.regs.set_word(.Dx, 0x0600)
+        cpu.regs.set_word(.Cx, 0)
+        dos_call(mut cpu, 0x3Cu8, 0u8)
+        let h = cpu.regs.word(.Ax)
+        cpu.regs.set_word(.Bx, h)
+        dos_call(mut cpu, 0x3Eu8, 0u8)
+    }
+    assert cpu.dos.files.len() == 2
+    assert cpu.dos.files[0].path == "work/a.txt"
+    assert cpu.dos.files[1].path == "work/b.txt"
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16) == 0x41
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 1u16) == 0x20
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 8u16) == 0x54
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 9u16) == 0x58
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 10u16) == 0x54
+
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16) == 0x42
+
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+}
+
+test "dos: 57 gets and sets file time and date" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\time.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    let h = cpu.regs.word(.Ax)
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 0x1234)
+    cpu.regs.set_word(.Dx, 0x2345)
+    dos_call(mut cpu, 0x57u8, 1u8)
+    assert !cpu.regs.flags.get(CF)
+    cpu.regs.set_word(.Cx, 0)
+    cpu.regs.set_word(.Dx, 0)
+    dos_call(mut cpu, 0x57u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Cx) == 0x1234
+    assert cpu.regs.word(.Dx) == 0x2345
 }

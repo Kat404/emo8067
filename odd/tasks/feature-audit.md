@@ -4,7 +4,8 @@ Objective: compare the current Blood emulator/assembler/debugger with the
 reference emu8086 4.08 user-facing capabilities, list the real gaps with
 evidence, and prioritize follow-up units before implementing any of them.
 Branch: `docs/feature-audit`, from `main` at `107678c` (PR #15 merged).
-Status: plan only; no implementation in this unit.
+Status: plan only; P0, P1 and P2 are implemented on PR #16
+(`feat/build-pipeline`); P3 (IDE shell) is deferred by maintainer choice.
 
 ## Sources checked
 
