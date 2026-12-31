@@ -28,7 +28,10 @@ and apply `#MEM=` writes before execution. P1/P2 feature parity is on
 `feat/build-pipeline` (PR #16): full BIOS vector/BDA layout and extra BIOS
 interrupts, floppy images/`INT 13h`/`write-boot`, virtual device wiring and
 host IRQ, DOS `48h/4Eh/4Fh/57h`, `.RADIX`, and updated local goldens
-(`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`).
+(`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`). P3 IDE-shell
+workspace utilities are on `feat/ide-shell`: embedded templates, base
+converter/ASCII charmap, symbol viewer and HTML export over `ui`/`ui.app`
+(`odd/tasks/ide-shell.md`); PR #16 stays open pending review and merge.
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,

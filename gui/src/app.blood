@@ -71,6 +71,12 @@ pub enum Msg {
     SelectRegister { index: u64 }
     SelectFlag { index: u64 }
     SelectCondition { index: u64 }
+    ToggleTemplates
+    ToggleTools
+    ToggleSymbols
+    LoadTemplate { index: u64 }
+    ConvertChanged { text: str }
+    ExportHtml
     Key { key: ui.KeyIn }
 }
 
@@ -86,19 +92,32 @@ pub fn goto_changed(move text: str) -> Msg {
     .GotoChanged { text: move text }
 }
 
+pub fn convert_changed(move text: str) -> Msg {
+    .ConvertChanged { text: move text }
+}
+
 /// What the GUI knows.
 pub struct App {
     pub debugger: emo8067.debug.debugger.Debugger
     pub panels: emo8067.debug.panels.Panels
     pub rows: Vec<emo8067.gui.ui.Row>
+    pub source: str
+    pub path: Option<str>
     pub edit_target: EditTarget
     pub screen_open: bool
     pub screen_image: ui.ImageId
+    pub templates_open: bool
+    pub tools_open: bool
+    pub symbols_open: bool
+    pub convert_text: str
+    pub pending_export: Option<str>
 }
 
 /// The GUI, with a program loaded.
 pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
     let debugger = emo8067.debug.debugger.Debugger.new()
+    let source = ""
+    let source_path: Option<str> = .None
     match path {
         .Some(file_path) => {
             let program = match emo8067.asm.program.assemble_file(file_path, []) {
@@ -109,6 +128,17 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
                 .Some(v) => std.text.concat(v, "")
                 .None => file_path.clone()
             }
+            let loaded: Result<str, str> = try {
+                .Ok(std.sys.Fs.read_text(file_path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err("")
+                std.Malformed { .. } => .Err("")
+            }
+            match loaded {
+                .Ok(text) => source = text
+                .Err(_) => {}
+            }
+            source_path = .Some(file_path.clone())
             debugger.name = name
             match debugger.load(move program) {
                 .Ok(_) => {}
@@ -123,10 +153,90 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
         debugger: debugger
         panels: panels
         rows: rows
+        source: source
+        path: source_path
         edit_target: .Register
         screen_open: true
         screen_image: ui.ImageId.none()
+        templates_open: false
+        tools_open: false
+        symbols_open: false
+        convert_text: ""
+        pending_export: .None
     })
+}
+
+/// Assemble `source` into a fresh debugger and replace the visible program.
+pub fn App.load_source(mut app: App, source: str, name: str, path: Option<str>) -> bool {
+    let program = match emo8067.asm.program.assemble_program(source) {
+        .Ok(p) => p
+        .Err(error) => {
+            app.debugger.status = .Some(emo8067.asm.program.Error.text(error))
+            return false
+        }
+    }
+    let debugger = emo8067.debug.debugger.Debugger.new()
+    debugger.name = name.clone()
+    match debugger.load(program) {
+        .Ok(_) => {}
+        .Err(message) => {
+            app.debugger.status = .Some(message)
+            return false
+        }
+    }
+    let panels = debugger.panels_with(debugger.ui.disassembly_len)
+    let rows = emo8067.gui.ui.listing(panels, here_of(panels))
+    app.debugger = debugger
+    app.panels = panels
+    app.rows = rows
+    app.source = source.clone()
+    app.path = path.clone()
+    app.pending_export = .None
+    true
+}
+
+pub fn App.load_template(mut app: App, index: u64) -> bool {
+    let list = emo8067.gui.ide.templates()
+    if index >= list.len() {
+        return false
+    }
+    let template = list[index]
+    app.load_source(template.source, template.name, .None)
+}
+
+pub fn App.export_html(mut app: App) {
+    if app.source.len() == 0u64 {
+        app.debugger.status = .Some("nothing to export")
+        return
+    }
+    let path = match app.path {
+        .Some(p) => emo8067.gui.ide.html_path_for(p)
+        .None => "${app.debugger.name}.html"
+    }
+    app.pending_export = .Some(path)
+    app.debugger.status = .Some("exporting HTML")
+}
+
+/// Write a queued HTML export to disk and report the result in the status line.
+pub fn flush_export(mut app: App) needs { std.sys.Fs } {
+    let pending = app.pending_export.clone()
+    match pending {
+        .Some(path) => {
+            let html = emo8067.gui.ide.html_document(app.debugger.name, app.source)
+            let result: Result<(), str> = try {
+                std.sys.write_text(path, html)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("could not write ${path}")
+            }
+            app.pending_export = .None
+            match result {
+                .Ok(_) => app.debugger.status = .Some("exported ${path}")
+                .Err(message) => app.debugger.status = .Some(message)
+            }
+        }
+        .None => {}
+    }
 }
 
 priv fn here_of(panels: emo8067.debug.panels.Panels) -> emo8067.gui.ui.Here {

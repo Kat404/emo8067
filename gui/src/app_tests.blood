@@ -381,3 +381,58 @@ test "gui app prompt character appends and edit target names are listed" {
         assert app.screen_open
     }
 }
+
+test "gui app loads embedded templates into a fresh debugger" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.load_template(0u64)
+        assert app.debugger.name == "com"
+        assert app.source.len() > 0u64
+        assert app.debugger.program is .Some(_)
+        assert app.rows.len() > 0u64
+        assert app.path is .None
+        assert app.load_template(1u64)
+        assert app.debugger.name == "exe"
+        assert std.text.contains(app.source, "code segment")
+        assert !app.load_template(99u64)
+    }
+}
+
+test "gui app refuses a bad source and keeps the loaded template" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.load_template(0u64)
+        let before = app.source.clone()
+        assert !app.load_source("nosuchinstruction ax\n", "bad", .None)
+        assert app.debugger.status is .Some(_)
+        assert app.source == before
+    }
+}
+
+test "gui app queued HTML export writes the source file" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.load_template(0u64)
+        app.path = .Some("/demo.asm")
+        app.export_html()
+        assert app.pending_export == .Some("/demo.html")
+        flush_export(mut app)
+        assert app.pending_export is .None
+        match app.debugger.status {
+            .Some(status) => assert std.text.contains(status, "exported")
+            .None => assert false
+        }
+        let loaded: Result<str, str> = try {
+            .Ok(std.sys.Fs.read_text("/demo.html")?)
+        } catch {
+            std.sys.IoError { .. } => .Err("")
+            std.Malformed { .. } => .Err("")
+        }
+        let html = match loaded {
+            .Ok(text) => text
+            .Err(_) => ""
+        }
+        assert std.text.contains(html, "org 100h")
+        assert std.text.contains(html, "<title>com</title>")
+    }
+}
