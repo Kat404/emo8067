@@ -306,6 +306,69 @@ test "program assembly jump far jcxz and jump count walk" {
     assert asm_assembly_same(asm_assembly_bytes(source), [0xF3, 0x74, 0x01, 0x90, 0x90])
 }
 
+test "program assembly near jumps wrap past 32767 bytes" {
+    let forward = asm_assembly_ok("org 0\njmp away\ndb 32770 dup(0)\naway:\nnop\n")
+    assert asm_assembly_address(forward, "away") == 32773
+    assert forward.bytes[0] == 0xE9
+    assert forward.bytes[1] == 0x02 && forward.bytes[2] == 0x80
+    assert forward.bytes[forward.bytes.len() - 1u64] == 0x90
+
+    let backward = asm_assembly_ok("org 0\nstart:\nnop\ndb 32768 dup(0)\njmp start\n")
+    let jump_at = backward.bytes.len() - 3u64
+    assert jump_at == 32769
+    assert backward.bytes[jump_at] == 0xE9
+    assert backward.bytes[jump_at + 1u64] == 0xFC
+    assert backward.bytes[jump_at + 2u64] == 0x7F
+}
+
+test "program assembly exe image carries the MZ header and entry point" {
+    let exe = asm_assembly_ok("#make_exe#\norg 0\nnop\nstart:\nnop\nend start\n")
+    assert exe.output == .Some(Output.Exe)
+    assert exe.entry == .Some(1u16)
+    assert exe.binf() is .None
+    let image = exe.exe_image() ?? []
+    assert image.len() == 514
+    assert image[0] == 0x4D && image[1] == 0x5A
+    assert image[2] == 0x02 && image[3] == 0x00
+    assert image[4] == 0x02 && image[5] == 0x00
+    assert image[6] == 0x00 && image[7] == 0x00
+    assert image[8] == 0x20 && image[9] == 0x00
+    assert image[10] == 0x00 && image[11] == 0x00
+    assert image[12] == 0xFF && image[13] == 0xFF
+    assert image[14] == 0x00 && image[15] == 0x00
+    assert image[16] == 0xFE && image[17] == 0xFF
+    assert image[18] == 0x00 && image[19] == 0x00
+    assert image[20] == 0x01 && image[21] == 0x00
+    assert image[22] == 0x00 && image[23] == 0x00
+    assert image[24] == 0x1E && image[25] == 0x00
+    assert image[26] == 0x00 && image[27] == 0x00
+    assert image[28] == 0x00 && image[29] == 0x00
+    let i = 30u64
+    while i < 512u64 {
+        assert image[i] == 0x00
+        i += 1u64
+    }
+    assert image[512] == 0x90 && image[513] == 0x90
+
+    let overridden = asm_assembly_ok(
+        "#make_exe#\n#ss=1000#\n#sp=2000#\n#cs=0100#\n#ip=1234#\norg 0\nnop\nend start\n",
+    )
+    let header = overridden.exe_image() ?? []
+    assert header[14] == 0x00 && header[15] == 0x10
+    assert header[16] == 0x00 && header[17] == 0x20
+    assert header[20] == 0x34 && header[21] == 0x12
+    assert header[22] == 0x00 && header[23] == 0x01
+
+    let aligned = asm_assembly_ok("#make_exe#\norg 0\ndb 512 dup(0)\nend\n")
+    let aligned_image = aligned.exe_image() ?? []
+    assert aligned_image.len() == 1024
+    assert aligned_image[2] == 0x00 && aligned_image[3] == 0x00
+    assert aligned_image[4] == 0x02 && aligned_image[5] == 0x00
+    assert aligned_image[20] == 0x00 && aligned_image[21] == 0x00
+
+    assert asm_assembly_ok("org 100h\nnop\n").exe_image() is .None
+}
+
 test "program assembly build directives and binf" {
     let bin = asm_assembly_ok(
         "#make_bin#\n#load_segment=1234#\n#load_offset=0100#\n#al=12#\n#cs=1234#\n#ip=0100#\n#ss=3000#\n#sp=ffff#\nnop\n",

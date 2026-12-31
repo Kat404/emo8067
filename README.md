@@ -43,7 +43,7 @@ printing lists as unused and the hardware executes as `POP CS`.
 | `package.blood` | Root Blood package (`emo8067`, entry `emo8067.cli.main`): core/asm/debug/CLI/TUI and their dependencies (`terminal`, `tui`, `ui.tokens`), with no `pkg/ui`. |
 | `gui/package.blood` | GUI workspace member (`emo8067.gui`): `pkg/ui`/`pkg/ui.app` plus the root package. |
 | `src/core` | The emulator core: memory/registers/flags/execution, history/rewind, VGA BIOS and keyboard, devices, transport. |
-| `src/asm` | Opcode tables generated from `documentation-guide.md`, literals, lines, macros, directives, assembler, disassembler, `.binf`. |
+| `src/asm` | Opcode tables generated from `documentation-guide.md`, literals, lines, macros, directives, assembler, disassembler, `.binf` and MZ EXE headers. |
 | `src/debug` | Expression evaluator, machine loader, breakpoints/watchpoints, console commands, panel model and debugger controller. |
 | `src/cli` | Headless `run`/`disasm` runner, flags, exit codes and device socket. |
 | `src/tui` | Terminal debugger over `pkg/tui`/`pkg/terminal`. |
@@ -126,8 +126,13 @@ so core gates do not link `pkg/ui`. The core covers the 20-bit
 address space, registers, FLAGS, ModR/M decoding, the 8086/8088 instruction
 set with exact flag semantics, the BIOS video/keyboard services, devices and
 the return-to-BIOS interrupt path, history/rewind, the assembler and
-disassembler, the debugger controller and both front ends. The Blood suite,
-the transcription gates and the recorded reference gate are green in CI.
+disassembler, the debugger controller and both front ends. The assembler
+accepts the build directives (`#make_bin#`, `#make_com#`, `#make_boot#`,
+`#make_exe#`, `#mem=…`) and emits `.binf` text; `#make_exe#` produces a
+512-byte DOS MZ header followed by the image (`Program.exe_image()`), and
+near `JMP`/rewritten conditional jumps encode 16-bit displacements modulo
+65536 across the segment. The Blood suite, the transcription gates and the
+recorded reference gate are green in CI.
 
 ### DOS and mouse services
 

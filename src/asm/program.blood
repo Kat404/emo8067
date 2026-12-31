@@ -139,6 +139,7 @@ pub struct Program {
     pub output: Option<Output>
     pub memory: Vec<MemoryWrite>
     pub lines: Vec<SourceLine>
+    pub entry: Option<u16>
 }
 
 pub fn Program.empty() -> Program {
@@ -150,6 +151,7 @@ pub fn Program.empty() -> Program {
         output: .None
         memory: []
         lines: []
+        entry: .None
     }
 }
 
@@ -181,6 +183,56 @@ priv fn declared(initial: Vec<(Register, u16)>, register: Register) -> Option<u1
         }
     }
     found
+}
+
+/// The DOS MZ executable image, for `#make_exe#` programs.
+pub fn Program.exe_image(p: Program) -> Option<Vec<u8>> {
+    if p.output != .Some(.Exe) {
+        return .None
+    }
+    let image: Vec<u8> = []
+    let i = 0u64
+    while i < 512u64 {
+        image.push(0u8)
+        i += 1u64
+    }
+    let total = 512u64 + p.bytes.len()
+    let last_page = (total & 0x1FF).to_u16()
+    let pages = ((total + 511u64) / 512u64).to_u16()
+    let ss = declared(p.initial, .Ss) ?? 0u16
+    let sp = declared(p.initial, .Sp) ?? 0xFFFEu16
+    let cs = declared(p.initial, .Cs) ?? 0u16
+    let ip = match declared(p.initial, .Ip) {
+        .Some(v) => v
+        .None => match p.entry {
+            .Some(v) => v
+            .None => p.origin
+        }
+    }
+    put_u16(mut image, 0u64, 0x5A4Du16)
+    put_u16(mut image, 2u64, last_page)
+    put_u16(mut image, 4u64, pages)
+    put_u16(mut image, 6u64, 0u16)
+    put_u16(mut image, 8u64, 0x0020u16)
+    put_u16(mut image, 10u64, 0u16)
+    put_u16(mut image, 12u64, 0xFFFFu16)
+    put_u16(mut image, 14u64, ss)
+    put_u16(mut image, 16u64, sp)
+    put_u16(mut image, 18u64, 0u16)
+    put_u16(mut image, 20u64, ip)
+    put_u16(mut image, 22u64, cs)
+    put_u16(mut image, 24u64, 0x001Eu16)
+    put_u16(mut image, 26u64, 0u16)
+    put_u16(mut image, 28u64, 0u16)
+    for b in p.bytes {
+        image.push(b)
+    }
+    .Some(image)
+}
+
+priv fn put_u16(mut bytes: Vec<u8>, offset: u64, value: u16) {
+    bytes[offset] = (value & 0x00FF).to_u8()
+    bytes[offset + 1u64] = (value >> 8u16).to_u8()
 }
 
 /// The `.binf` load-state file, if this program asks for one.
@@ -725,6 +777,7 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
             .Err(_) => {}
         }
     }
+    let entry_name = entry_label(lines)
     let segments = segments_of(lines)
     let constants: Vec<(str, Vec<i64>)> = []
     let empty_names: Vec<(str, u16)> = []
@@ -756,6 +809,19 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
     let initial_writes = directives.initial
     let output_kind = directives.output
     let memory_writes = directives.memory
+    let entry: Option<u16> = match entry_name {
+        .Some(name) => {
+            let found: Option<u16> = .None
+            for pair in names {
+                if std.text.eq_ignore_ascii_case(pair.0, name) {
+                    found = .Some(pair.1)
+                    break
+                }
+            }
+            found
+        }
+        .None => .None,
+    }
     let program = Program {
         origin: origin
         bytes: []
@@ -764,6 +830,7 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
         output: output_kind
         memory: memory_writes
         lines: []
+        entry: entry
     }
     let address = origin
     for source_line in lines {
@@ -822,6 +889,20 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
     }
     validate_build(program, segments)?
     .Ok(program)
+}
+
+/// The label `END <label>` names as the entry point, if any.
+priv fn entry_label(lines: Vec<Source>) -> Option<str> {
+    for source in lines {
+        let swapped = swap_if_directive(source.parsed)
+        if std.text.eq_ignore_ascii_case(swapped.mnemonic, "END") && swapped.operands.len() > 0 {
+            let name = swapped.operands[0].trim()
+            if !name.is_empty() {
+                return .Some(name.clone())
+            }
+        }
+    }
+    .None
 }
 
 /// The source of a file, with its includes spliced in.

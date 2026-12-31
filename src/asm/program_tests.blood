@@ -41,7 +41,7 @@ priv fn parsed_directives(input: str) -> Directives {
 test "program binf writes registers and defaults" {
     let d = parsed_directives("#make_bin#\n#load_segment=1234#\n#load_offset=0100#\n#al=12#\n#ah=34#\n#bl=56#\n#bh=78#\n#cl=9a#\n#ch=bc#\n#dl=de#\n#dh=f0#\n#ds=ddee#\n#es=abcd#\n#si=aaaa#\n#di=cccc#\n#bp=dddd#\n#cs=1234#\n#ip=0100#\n#ss=3000#\n#sp=ffff#\n")
     assert d.output == .Some(.Bin)
-    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [], entry: .None }
     let binf = p.binf() ?? ""
     let values = binf_values(binf)
     assert values.len() == 19
@@ -56,7 +56,7 @@ test "program binf writes registers and defaults" {
 
 test "program binf default and boot values" {
     let d = parsed_directives("#make_bin#\n")
-    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [], entry: .None }
     let values = binf_values(p.binf() ?? "")
     assert values.len() == 19
     assert values[0] == "0100"
@@ -64,7 +64,7 @@ test "program binf default and boot values" {
     assert values[18] == "FFFE"
 
     let d = parsed_directives("#make_boot#\n")
-    let p = Program { origin: 0x7C00, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let p = Program { origin: 0x7C00, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [], entry: .None }
     let values = binf_values(p.binf() ?? "")
     assert values[0] == "0000"
     assert values[1] == "7C00"
@@ -74,10 +74,10 @@ test "program binf default and boot values" {
 
 test "program com and exe have no binf and first output wins" {
     let d = parsed_directives("#make_com#\n")
-    let p = Program { origin: 0x100, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let p = Program { origin: 0x100, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [], entry: .None }
     assert p.binf() is .None
     let d = parsed_directives("#make_exe#\n#ss=1000#\n")
-    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [] }
+    let p = Program { origin: 0, bytes: [], names: [], initial: d.initial, output: d.output, memory: d.memory, lines: [], entry: .None }
     assert p.binf() is .None
     let d = parsed_directives("#make_bin#\n#make_com#\n")
     assert d.output == .Some(.Bin)
@@ -88,7 +88,7 @@ test "program mem parses entries and renders binf" {
     assert d.memory.len() == 2
     assert d.memory[0].target == MemoryTarget.Physical(0x1000)
     assert d.memory[0].bytes.len() == 6
-    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [] }
+    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [], entry: .None }
     let binf = p.binf() ?? ""
     assert binf.contains("MEM=1000,01ABCDEF0122-0200,1233")
 
@@ -96,7 +96,7 @@ test "program mem parses entries and renders binf" {
     assert d.memory[0].target == MemoryTarget.Logical { segment: 0x0100, offset: 0xFFFE }
     assert d.memory[0].target.physical() == 0x10FFE
     assert d.memory[0].bytes.len() == 2
-    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [] }
+    let p = Program { origin: 0, bytes: [], names: [], initial: [], output: .None, memory: d.memory, lines: [], entry: .None }
     let binf = p.binf() ?? ""
     assert binf.contains("MEM=0100:FFFE,00FF-0100:FF00,F4")
 }
