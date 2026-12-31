@@ -73,3 +73,27 @@ test "gui ide html document escapes source and replaces extensions" {
     assert emo8067.gui.ide.html_path_for("/a.b/prog") == "/a.b/prog.html"
     assert emo8067.gui.ide.html_path_for("/a.b/prog.old") == "/a.b/prog.html"
 }
+
+test "gui ide line tokens classify asm syntax and preserve every byte" {
+    let line = "start: mov ax, 1234h ; comment"
+    let tokens = emo8067.gui.ide.line_tokens(line)
+    let joined = ""
+    let i = 0u64
+    while i < tokens.len() {
+        joined.push(tokens[i].text.clone())
+        i += 1u64
+    }
+    assert joined == line
+    assert tokens[0].text == "start" && tokens[0].kind == .Label
+    let mov = tokens.len() - 7u64
+    assert tokens[mov].text == "mov" && tokens[mov].kind == .Keyword
+    let register = mov + 2u64
+    assert tokens[register].text == "ax" && tokens[register].kind == .Register
+    let number = register + 2u64
+    assert tokens[number].text == "1234h" && tokens[number].kind == .Number
+    assert tokens[tokens.len() - 1u64].kind == .Comment
+
+    let quoted = emo8067.gui.ide.line_tokens("msg db 'Hello; world', 0")
+    assert quoted[4].text == "'Hello; world'" && quoted[4].kind == .StringLiteral
+    assert quoted[6].text == "0" && quoted[6].kind == .Number
+}

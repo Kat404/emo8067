@@ -14,9 +14,10 @@ a real open item, not a reminder.
 **Current state (2026-12-31):** the Blood workspace is pinned to 0.0.29
 (`workspace.blood`, lock refreshed to v0.0.29 commit
 `e81cbcb1b714fe58b5f7105029795fb684385674`; `blood rewrite` reports 0 files to
-change). `main` is at `440e05b` (PR #16 merged with its CodeRabbit review
-fixes); the active P3 branch `feat/ide-shell` carries the IDE-shell workspace
-utilities and this 0.0.29 upgrade. The Blood workspace has 642 tests (root +
+change). `main` is at `1ff9cf3` (PR #16 and PR #17 merged, including the CodeRabbit
+review fixes and the P3.1 IDE-shell utilities); the active P3.2 branch
+`feat/ide-editor` carries the source editor, split views and assemble/run
+integration. The Blood workspace has 642 tests (root +
 GUI), lint 0 findings, 199 differential comparisons, the full 646,000-case
 capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
 root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;
@@ -28,10 +29,11 @@ and apply `#MEM=` writes before execution. P1/P2 feature parity is merged on
 `main` (PR #16): full BIOS vector/BDA layout and extra BIOS interrupts, floppy
 images/`INT 13h`/`write-boot`, virtual device wiring and host IRQ, DOS
 `48h/4Eh/4Fh/57h`, `.RADIX`, and updated local goldens
-(`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`). P3 IDE-shell
-workspace utilities are on `feat/ide-shell`: embedded templates, base
+(`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`). P3.1 IDE-shell
+workspace utilities are merged on `main` (PR #17): embedded templates, base
 converter/ASCII charmap, symbol viewer and HTML export over `ui`/`ui.app`
-(`odd/tasks/ide-shell.md`).
+(`odd/tasks/ide-shell.md`). P3.2 source editor and split views are on
+`feat/ide-editor` (`odd/tasks/ide-editor.md`).
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,

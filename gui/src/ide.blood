@@ -234,3 +234,108 @@ pub fn html_path_for(path: str) -> str {
         "${path.clone()}.html"
     }
 }
+
+
+/// A lexical class for source highlighting.
+@derive(Copy, Eq, Show)
+pub enum TokenKind {
+    Plain
+    Comment
+    StringLiteral
+    Number
+    Keyword
+    Register
+    Label
+}
+
+/// One source token, preserving every byte of its line.
+@derive(Eq, Show)
+pub struct SyntaxToken {
+    pub text: str
+    pub kind: TokenKind
+}
+
+const KEYWORDS: str = " MOV ADD ADC SUB SBB MUL IMUL DIV IDIV INC DEC CMP TEST AND OR XOR NOT NEG SHL SHR SAL SAR ROL ROR RCL RCR JMP JE JNE JZ JNZ JG JGE JL JLE JA JAE JB JBE JC JNC JNA JNAE JNB JNBE JNG JNGE JNL JNLE JPE JPO CALL RET RETF INT IRET NOP HLT PUSH POP LEA LDS LES LOOP LOOPZ LOOPNZ LOOPNZ IN OUT XCHG MOVSB MOVSW STOSB STOSW LODSB LODSW SCASB SCASW CMPSB CMPSW REP LOCK ORG DB DW DD EQU MACRO ENDM LOCAL END SEGMENT ENDS ASSUME PROC ENDP STACK NAME OFFSET SEG "
+
+const REGISTERS: str = " AX BX CX DX SI DI BP SP CS DS ES SS IP AL AH BL BH CL CH DL DH "
+
+priv fn is_word_start(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        || b == '_' || b == '$' || b == '.'
+}
+
+priv fn is_word_part(b: u8) -> bool {
+    is_word_start(b) || b == '?'
+}
+
+priv fn is_keyword(upper: str) -> bool {
+    std.text.contains(KEYWORDS, " ${upper} ")
+}
+
+priv fn is_register(upper: str) -> bool {
+    std.text.contains(REGISTERS, " ${upper} ")
+}
+
+/// Split one line into syntax tokens whose concatenation is the line.
+pub fn line_tokens(line: str) -> Vec<SyntaxToken> {
+    let out: Vec<SyntaxToken> = []
+    let i = 0u64
+    let n = line.len()
+    while i < n {
+        let b = line.byte(i)
+        if b == ';' {
+            out.push(SyntaxToken { text: line[i..].clone(), kind: .Comment })
+            break
+        }
+        if b == '\'' || b == '"' {
+            let quote = b
+            let start = i
+            i += 1u64
+            while i < n {
+                let c = line.byte(i)
+                i += 1u64
+                if c == quote {
+                    break
+                }
+            }
+            out.push(SyntaxToken { text: line[start..i].clone(), kind: .StringLiteral })
+            continue
+        }
+        if is_word_start(b) {
+            let start = i
+            let digit = b >= '0' && b <= '9'
+            i += 1u64
+            while i < n && is_word_part(line.byte(i)) {
+                i += 1u64
+            }
+            let token = line[start..i].clone()
+            let upper = std.text.ascii_upper_str(token)
+            let kind: TokenKind = if digit {
+                .Number
+            } else if token == "$" {
+                .Plain
+            } else if is_register(upper) {
+                .Register
+            } else if is_keyword(upper) {
+                .Keyword
+            } else if i < n && line.byte(i) == ':' {
+                .Label
+            } else {
+                .Plain
+            }
+            out.push(SyntaxToken { text: token, kind: kind })
+            continue
+        }
+        let start = i
+        i += 1u64
+        while i < n {
+            let c = line.byte(i)
+            if c == ';' || c == '\'' || c == '"' || is_word_start(c) {
+                break
+            }
+            i += 1u64
+        }
+        out.push(SyntaxToken { text: line[start..i].clone(), kind: .Plain })
+    }
+    out
+}

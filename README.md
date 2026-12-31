@@ -97,8 +97,10 @@ emo8067-gui program.asm
 
 The GUI is built on the native Blood `ui`/`ui.app` packages
 (`gui/package.blood`). Its header provides the New-menu templates (COM, EXE,
-BIN, BOOT), a base converter with an ASCII charmap, a parsed-program symbol
-viewer, and HTML export of the loaded source next to the source file.
+BIN, BOOT), a source editor with split views and assemble/assemble & run, a
+syntax-highlighted source strip, a base converter with an ASCII charmap, a
+parsed-program symbol viewer, and HTML export of the loaded source next to
+the source file.
 
 `build` writes raw bytes for `.com`/`.bin`/`.boot`, the 512-byte DOS MZ
 header plus image for `.exe`, and a sibling `.binf` when the program has

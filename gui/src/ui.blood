@@ -447,6 +447,7 @@ priv fn header(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
         })
         v.row("header-ide", ui.Box { gap: 8.0, align: .Center }, |mut v| {
             v.button("new", "new", .ToggleTemplates)
+            v.button("editor", "editor", .ToggleEditor)
             v.button("tools", "tools", .ToggleTools)
             v.button("symbols", "symbols", .ToggleSymbols)
             v.button("export-html", "export HTML", .ExportHtml)
@@ -640,6 +641,18 @@ priv fn disassembly_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.
     })
 }
 
+priv fn syntax_color(kind: emo8067.gui.ide.TokenKind) -> ui.Color {
+    match kind {
+        .Comment => emo8067.gui.theme.text_muted()
+        .StringLiteral => emo8067.gui.theme.success()
+        .Number => emo8067.gui.theme.warning()
+        .Keyword => emo8067.gui.theme.accent()
+        .Register => emo8067.gui.theme.text_primary()
+        .Label => emo8067.gui.theme.success()
+        .Plain => emo8067.gui.theme.text_primary()
+    }
+}
+
 priv fn source_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
     let app_ref = app
     v.col("source", ui.Box { gap: 0.0 }, |mut v| {
@@ -650,17 +663,58 @@ priv fn source_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.A
         while i < rows.len() {
             let row = rows[i]
             let current = row.current
+            let tokens = emo8067.gui.ide.line_tokens(row.text)
             v.row_ix(i, ui.Box { gap: 6.0 }, |mut v| {
                 let accent = v.style(ui.Style { color: .Some(emo8067.gui.theme.accent()) })
                 let muted = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
-                let text_style = v.style(ui.Style {
-                    color: .Some(if current { emo8067.gui.theme.accent() } else { emo8067.gui.theme.text_primary() })
-                })
                 v.label_styled(if current { "▸" } else { " " }, accent)
                 v.label_styled("${row.number}", muted)
-                v.label_styled(row.text.clone(), text_style)
+                let j = 0u64
+                while j < tokens.len() {
+                    let token = tokens[j]
+                    let st = v.style(ui.Style { color: .Some(syntax_color(token.kind)) })
+                    v.label_styled(token.text.clone(), st)
+                    j += 1u64
+                }
             })
             i += 1u64
+        }
+    })
+}
+
+priv fn editor_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    let spec = ui.EditorSpec {
+        w: .Fill
+        h: .Fill
+        font: .Some(ui.Font.sized(13.0, ui.FACE_MONO))
+    }
+    v.col("editor", ui.Box { gap: 2.0, h: .Fill }, |mut v| {
+        v.row("editor-bar", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            section(mut v, "source editor", emo8067.gui.theme.text_secondary())
+            let state_text = if app_ref.editor_dirty { "modified" } else { "saved" }
+            let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
+            v.label_styled(state_text, st)
+            v.button("assemble", "assemble", .AssembleSource)
+            v.button("assemble-run", "assemble & run", .AssembleRun)
+            v.button("split", if app_ref.split_open { "unsplit" } else { "split" }, .ToggleSplit)
+        })
+        if app_ref.split_open {
+            v.row("editor-split", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
+                v.col("editor-left", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+                    v.editor("source-editor-left", "source", app_ref.document, app_ref.editor_pane, spec, emo8067.gui.app.editor_changed)
+                })
+                match app_ref.split_pane {
+                    .Some(pane) => {
+                        v.col("editor-right", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+                            v.editor("source-editor-right", "split", app_ref.document, pane, spec, emo8067.gui.app.editor_changed)
+                        })
+                    }
+                    .None => {}
+                }
+            })
+        } else {
+            v.editor("source-editor", "source", app_ref.document, app_ref.editor_pane, spec, emo8067.gui.app.editor_changed)
         }
     })
 }
@@ -880,8 +934,12 @@ pub fn draw(app: emo8067.gui.app.App, mut v: ui.View<emo8067.gui.app.Msg>) {
                 if app_ref.screen_open {
                     guest_panel(mut v, app_ref)
                 }
-                disassembly_panel(mut v, app_ref)
-                source_panel(mut v, app_ref)
+                if app_ref.editor_open {
+                    editor_panel(mut v, app_ref)
+                } else {
+                    disassembly_panel(mut v, app_ref)
+                    source_panel(mut v, app_ref)
+                }
             })
             v.col("right", ui.Box { w: .Fixed(300.0), h: .Fill, gap: 2.0 }, |mut v| {
                 memory_panel(mut v, app_ref)
@@ -961,6 +1019,11 @@ pub fn update(
         }
         .ConvertChanged { text } => app.convert_text = text
         .ExportHtml => app.export_html()
+        .ToggleEditor => app.toggle_editor()
+        .ToggleSplit => app.toggle_split()
+        .AssembleSource => { let _ = app.compile_document() }
+        .AssembleRun => app.assemble_and_run()
+        .EditorChanged { change } => { let _ = app.apply_editor_change(move change) }
         .Key { key } => app.event_key(key, false)
     }
     if app.prompt_is_up() {
