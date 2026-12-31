@@ -70,3 +70,9 @@ tests in `gui/src/ide_tests.blood`, `gui/src/app_tests.blood` and
 source editor/syntax highlighting and split views (the pinned
 `ui.app.Runner` does not drive `ui.SharedDocument` editor sessions directly),
 examples browser scanning host directories, and the GUI virtual-drive menu.
+
+
+**L3 — follow-up, 2026-12-31.** The source editor and split views landed on
+`feat/ide-editor` (`odd/tasks/ide-editor.md`) using the Blood 0.0.29
+callback-based `View.editor` API (`SharedDocument.apply_change`), so the
+earlier `ui.app.Runner` limitation no longer applies to this path.

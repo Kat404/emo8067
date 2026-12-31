@@ -436,3 +436,60 @@ test "gui app queued HTML export writes the source file" {
         assert std.text.contains(html, "<title>com</title>")
     }
 }
+
+test "gui app source editor document compiles and splits" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.document.text() == ""
+        assert app.load_source("org 100h\nmov ax, 1234h\nhlt\n", "doc", .None)
+        assert app.document.text() == "org 100h\nmov ax, 1234h\nhlt\n"
+        assert !app.editor_dirty
+        let .Some(record) = app.document.lifetimes.right(app.editor_pane.key) else { assert false; return }
+        let change = ui.EditorChange {
+            document: app.document.owner
+            target: record.target
+            change: ui.FieldChange {
+                operation: .Type
+                selection: ui.doc.Selection { anchor: 0u64, caret: 0u64 }
+                text: "; edited\n"
+                basis: .Some(app.document.rev())
+            }
+        }
+        assert app.apply_editor_change(move change)
+        assert app.source.starts_with("; edited\n")
+        assert app.editor_dirty
+        assert app.compile_document()
+        assert !app.editor_dirty
+        match app.debugger.status {
+            .Some(status) => assert status == "assembled"
+            .None => assert false
+        }
+        app.toggle_editor()
+        assert app.editor_open
+        app.toggle_split()
+        assert app.split_open && app.split_pane is .Some(_)
+        app.toggle_split()
+        assert !app.split_open
+        app.toggle_split()
+        assert app.split_open && app.split_pane is .Some(_)
+    }
+}
+
+test "gui app compile_document keeps fitting stops and drops stale ones" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.load_source("org 100h\nmov ax, 1234h\nhlt\n", "stops", .None)
+        assert app.debugger.breakpoints.add(0u16, 0x0100u16, .None).is_ok()
+        assert app.debugger.breakpoints.add(0u16, 0x0900u16, .None).is_ok()
+        app.debugger.breakpoints.watch(0u16, 0x0100u16, .Write)
+        assert app.compile_document()
+        assert app.editor_assembled
+        let bps = app.debugger.breakpoints.breakpoints()
+        assert bps.len() == 1u64 && bps[0].offset == 0x0100u16
+        let wps = app.debugger.breakpoints.watchpoints()
+        assert wps.len() == 1u64 && wps[0].offset == 0x0100u16
+        assert app.load_template(0u64)
+        assert app.debugger.breakpoints.breakpoints().len() == 0u64
+        assert app.debugger.breakpoints.watchpoints().len() == 0u64
+    }
+}
