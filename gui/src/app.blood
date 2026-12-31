@@ -9,6 +9,21 @@ pub enum EditTarget {
     Condition
 }
 
+@derive(Copy, Eq, Show)
+pub enum DriveAction {
+    Mount
+    New
+    Eject
+    WriteBoot
+    Boot
+}
+
+@derive(Copy, Eq, Show)
+pub struct PendingDrive {
+    pub drive: u8
+    pub action: DriveAction
+}
+
 pub const ALL_TARGETS: [(EditTarget, str); 4] = [
     (EditTarget.Register, "register")
     (EditTarget.Flag, "flag")
@@ -81,6 +96,10 @@ pub enum Msg {
     AssembleSource
     AssembleRun
     EditorChanged { change: ui.EditorChange }
+    ToggleFloppies
+    Drive { drive: u8, action: DriveAction }
+    ToggleExamples
+    LoadExample { name: str }
     Key { key: ui.KeyIn }
 }
 
@@ -126,6 +145,38 @@ pub struct App {
     pub split_open: bool
     pub editor_dirty: bool
     pub editor_assembled: bool
+    pub floppies_open: bool
+    pub floppy_paths: Vec<(u8, str)>
+    pub pending_drive: Option<PendingDrive>
+    pub examples_open: bool
+    pub examples: Vec<str>
+    pub pending_example: Option<str>
+}
+
+pub fn floppy_filename(drive: u8) -> str {
+    "FLOPPY_${drive}"
+}
+
+priv fn scan_examples() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let listed: Result<Vec<std.sys.DirEntry>, bool> = try {
+        .Ok(std.sys.Fs.list("re/extracted/app/examples")?)
+    } catch {
+        std.sys.IoError { .. } => .Err(false)
+    }
+    match listed {
+        .Ok(entries) => {
+            let i = 0u64
+            while i < entries.len() {
+                if std.text.ascii_lower_str(entries[i].name.clone()).ends_with(".asm") {
+                    out.push(entries[i].name.clone())
+                }
+                i += 1u64
+            }
+        }
+        .Err(_) => {}
+    }
+    out
 }
 
 priv fn new_document(text: str) -> Option<(ui.SharedDocument, ui.authority.Owner)> {
@@ -168,6 +219,34 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
         }
         .None => {}
     }
+    let examples = scan_examples()
+    let floppy_paths: Vec<(u8, str)> = []
+    let drive = 0u8
+    while drive < 4u8 {
+        let floppy_path = floppy_filename(drive)
+        let exists: bool = try {
+            std.sys.Fs.exists(floppy_path)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if exists {
+            let loaded: Result<Vec<u8>, bool> = try {
+                .Ok(std.sys.Fs.read(floppy_path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err(false)
+            }
+            match loaded {
+                .Ok(bytes) => {
+                    if bytes.len() <= emo8067.core.FLOPPY_SIZE {
+                        debugger.cpu.attach_floppy(drive, bytes)
+                        floppy_paths.push((drive, floppy_path.clone()))
+                    }
+                }
+                .Err(_) => {}
+            }
+        }
+        drive += 1u8
+    }
     let panels = debugger.panels_with(debugger.ui.disassembly_len)
     let rows = emo8067.gui.ui.listing(panels, here_of(panels))
     let (document, editor_pane) = match new_document(source) {
@@ -195,6 +274,12 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
         split_open: false
         editor_dirty: false
         editor_assembled: false
+        floppies_open: false
+        floppy_paths: floppy_paths
+        pending_drive: .None
+        examples_open: false
+        examples: examples
+        pending_example: .None
     })
 }
 
@@ -251,6 +336,7 @@ priv fn App.compile_program(mut app: App, source: str, name: str, keep_stops: bo
             w += 1u64
         }
     }
+    debugger.cpu.copy_floppies_from(app.debugger.cpu)
     let panels = debugger.panels_with(debugger.ui.disassembly_len)
     let rows = emo8067.gui.ui.listing(panels, here_of(panels))
     app.debugger = debugger
@@ -317,6 +403,265 @@ pub fn App.apply_editor_change(mut app: App, move change: ui.EditorChange) -> bo
         }
         .None => false,
     }
+}
+
+pub fn App.toggle_floppies(mut app: App) {
+    app.floppies_open = !app.floppies_open
+}
+
+pub fn App.toggle_examples(mut app: App) {
+    app.examples_open = !app.examples_open
+}
+
+pub fn App.request_drive(mut app: App, drive: u8, action: DriveAction) {
+    match action {
+        .WriteBoot => app.write_boot_to_floppy(drive)
+        .Boot => app.boot_from_floppy(drive)
+        .Mount | .New | .Eject => {
+            app.pending_drive = .Some(PendingDrive { drive: drive, action: action })
+        }
+    }
+}
+
+pub fn App.request_example(mut app: App, name: str) {
+    app.pending_example = .Some(name.clone())
+    app.examples_open = false
+}
+
+pub fn App.write_boot_to_floppy(mut app: App, drive: u8) {
+    if app.debugger.cpu.write_floppy_sector(drive, 0u64, 0x7C00u32) {
+        app.debugger.status = .Some("wrote boot sector to FLOPPY_${drive}")
+    } else {
+        app.debugger.status = .Some("FLOPPY_${drive}: could not write boot sector")
+    }
+}
+
+pub fn App.boot_from_floppy(mut app: App, drive: u8) {
+    if !app.debugger.cpu.boot_from_floppy(drive) {
+        app.debugger.status = .Some("FLOPPY_${drive}: could not boot from floppy")
+        return
+    }
+    app.debugger.program = .None
+    app.debugger.name = "FLOPPY_${drive}"
+    app.debugger.finished = false
+    app.debugger.steps = 0
+    app.debugger.executed.clear()
+    app.debugger.last_ran = .None
+    app.debugger.status = .Some("booted from FLOPPY_${drive}")
+    app.refresh()
+}
+
+/// Open a source file with include directories, resetting the document.
+pub fn App.open_path(mut app: App, path: str, include_dirs: Vec<str>) -> bool needs { std.sys.Fs } {
+    let program = match emo8067.asm.program.assemble_file(path, include_dirs) {
+        .Ok(p) => p
+        .Err(error) => {
+            app.debugger.status = .Some("${path}: ${emo8067.asm.program.Error.text(error)}")
+            return false
+        }
+    }
+    let loaded: Result<str, str> = try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("")
+        std.Malformed { .. } => .Err("")
+    }
+    let source = match loaded {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    let name = match std.path.file_name_view(path) {
+        .Some(v) => std.text.concat(v, "")
+        .None => path.clone()
+    }
+    let debugger = emo8067.debug.debugger.Debugger.new()
+    debugger.name = name.clone()
+    match debugger.load(program) {
+        .Ok(_) => {}
+        .Err(message) => {
+            app.debugger.status = .Some("${path}: ${message}")
+            return false
+        }
+    }
+    debugger.cpu.copy_floppies_from(app.debugger.cpu)
+    let panels = debugger.panels_with(debugger.ui.disassembly_len)
+    let rows = emo8067.gui.ui.listing(panels, here_of(panels))
+    app.debugger = debugger
+    app.panels = panels
+    app.rows = rows
+    app.source = source.clone()
+    app.path = .Some(path.clone())
+    app.pending_export = .None
+    app.debugger.status = .None
+    app.reset_document(source)
+}
+
+priv fn floppy_path_index(app: App, drive: u8) -> Option<u64> {
+    let i = 0u64
+    while i < app.floppy_paths.len() {
+        if app.floppy_paths[i].0 == drive {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn set_floppy_path(mut app: App, drive: u8, path: str) {
+    let kept: Vec<(u8, str)> = []
+    let i = 0u64
+    while i < app.floppy_paths.len() {
+        if app.floppy_paths[i].0 != drive {
+            kept.push((app.floppy_paths[i].0, app.floppy_paths[i].1.clone()))
+        }
+        i += 1u64
+    }
+    kept.push((drive, path.clone()))
+    app.floppy_paths = kept
+}
+
+priv fn remove_floppy_path(mut app: App, drive: u8) {
+    let kept: Vec<(u8, str)> = []
+    let i = 0u64
+    while i < app.floppy_paths.len() {
+        if app.floppy_paths[i].0 != drive {
+            kept.push((app.floppy_paths[i].0, app.floppy_paths[i].1.clone()))
+        }
+        i += 1u64
+    }
+    app.floppy_paths = kept
+}
+
+priv fn flush_floppy_drive(mut app: App, drive: u8) needs { std.sys.Fs } {
+    if !app.debugger.cpu.floppy_dirty(drive) {
+        return
+    }
+    let index = match floppy_path_index(app, drive) {
+        .Some(i) => i
+        .None => {
+            app.debugger.cpu.clear_floppy_dirty(drive)
+            return
+        }
+    }
+    let path = app.floppy_paths[index].1.clone()
+    match app.debugger.cpu.floppy_image(drive) {
+        .Some(image) => {
+            let wrote: Result<(), str> = try {
+                std.sys.Fs.write(path, image)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("${path}: could not write floppy image")
+            }
+            match wrote {
+                .Ok(_) => app.debugger.cpu.clear_floppy_dirty(drive)
+                .Err(message) => app.debugger.status = .Some(message)
+            }
+        }
+        .None => app.debugger.cpu.clear_floppy_dirty(drive)
+    }
+}
+
+priv fn flush_drive_action(mut app: App) needs { std.sys.Fs } {
+    let pending = app.pending_drive
+    match pending {
+        .Some(request) => {
+            app.pending_drive = .None
+            let drive = request.drive
+            let path = floppy_filename(drive)
+            match request.action {
+                .Mount | .New | .Eject => flush_floppy_drive(mut app, drive)
+                _ => {}
+            }
+            match request.action {
+                .Mount => {
+                    let loaded: Result<Vec<u8>, bool> = try {
+                        .Ok(std.sys.Fs.read(path)?)
+                    } catch {
+                        std.sys.IoError { .. } => .Err(false)
+                    }
+                    match loaded {
+                        .Ok(bytes) => {
+                            if bytes.len() > emo8067.core.FLOPPY_SIZE {
+                                app.debugger.status = .Some("${path}: image is larger than 1.44 MiB")
+                            } else {
+                                app.debugger.cpu.attach_floppy(drive, bytes)
+                                set_floppy_path(mut app, drive, path)
+                                app.debugger.status = .Some("mounted FLOPPY_${drive}")
+                            }
+                        }
+                        .Err(_) => app.debugger.status = .Some("${path}: could not read floppy image"),
+                    }
+                }
+                .New => {
+                    let image = Vec.filled<u8>(emo8067.core.FLOPPY_SIZE, 0u8)
+                    let wrote: Result<(), str> = try {
+                        std.sys.Fs.write(path, image)?
+                        .Ok(())
+                    } catch {
+                        std.sys.IoError { .. } => .Err("${path}: could not create floppy image")
+                    }
+                    match wrote {
+                        .Ok(_) => {
+                            let image = Vec.filled<u8>(emo8067.core.FLOPPY_SIZE, 0u8)
+                            app.debugger.cpu.attach_floppy(drive, image)
+                            set_floppy_path(mut app, drive, path)
+                            app.debugger.status = .Some("created FLOPPY_${drive}")
+                        }
+                        .Err(message) => app.debugger.status = .Some(message),
+                    }
+                }
+                .Eject => {
+                    app.debugger.cpu.attach_floppy(drive, [])
+                    remove_floppy_path(mut app, drive)
+                    app.debugger.status = .Some("ejected FLOPPY_${drive}")
+                }
+                _ => {}
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn flush_example(mut app: App) needs { std.sys.Fs } {
+    let pending = app.pending_example.clone()
+    match pending {
+        .Some(name) => {
+            app.pending_example = .None
+            let path = "re/extracted/app/examples/${name}"
+            let includes: Vec<str> = []
+            includes.push("re/extracted/app/inc")
+            if app.open_path(path, includes) {
+                app.debugger.status = .Some("loaded ${name}")
+            }
+        }
+        .None => {}
+    }
+}
+
+pub fn has_pending_io(app: App) -> bool {
+    if app.pending_export is .Some(_) || app.pending_drive is .Some(_) || app.pending_example is .Some(_) {
+        return true
+    }
+    let i = 0u64
+    while i < app.floppy_paths.len() {
+        if app.debugger.cpu.floppy_dirty(app.floppy_paths[i].0) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Flush all file-backed GUI work: floppy operations/images, examples, HTML export.
+pub fn flush_io(mut app: App) needs { std.sys.Fs } {
+    flush_drive_action(mut app)
+    flush_example(mut app)
+    let drive = 0u8
+    while drive < 4u8 {
+        flush_floppy_drive(mut app, drive)
+        drive += 1u8
+    }
+    flush_export(mut app)
 }
 
 pub fn App.toggle_editor(mut app: App) {

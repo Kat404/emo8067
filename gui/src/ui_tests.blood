@@ -401,3 +401,27 @@ test "gui ui headless source editor types undoes assembles and splits" {
         assert w.control(left_id) is .Some(_) && w.control(right_id) is .Some(_)
     }
 }
+
+test "gui ui headless floppies and examples panels" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_empty()?
+        app.examples.push("demo.asm")
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let floppies_btn = ui.key("root").child("header").child("header-ide").child("floppies")
+        w.input_with(mut app, .Activate { id: floppies_btn }, draw, update)
+        assert app.floppies_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "virtual drives")
+        assert std.text.contains(painted(w), "drive 0")
+        let new0 = ui.key("root").child("floppies-panel").index(0u64).child("new-0")
+        w.input_with(mut app, .Activate { id: new0 }, draw, update)
+        assert app.pending_drive is .Some(_)
+        let examples_btn = ui.key("root").child("header").child("header-ide").child("examples")
+        w.input_with(mut app, .Activate { id: examples_btn }, draw, update)
+        assert app.examples_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "demo.asm")
+    }
+}

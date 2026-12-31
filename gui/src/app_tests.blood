@@ -493,3 +493,51 @@ test "gui app compile_document keeps fitting stops and drops stale ones" {
         assert app.debugger.breakpoints.watchpoints().len() == 0u64
     }
 }
+
+test "gui app floppy drives create mount write boot and eject" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        app.request_drive(0u8, .New)
+        flush_io(mut app)
+        assert app.debugger.cpu.floppy_present(0u8)
+        assert app.floppy_paths.len() == 1u64
+        assert app.debugger.cpu.mem.load_at(0x7C00u32, [0xB8u8, 0x34u8, 0x12u8, 0xF4u8]).is_ok()
+        app.request_drive(0u8, .WriteBoot)
+        flush_io(mut app)
+        let image = app.debugger.cpu.floppy_image(0u8) ?? []
+        assert image.len() == emo8067.core.FLOPPY_SIZE
+        assert image[0] == 0xB8u8 && image[1] == 0x34u8
+        app.request_drive(0u8, .Boot)
+        assert app.debugger.cpu.regs.segment(.Cs) == 0u16
+        assert app.debugger.cpu.regs.ip == 0x7C00u16
+        assert app.debugger.program is .None
+        let _ = app.step()
+        let _ = app.step()
+        assert app.debugger.cpu.regs.word(.Ax) == 0x1234u16
+        app.request_drive(0u8, .Eject)
+        flush_io(mut app)
+        assert !app.debugger.cpu.floppy_present(0u8)
+        assert app.floppy_paths.len() == 0u64
+        app.request_drive(0u8, .Mount)
+        flush_io(mut app)
+        assert app.debugger.cpu.floppy_present(0u8)
+        assert app.floppy_paths.len() == 1u64
+    }
+}
+
+test "gui app auto loads floppy files and requests an example" {
+    provide { std.sys.MemFs } {
+        let image = Vec.filled<u8>(emo8067.core.FLOPPY_SECTOR_BYTES, 0u8)
+        std.sys.Fs.write("FLOPPY_0", image)?
+        std.sys.Fs.make_dir_all("re/extracted/app/examples")?
+        std.sys.write_text("re/extracted/app/examples/demo.asm", "org 100h\nmov ax, 1234h\nhlt\n")?
+        let app = gui_empty()?
+        assert app.debugger.cpu.floppy_present(0u8)
+        assert app.floppy_paths.len() == 1u64
+        assert app.examples.contains("demo.asm")
+        app.request_example("demo.asm")
+        flush_io(mut app)
+        assert app.debugger.name == "demo.asm"
+        assert app.source.starts_with("org 100h")
+    }
+}
