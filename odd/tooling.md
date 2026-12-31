@@ -106,7 +106,7 @@ declaration resolves, through fontconfig, and the family is installed.
 |---|---|---|
 | `innoextract` | 1.9 | needed to unpack the reference installer; handles Inno Setup up to 6.0.5 |
 | `podman` | 6.1.4 | rootless, `crun`, `overlay`; used to isolate the Windows runtime for differential testing |
-| `blood` | 0.0.28 | workspace `workspace.blood` pins 0.0.28 |
+| `blood` | 0.0.29 | workspace `workspace.blood` pins 0.0.29 |
 | `clang` | 23.1.7 | Linux host linker; core/CLI/TUI need Blood's Clang 16+; the `gui/` package's `pkg/ui` needs Clang 18+ for `-std=c23` |
 | `zig` | 0.16.0 | present but not used; the stack decision is Blood |
 | CodeGraph | initialised | `.codegraph/codegraph.db`; use `codegraph_explore` ahead of grep/Read. Gitignored. |

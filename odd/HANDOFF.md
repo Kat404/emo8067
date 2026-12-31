@@ -11,33 +11,33 @@ a real open item, not a reminder.
 
 ## Where the 2026-12-28 Blood rewrite is
 
-**Current state (2026-12-30):** the Blood workspace is pinned to 0.0.28
-(`workspace.blood`, lock refreshed; `blood rewrite` reports 0 files to
-change). `main` is at `cebbddc` (PR #10 GUI split, PR #11 0.0.27 upgrade and
-PR #13 DOS/mouse services merged); this 0.0.28 upgrade is on
-`feat/blood-0.0.28`. The
-Blood workspace has 594 tests (551 root + 43 GUI), lint 0 findings, 158
-differential comparisons (41 goldens superseded by the DOS/mouse services)
-and the 646,000-case capture gate green. The root
-package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency; the
-GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits
+**Current state (2026-12-31):** the Blood workspace is pinned to 0.0.29
+(`workspace.blood`, lock refreshed to v0.0.29 commit
+`e81cbcb1b714fe58b5f7105029795fb684385674`; `blood rewrite` reports 0 files to
+change). `main` is at `440e05b` (PR #16 merged with its CodeRabbit review
+fixes); the active P3 branch `feat/ide-shell` carries the IDE-shell workspace
+utilities and this 0.0.29 upgrade. The Blood workspace has 642 tests (root +
+GUI), lint 0 findings, 199 differential comparisons, the full 646,000-case
+capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
+root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;
+the GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits
 the DOS MZ EXE image for `#make_exe#` and pins the 16-bit near-jump
 wraparound (`odd/tasks/assembler-edge-cases.md`). The CLI has a `build`
 command (`odd/tasks/build-pipeline.md`), the CLI and debugger share one loader
-and apply `#MEM=` writes before execution. P1/P2 feature parity is on
-`feat/build-pipeline` (PR #16): full BIOS vector/BDA layout and extra BIOS
-interrupts, floppy images/`INT 13h`/`write-boot`, virtual device wiring and
-host IRQ, DOS `48h/4Eh/4Fh/57h`, `.RADIX`, and updated local goldens
+and apply `#MEM=` writes before execution. P1/P2 feature parity is merged on
+`main` (PR #16): full BIOS vector/BDA layout and extra BIOS interrupts, floppy
+images/`INT 13h`/`write-boot`, virtual device wiring and host IRQ, DOS
+`48h/4Eh/4Fh/57h`, `.RADIX`, and updated local goldens
 (`odd/tasks/bios-devices.md`, `odd/tasks/dos-assembler.md`). P3 IDE-shell
 workspace utilities are on `feat/ide-shell`: embedded templates, base
 converter/ASCII charmap, symbol viewer and HTML export over `ui`/`ui.app`
-(`odd/tasks/ide-shell.md`); PR #16 stays open pending review and merge.
+(`odd/tasks/ide-shell.md`).
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,
 Cargo manifests and Rust-only CI, and T17 `8e19edb` collapsed the scaffold
 into one root `emo8067` package under `src/{core,asm,debug,cli,tui,gui}`
-(Blood 0.0.28 pinned since the upgrade; `blood check`, `blood test --all-reaching`,
+(Blood 0.0.29 pinned since the upgrade; `blood check`, `blood test --all-reaching`,
 `blood lint` and `blood build` are green). `README.md` documents the Blood
 layout/platforms (Linux x86-64 `x86-64-v3`/`generic` and macOS arm64; Windows
 x86-64 experimental and not gated, maintainer decision 2026-12-28). T2 ported

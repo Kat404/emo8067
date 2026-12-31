@@ -50,7 +50,7 @@ reviews:
   path_instructions:
     - path: "**/*.blood"
       instructions: >
-        This is a Blood 0.0.28 workspace: the root package `emo8067`
+        This is a Blood 0.0.29 workspace: the root package `emo8067`
         (core, asm, debug, CLI, TUI) does not depend on `pkg/ui`; the
         `gui/` package `emo8067.gui` owns `pkg/ui`/`pkg/ui.app`. The gates
         are `blood check --frozen`, `blood lint`, `blood test --all-reaching
@@ -60,7 +60,7 @@ reviews:
         an existing helper instead of reusing it is a finding.
     - path: ".github/workflows/**"
       instructions: >
-        These are the tree's own gates: Blood 0.0.28, the separate core/gui
+        These are the tree's own gates: Blood 0.0.29, the separate core/gui
         check/lint/test/build jobs, the release arithmetic trap, the recorded
         reference gate, the Linux portability matrix, macOS on main pushes and
         manual dispatch, and the deep capture gate over the hardware oracle.
