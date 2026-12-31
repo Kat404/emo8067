@@ -1,4 +1,4 @@
 Workspace {
     members: [".", "gui"]
-    toolchain: "0.0.27"
+    toolchain: "0.0.28"
 }
