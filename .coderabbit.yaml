@@ -50,21 +50,22 @@ reviews:
   path_instructions:
     - path: "**/*.blood"
       instructions: >
-        This is a Blood package (0.0.26) with a dependency-free emulation
-        core, an assembler, a debugger controller and TUI/GUI front ends
-        over Blood's own UI packages. The gates are `blood check --frozen`,
-        `blood lint`, `blood test --all-reaching --release`, the release
-        builds and `python3 tools/differential.py`; Clang 18+ is required
-        because `pkg/ui` compiles C with `-std=c23`. A change that
-        duplicates an existing helper instead of reusing it is a finding.
+        This is a Blood 0.0.26 workspace: the root package `emo8067`
+        (core, asm, debug, CLI, TUI) does not depend on `pkg/ui`; the
+        `gui/` package `emo8067.gui` owns `pkg/ui`/`pkg/ui.app`. The gates
+        are `blood check --frozen`, `blood lint`, `blood test --all-reaching
+        --release`, the release builds and `python3 tools/differential.py`;
+        the GUI needs Clang 18+ (`pkg/ui` uses `-std=c23`), while core/CLI/TUI
+        gates use Blood's normal linker requirement. A change that duplicates
+        an existing helper instead of reusing it is a finding.
     - path: ".github/workflows/**"
       instructions: >
-        These are the tree's own gates: Blood 0.0.26 and Clang 18+, the
-        check/lint/test/build gates, the release arithmetic trap, the
-        recorded reference gate, the Linux portability matrix, macOS on
-        main pushes and manual dispatch, and the deep capture gate over
-        the hardware oracle. A job that can report green while the tree
-        is broken is the finding to look for.
+        These are the tree's own gates: Blood 0.0.26, the separate core/gui
+        check/lint/test/build jobs, the release arithmetic trap, the recorded
+        reference gate, the Linux portability matrix, macOS on main pushes and
+        manual dispatch, and the deep capture gate over the hardware oracle.
+        A job that can report green while the tree is broken is the finding to
+        look for.
     - path: "odd/**"
       instructions: >
         The plans of record, the handoff and the research notes. Every
