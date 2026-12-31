@@ -63,6 +63,7 @@ test "transport unix server serves a write and a read" {
     provide { std.sys.Host } {
         let path = "/tmp/emo8067-blood-socket-test.sock"
         let server = DeviceServer.bind(path)?
+        defer server.close()
         let bus = DeviceBus.new()
         bus.add_counter(0x60, 0x00)
         let client = std.sys.Unix.connect(path)?
@@ -81,6 +82,5 @@ test "transport unix server serves a write and a read" {
         let n = std.sys.Net.recv_upto(client, mut reply, 16)?
         assert n == 1
         assert reply.byte(0) == 0x2B
-        server.close()
     }
 }

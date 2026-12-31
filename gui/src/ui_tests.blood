@@ -320,3 +320,42 @@ test "gui ui headless key bindings route debugger and guest keys" {
         assert app.debugger.cpu.keys_waiting() == 1
     }
 }
+
+test "gui ui headless templates tools symbols and export actions" {
+    provide { std.sys.MemFs } {
+        let app = gui_ui_empty()?
+        let w = gui_scene()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        let new_id = ui.key("root").child("header").child("header-ide").child("new")
+        w.input_with(mut app, .Activate { id: new_id }, draw, update)
+        assert app.templates_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "new from template")
+        let tpl1 = ui.key("root").child("new-panel").index(1u64).child("tpl-1")
+        w.input_with(mut app, .Activate { id: tpl1 }, draw, update)
+        assert !app.templates_open
+        assert app.debugger.name == "exe"
+        assert app.source.len() > 0u64
+        let sym_id = ui.key("root").child("header").child("header-ide").child("symbols")
+        w.input_with(mut app, .Activate { id: sym_id }, draw, update)
+        assert app.symbols_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "start")
+        let tools_id = ui.key("root").child("header").child("header-ide").child("tools")
+        w.input_with(mut app, .Activate { id: tools_id }, draw, update)
+        assert app.tools_open
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "ascii")
+        let field_id = ui.key("root").child("tools-panel").child("convert-row").child("convert-field")
+        w.input_with(mut app, .Focus { id: field_id }, draw, update)
+        w.input_with(mut app, ui.Input.Commit { text: "0x10", composed: false }, draw, update)
+        assert app.convert_text == "0x10"
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "DEC")
+        app.path = .Some("/demo.asm")
+        let export_id = ui.key("root").child("header").child("header-ide").child("export-html")
+        w.input_with(mut app, .Activate { id: export_id }, draw, update)
+        assert app.pending_export == .Some("/demo.html")
+    }
+}

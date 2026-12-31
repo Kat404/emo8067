@@ -54,6 +54,12 @@ pub fn main() -> u8 {
                 }
             }
             alive = r.next(mut state, runner_shell, runner_draw, emo8067.gui.ui.app_update)
+            if state.pending_export is .Some(_) {
+                emo8067.gui.app.flush_export(mut state)
+                if alive {
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
         }
         0u8
     }

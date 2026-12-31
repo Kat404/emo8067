@@ -1,0 +1,75 @@
+namespace emo8067.gui.ide_tests
+
+test "gui ide templates assemble into the four output kinds" {
+    let list = emo8067.gui.ide.templates()
+    assert list.len() == 4u64
+    let kinds: [u8; 4] = [0u8, 0u8, 0u8, 0u8]
+    let i = 0u64
+    while i < list.len() {
+        let template = list[i]
+        match emo8067.asm.program.assemble_program(template.source) {
+            .Ok(program) => {
+                match program.build_output() {
+                    .Some(.Com) => { assert i == 0u64 }
+                    .Some(.Exe) => { assert i == 1u64 }
+                    .Some(.Bin) => { assert i == 2u64 }
+                    .Some(.Boot) => { assert i == 3u64 }
+                    .None => assert false
+                }
+                kinds[i] = 1u8
+            }
+            .Err(_) => assert false
+        }
+        i += 1u64
+    }
+    assert kinds[0] == 1u8 && kinds[1] == 1u8 && kinds[2] == 1u8 && kinds[3] == 1u8
+}
+
+test "gui ide parse_number accepts decimal hex binary and octal" {
+    assert emo8067.gui.ide.parse_number("1234") == .Some(1234u32)
+    assert emo8067.gui.ide.parse_number("0x1f") == .Some(31u32)
+    assert emo8067.gui.ide.parse_number("1Fh") == .Some(31u32)
+    assert emo8067.gui.ide.parse_number("$20") == .Some(32u32)
+    assert emo8067.gui.ide.parse_number("1010b") == .Some(10u32)
+    assert emo8067.gui.ide.parse_number("0b101") == .Some(5u32)
+    assert emo8067.gui.ide.parse_number("17o") == .Some(15u32)
+    assert emo8067.gui.ide.parse_number("1_000") == .Some(1000u32)
+    assert emo8067.gui.ide.parse_number("") is .None
+    assert emo8067.gui.ide.parse_number("0x") is .None
+    assert emo8067.gui.ide.parse_number("12g") is .None
+    assert emo8067.gui.ide.parse_number("2b") is .None
+    assert emo8067.gui.ide.parse_number("9o") is .None
+    assert emo8067.gui.ide.parse_number("FFFFFFFFF") is .None
+}
+
+test "gui ide base rows render all four representations" {
+    let rows = emo8067.gui.ide.base_rows(0x1234u32)
+    assert rows.len() == 4u64
+    assert rows[0].label == "DEC" && rows[0].value == "4660"
+    assert rows[1].label == "HEX" && rows[1].value == "0x1234"
+    assert rows[2].label == "BIN" && rows[2].value == "0b1001000110100"
+    assert rows[3].label == "OCT" && rows[3].value == "0o11064"
+    let zero = emo8067.gui.ide.base_rows(0u32)
+    assert zero[2].value == "0b0"
+    assert zero[3].value == "0o0"
+}
+
+test "gui ide ascii table has sixteen rows and printable glyphs" {
+    let rows = emo8067.gui.ide.ascii_table()
+    assert rows.len() == 16u64
+    assert std.text.contains(rows[0], "00 .")
+    assert std.text.contains(rows[4], "41 A")
+    assert std.text.contains(rows[7], "7A z")
+    assert std.text.contains(rows[7], "7F .")
+}
+
+test "gui ide html document escapes source and replaces extensions" {
+    let html = emo8067.gui.ide.html_document("Demo <x>", "mov ax, <1>\n& \"q\"")
+    assert std.text.contains(html, "<title>Demo &lt;x&gt;</title>")
+    assert std.text.contains(html, "mov ax, &lt;1&gt;")
+    assert std.text.contains(html, "&amp; &quot;q&quot;")
+    assert emo8067.gui.ide.html_path_for("/a/b/prog.asm") == "/a/b/prog.html"
+    assert emo8067.gui.ide.html_path_for("prog.asm") == "prog.html"
+    assert emo8067.gui.ide.html_path_for("/a.b/prog") == "/a.b/prog.html"
+    assert emo8067.gui.ide.html_path_for("/a.b/prog.old") == "/a.b/prog.html"
+}

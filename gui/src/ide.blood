@@ -1,0 +1,236 @@
+namespace emo8067.gui.ide
+
+/// One New-menu template.
+@derive(Eq, Show)
+pub struct Template {
+    pub name: str
+    pub summary: str
+    pub source: str
+}
+
+/// One representation of a number.
+@derive(Eq, Show)
+pub struct BaseRow {
+    pub label: str
+    pub value: str
+}
+
+/// The reference New-menu templates, embedded so the GUI needs no host files.
+pub fn templates() -> Vec<Template> {
+    let list: Vec<Template> = []
+    list.push(Template {
+        name: "com"
+        summary: "single-segment COM program (ORG 100h)"
+        source: "; COM template: DOS loads the code at 0100h and jumps to it.\norg 100h\n\n; add your code here\n\nret\n"
+    })
+    list.push(Template {
+        name: "exe"
+        summary: "multi-segment EXE program"
+        source: "; multi-segment executable file template.\n\ndata segment\n    ; add your data here!\n    pkey db \"press any key...$\"\nends\n\nstack segment\n    dw   128  dup(0)\nends\n\ncode segment\nstart:\n; set segment registers:\n    mov ax, data\n    mov ds, ax\n    mov es, ax\n\n    ; add your code here\n\n    lea dx, pkey\n    mov ah, 9\n    int 21h        ; output string at ds:dx\n\n    ; wait for any key....\n    mov ah, 1\n    int 21h\n\n    mov ax, 4c00h ; exit to operating system.\n    int 21h\nends\n\nend start ; set entry point and stop the assembler.\n"
+    })
+    list.push(Template {
+        name: "bin"
+        summary: "plain BIN image with load directives"
+        source: "#make_bin#\n\n#LOAD_SEGMENT=0500h#\n#LOAD_OFFSET=0000h#\n#CS=0500h#\n#IP=0000h#\n#DS=0500h#\n#ES=0500h#\n#SS=0500h#\n#SP=FFFEh#\n\n; add your code here\n\nHLT           ; halt!\n"
+    })
+    list.push(Template {
+        name: "boot"
+        summary: "512-byte boot sector (ORG 7C00h)"
+        source: "#make_boot#\n\norg 7c00h      ; set location counter.\n\n; add your code here\n\nINT 19h        ; reboot\n"
+    })
+    list
+}
+
+/// Parse a number written in decimal, hex, binary or octal.
+pub fn parse_number(text: str) -> Option<u32> {
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 {
+        return .None
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if std.text.starts_with(lower, "0x") {
+        return parse_digits(trimmed[2..], 16u8)
+    }
+    if std.text.starts_with(lower, "0b") {
+        return parse_digits(trimmed[2..], 2u8)
+    }
+    if std.text.starts_with(lower, "0o") || std.text.starts_with(lower, "0q") {
+        return parse_digits(trimmed[2..], 8u8)
+    }
+    if std.text.starts_with(trimmed, "$") {
+        return parse_digits(trimmed[1..], 16u8)
+    }
+    if trimmed.len() > 1u64 && std.text.ends_with(lower, "h") {
+        return parse_digits(trimmed[0..trimmed.len() - 1u64], 16u8)
+    }
+    if trimmed.len() > 1u64 && std.text.ends_with(lower, "b") {
+        return parse_digits(trimmed[0..trimmed.len() - 1u64], 2u8)
+    }
+    if trimmed.len() > 1u64
+        && (std.text.ends_with(lower, "o") || std.text.ends_with(lower, "q"))
+    {
+        return parse_digits(trimmed[0..trimmed.len() - 1u64], 8u8)
+    }
+    parse_digits(trimmed, 10u8)
+}
+
+priv fn parse_digits(text: str, base: u8) -> Option<u32> {
+    let cleaned = std.text.replace(text, "_", "")
+    if cleaned.len() == 0u64 {
+        return .None
+    }
+    let value = 0u64
+    let i = 0u64
+    while i < cleaned.len() {
+        let c = cleaned.byte(i)
+        let digit: u64 = if c >= '0' && c <= '9' {
+            (c - '0').to_u64()
+        } else if c >= 'a' && c <= 'f' {
+            (c - 'a').to_u64() + 10u64
+        } else if c >= 'A' && c <= 'F' {
+            (c - 'A').to_u64() + 10u64
+        } else {
+            return .None
+        }
+        if digit >= base.to_u64() {
+            return .None
+        }
+        if value > (0xFFFF_FFFFu64 - digit) / base.to_u64() {
+            return .None
+        }
+        value = value * base.to_u64() + digit
+        i += 1u64
+    }
+    .Some(value.to_u32())
+}
+
+/// The four representations of a value.
+pub fn base_rows(value: u32) -> Vec<BaseRow> {
+    let rows: Vec<BaseRow> = []
+    rows.push(BaseRow { label: "DEC", value: "${value}" })
+    rows.push(BaseRow {
+        label: "HEX"
+        value: "0x${std.text.fmt_hex_u64_upper(value.to_u64(), 1)}"
+    })
+    rows.push(BaseRow { label: "BIN", value: "0b${bin_digits(value)}" })
+    rows.push(BaseRow { label: "OCT", value: "0o${oct_digits(value)}" })
+    rows
+}
+
+priv fn bin_digits(value: u32) -> str {
+    let out = ""
+    let started = false
+    let shift = 32u32
+    while shift > 0u32 {
+        shift -= 1u32
+        let bit = (value >> shift) & 1u32
+        if bit != 0u32 {
+            started = true
+        }
+        if started || shift == 0u32 {
+            out.push(if bit != 0u32 { "1" } else { "0" })
+        }
+    }
+    out
+}
+
+priv fn oct_digits(value: u32) -> str {
+    let out = ""
+    let started = false
+    let step = 0u32
+    while step < 11u32 {
+        let shift = 30u32 - step * 3u32
+        let digit = (value >> shift) & 7u32
+        if digit != 0u32 {
+            started = true
+        }
+        if started || step == 10u32 {
+            out.push("${digit}")
+        }
+        step += 1u32
+    }
+    out
+}
+
+/// The printable ASCII table, sixteen entries per row.
+pub fn ascii_table() -> Vec<str> {
+    let rows: Vec<str> = []
+    let row = 0u64
+    while row < 16u64 {
+        let line = ""
+        let col = 0u64
+        while col < 16u64 {
+            let code = (row * 16u64 + col).to_u8()
+            let hex = std.text.fmt_hex_u64_upper(code.to_u64(), 2)
+            let glyph = if code >= 32u8 && code <= 126u8 {
+                std.text.from_scalar(code.to_u32())
+            } else {
+                "."
+            }
+            line.push("${hex} ${glyph}  ")
+            col += 1u64
+        }
+        rows.push(line)
+        row += 1u64
+    }
+    rows
+}
+
+/// Escape text for an HTML document body.
+pub fn html_escape(text: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '&' {
+            out.push("&amp;")
+        } else if c == '<' {
+            out.push("&lt;")
+        } else if c == '>' {
+            out.push("&gt;")
+        } else if c == '"' {
+            out.push("&quot;")
+        } else {
+            out.push(text[i..i + 1u64].clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// A standalone HTML page with the escaped source.
+pub fn html_document(title: str, source: str) -> str {
+    let out = "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>"
+    out.push(html_escape(title))
+    out.push("</title><style>body{background:#11141a;color:#c3ccdc;font:14px monospace;padding:16px}pre{white-space:pre-wrap}</style></head><body><pre>")
+    out.push(html_escape(source))
+    out.push("</pre></body></html>\n")
+    out
+}
+
+/// Replace the source extension (after the last separator) with `.html`.
+pub fn html_path_for(path: str) -> str {
+    let slash = 0u64
+    let i = 0u64
+    while i < path.len() {
+        if path.byte(i) == '/' {
+            slash = i + 1u64
+        }
+        i += 1u64
+    }
+    let dot = 0u64
+    let found = false
+    let j = slash
+    while j < path.len() {
+        if path.byte(j) == '.' {
+            dot = j
+            found = true
+        }
+        j += 1u64
+    }
+    if found && dot > slash {
+        "${path[0..dot].clone()}.html"
+    } else {
+        "${path.clone()}.html"
+    }
+}
