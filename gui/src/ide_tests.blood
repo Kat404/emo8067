@@ -96,4 +96,9 @@ test "gui ide line tokens classify asm syntax and preserve every byte" {
     let quoted = emo8067.gui.ide.line_tokens("msg db 'Hello; world', 0")
     assert quoted[4].text == "'Hello; world'" && quoted[4].kind == .StringLiteral
     assert quoted[6].text == "0" && quoted[6].kind == .Number
+
+    for mnemonic in ["CBW", "AAA", "DAA", "JCXZ", "REPE", "REPNE"] {
+        let tokens = emo8067.gui.ide.line_tokens("${mnemonic} nop")
+        assert tokens[0].text == mnemonic && tokens[0].kind == .Keyword
+    }
 }

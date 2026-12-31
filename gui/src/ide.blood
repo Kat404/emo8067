@@ -255,9 +255,42 @@ pub struct SyntaxToken {
     pub kind: TokenKind
 }
 
-const KEYWORDS: str = " MOV ADD ADC SUB SBB MUL IMUL DIV IDIV INC DEC CMP TEST AND OR XOR NOT NEG SHL SHR SAL SAR ROL ROR RCL RCR JMP JE JNE JZ JNZ JG JGE JL JLE JA JAE JB JBE JC JNC JNA JNAE JNB JNBE JNG JNGE JNL JNLE JPE JPO CALL RET RETF INT IRET NOP HLT PUSH POP LEA LDS LES LOOP LOOPZ LOOPNZ LOOPNZ IN OUT XCHG MOVSB MOVSW STOSB STOSW LODSB LODSW SCASB SCASW CMPSB CMPSW REP LOCK ORG DB DW DD EQU MACRO ENDM LOCAL END SEGMENT ENDS ASSUME PROC ENDP STACK NAME OFFSET SEG "
+const EXTRA_KEYWORDS: [str; 18] = [
+    "REP", "REPE", "REPNE", "REPZ", "REPNZ", "LOCK", "OFFSET", "SEG", "PTR",
+    "SHORT", "NEAR", "FAR", "BYTE", "WORD", "DWORD", "JZ", "JNZ", "JCXZ",
+]
 
 const REGISTERS: str = " AX BX CX DX SI DI BP SP CS DS ES SS IP AL AH BL BH CL CH DL DH "
+
+/// The assembler's mnemonic data (including slash-separated aliases) plus
+/// directives and parser aliases, as the source highlighter's keyword set.
+pub fn keyword_list() -> Vec<str> {
+    let words: Vec<str> = []
+    for form in emo8067.asm.forms() {
+        for part in form.mnemonic.split("/") {
+            let trimmed = part.trim()
+            if trimmed.len() > 0u64 {
+                let upper = std.text.ascii_upper_str(trimmed)
+                if !words.contains(upper) {
+                    words.push(upper)
+                }
+            }
+        }
+    }
+    for name in emo8067.asm.directives.NAMES {
+        let upper = std.text.ascii_upper_str(name)
+        if !words.contains(upper) {
+            words.push(upper)
+        }
+    }
+    for name in EXTRA_KEYWORDS {
+        let upper = std.text.ascii_upper_str(name)
+        if !words.contains(upper) {
+            words.push(upper)
+        }
+    }
+    words
+}
 
 priv fn is_word_start(b: u8) -> bool {
     (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
@@ -268,8 +301,13 @@ priv fn is_word_part(b: u8) -> bool {
     is_word_start(b) || b == '?'
 }
 
-priv fn is_keyword(upper: str) -> bool {
-    std.text.contains(KEYWORDS, " ${upper} ")
+priv fn is_keyword(upper: str, keywords: [str]) -> bool {
+    for word in keywords {
+        if word == upper {
+            return true
+        }
+    }
+    false
 }
 
 priv fn is_register(upper: str) -> bool {
@@ -278,6 +316,12 @@ priv fn is_register(upper: str) -> bool {
 
 /// Split one line into syntax tokens whose concatenation is the line.
 pub fn line_tokens(line: str) -> Vec<SyntaxToken> {
+    let keywords = keyword_list()
+    line_tokens_with(line, keywords.view_of())
+}
+
+/// Split one line using a prebuilt keyword list (for per-frame rendering).
+pub fn line_tokens_with(line: str, keywords: [str]) -> Vec<SyntaxToken> {
     let out: Vec<SyntaxToken> = []
     let i = 0u64
     let n = line.len()
@@ -314,12 +358,12 @@ pub fn line_tokens(line: str) -> Vec<SyntaxToken> {
                 .Number
             } else if token == "$" {
                 .Plain
-            } else if is_register(upper) {
-                .Register
-            } else if is_keyword(upper) {
-                .Keyword
             } else if i < n && line.byte(i) == ':' {
                 .Label
+            } else if is_register(upper) {
+                .Register
+            } else if is_keyword(upper, keywords) {
+                .Keyword
             } else {
                 .Plain
             }

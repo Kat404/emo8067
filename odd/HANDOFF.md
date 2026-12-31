@@ -17,7 +17,7 @@ a real open item, not a reminder.
 change). `main` is at `1ff9cf3` (PR #16 and PR #17 merged, including the CodeRabbit
 review fixes and the P3.1 IDE-shell utilities); the active P3.2 branch
 `feat/ide-editor` carries the source editor, split views and assemble/run
-integration. The Blood workspace has 642 tests (root +
+integration. The Blood workspace has 646 tests (root +
 GUI), lint 0 findings, 199 differential comparisons, the full 646,000-case
 capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
 root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;

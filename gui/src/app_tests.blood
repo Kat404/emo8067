@@ -474,3 +474,22 @@ test "gui app source editor document compiles and splits" {
         assert app.split_open && app.split_pane is .Some(_)
     }
 }
+
+test "gui app compile_document keeps fitting stops and drops stale ones" {
+    provide { std.sys.MemFs } {
+        let app = gui_empty()?
+        assert app.load_source("org 100h\nmov ax, 1234h\nhlt\n", "stops", .None)
+        assert app.debugger.breakpoints.add(0u16, 0x0100u16, .None).is_ok()
+        assert app.debugger.breakpoints.add(0u16, 0x0900u16, .None).is_ok()
+        app.debugger.breakpoints.watch(0u16, 0x0100u16, .Write)
+        assert app.compile_document()
+        assert app.editor_assembled
+        let bps = app.debugger.breakpoints.breakpoints()
+        assert bps.len() == 1u64 && bps[0].offset == 0x0100u16
+        let wps = app.debugger.breakpoints.watchpoints()
+        assert wps.len() == 1u64 && wps[0].offset == 0x0100u16
+        assert app.load_template(0u64)
+        assert app.debugger.breakpoints.breakpoints().len() == 0u64
+        assert app.debugger.breakpoints.watchpoints().len() == 0u64
+    }
+}

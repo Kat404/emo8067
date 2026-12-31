@@ -659,23 +659,26 @@ priv fn source_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.A
         section(mut v, "source", emo8067.gui.theme.text_secondary())
         let view = app_ref.debugger.source_view(SOURCE_LINES)
         let rows = source_rows(view)
+        let keywords = emo8067.gui.ide.keyword_list()
         let i: u64 = 0
         while i < rows.len() {
             let row = rows[i]
             let current = row.current
-            let tokens = emo8067.gui.ide.line_tokens(row.text)
+            let tokens = emo8067.gui.ide.line_tokens_with(row.text, keywords.view_of())
             v.row_ix(i, ui.Box { gap: 6.0 }, |mut v| {
                 let accent = v.style(ui.Style { color: .Some(emo8067.gui.theme.accent()) })
                 let muted = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
                 v.label_styled(if current { "▸" } else { " " }, accent)
                 v.label_styled("${row.number}", muted)
-                let j = 0u64
-                while j < tokens.len() {
-                    let token = tokens[j]
-                    let st = v.style(ui.Style { color: .Some(syntax_color(token.kind)) })
-                    v.label_styled(token.text.clone(), st)
-                    j += 1u64
-                }
+                v.row("code", ui.Box { gap: 0.0 }, |mut v| {
+                    let j = 0u64
+                    while j < tokens.len() {
+                        let token = tokens[j]
+                        let st = v.style(ui.Style { color: .Some(syntax_color(token.kind)) })
+                        v.label_styled(token.text.clone(), st)
+                        j += 1u64
+                    }
+                })
             })
             i += 1u64
         }
@@ -692,7 +695,13 @@ priv fn editor_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.A
     v.col("editor", ui.Box { gap: 2.0, h: .Fill }, |mut v| {
         v.row("editor-bar", ui.Box { gap: 8.0, align: .Center }, |mut v| {
             section(mut v, "source editor", emo8067.gui.theme.text_secondary())
-            let state_text = if app_ref.editor_dirty { "modified" } else { "saved" }
+            let state_text = if app_ref.editor_dirty {
+                "modified"
+            } else if app_ref.editor_assembled {
+                "assembled"
+            } else {
+                "unmodified"
+            }
             let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
             v.label_styled(state_text, st)
             v.button("assemble", "assemble", .AssembleSource)

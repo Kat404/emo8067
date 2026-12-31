@@ -125,6 +125,7 @@ pub struct App {
     pub editor_open: bool
     pub split_open: bool
     pub editor_dirty: bool
+    pub editor_assembled: bool
 }
 
 priv fn new_document(text: str) -> Option<(ui.SharedDocument, ui.authority.Owner)> {
@@ -193,15 +194,34 @@ pub fn App.new(path: Option<str>) -> Result<App, str> needs { std.sys.Fs } {
         editor_open: false
         split_open: false
         editor_dirty: false
+        editor_assembled: false
     })
 }
 
-priv fn App.compile_program(mut app: App, source: str, name: str) -> bool {
+priv fn App.compile_program(mut app: App, source: str, name: str, keep_stops: bool) -> bool {
     let program = match emo8067.asm.program.assemble_program(source) {
         .Ok(p) => p
         .Err(error) => {
             app.debugger.status = .Some(emo8067.asm.program.Error.text(error))
             return false
+        }
+    }
+    let origin = program.origin.to_u64()
+    let end = origin + program.bytes.len()
+    let saved_bps: Vec<(u16, u16, Option<str>)> = []
+    let saved_wps: Vec<(u16, u16, emo8067.debug.breakpoints.Access)> = []
+    if keep_stops {
+        let old_bps = app.debugger.breakpoints.breakpoints()
+        let b = 0u64
+        while b < old_bps.len() {
+            saved_bps.push((old_bps[b].segment, old_bps[b].offset, old_bps[b].condition.clone()))
+            b += 1u64
+        }
+        let old_wps = app.debugger.breakpoints.watchpoints()
+        let w = 0u64
+        while w < old_wps.len() {
+            saved_wps.push((old_wps[w].segment, old_wps[w].offset, old_wps[w].access))
+            w += 1u64
         }
     }
     let debugger = emo8067.debug.debugger.Debugger.new()
@@ -211,6 +231,24 @@ priv fn App.compile_program(mut app: App, source: str, name: str) -> bool {
         .Err(message) => {
             app.debugger.status = .Some(message)
             return false
+        }
+    }
+    if keep_stops {
+        let cs = debugger.cpu.regs.segment(.Cs)
+        let b = 0u64
+        while b < saved_bps.len() {
+            let pair = saved_bps[b]
+            let off = pair.1.to_u64()
+            if pair.0 == cs && off >= origin && off < end {
+                let _ = debugger.breakpoints.add(pair.0, pair.1, pair.2)
+            }
+            b += 1u64
+        }
+        let w = 0u64
+        while w < saved_wps.len() {
+            let wp = saved_wps[w]
+            debugger.breakpoints.watch(wp.0, wp.1, wp.2)
+            w += 1u64
         }
     }
     let panels = debugger.panels_with(debugger.ui.disassembly_len)
@@ -242,12 +280,13 @@ priv fn App.reset_document(mut app: App, text: str) -> bool {
         }
     }
     app.editor_dirty = false
+    app.editor_assembled = false
     true
 }
 
 /// Assemble `source` into a fresh debugger and replace the visible program.
 pub fn App.load_source(mut app: App, source: str, name: str, path: Option<str>) -> bool {
-    if !app.compile_program(source, name) {
+    if !app.compile_program(source, name, false) {
         return false
     }
     app.path = path.clone()
@@ -258,11 +297,12 @@ pub fn App.load_source(mut app: App, source: str, name: str, path: Option<str>) 
 pub fn App.compile_document(mut app: App) -> bool {
     let text = app.document.text().to_owned()
     let name = app.debugger.name.clone()
-    if !app.compile_program(text, name) {
+    if !app.compile_program(text, name, true) {
         return false
     }
     app.source = app.document.text().to_owned()
     app.editor_dirty = false
+    app.editor_assembled = true
     app.debugger.status = .Some("assembled")
     true
 }
@@ -272,6 +312,7 @@ pub fn App.apply_editor_change(mut app: App, move change: ui.EditorChange) -> bo
         .Some(_) => {
             app.source = app.document.text().to_owned()
             app.editor_dirty = true
+            app.editor_assembled = false
             true
         }
         .None => false,

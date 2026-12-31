@@ -384,11 +384,13 @@ test "gui ui headless source editor types undoes assembles and splits" {
         assert std.text.contains(app.source, "org 100h")
         let assemble_btn = ui.key("root").child("panels").child("center").child("editor").child("editor-bar").child("assemble")
         w.input_with(mut app, .Activate { id: assemble_btn }, draw, update)
-        assert !app.editor_dirty
+        assert !app.editor_dirty && app.editor_assembled
         match app.debugger.status {
             .Some(status) => assert status == "assembled"
             .None => assert false
         }
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+        assert std.text.contains(painted(w), "assembled")
         let split_btn = ui.key("root").child("panels").child("center").child("editor").child("editor-bar").child("split")
         w.input_with(mut app, .Activate { id: split_btn }, draw, update)
         assert app.split_open

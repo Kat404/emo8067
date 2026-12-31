@@ -64,7 +64,18 @@ layout and syntax-coloured source rows; `gui/src/ide.blood` adds `line_tokens`.
 Tests: `ide_tests.blood` tokenizer round trip/classes; `app_tests.blood`
 document load/edit/compile/split; `ui_tests.blood` headless editor toggle,
 typing, undo, assemble, split controls and both pane surfaces. Gates:
-check/lint 0, full suite 645/645, hardware 6/6, differential 199/0, release
+check/lint 0, full suite 646/646, hardware 6/6, differential 199/0, release
 builds ok. Limitation: `ui` 0.0.29 `SharedDocument` has no per-token style
 spans, so the editable pane is monospace-only; syntax colouring is rendered
 in the read-only source strip.
+
+**L3 — PR #18 CodeRabbit fixes, 2026-12-31.** The editor status now reads
+`modified`, `assembled` or `unmodified` (never `saved` without a file write);
+source-strip token labels sit in a zero-gap nested row so adjacent tokens keep
+their exact spacing; keyword classification derives from
+`emo8067.asm.forms()` slash aliases plus `directives.NAMES` and parser aliases
+(covering CBW/AAA/DAA/JCXZ/REPE/REPNE); `compile_document` preserves fitting
+breakpoints (current CS and image range) and watchpoints while dropping stale
+breakpoints, with file/template loads still resetting fully. HANDOFF count is
+646. Gates: check/lint 0, 646/646 tests, hardware 6/6, differential 199/0,
+release builds ok.
