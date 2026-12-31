@@ -52,9 +52,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
         with:
-          version: "0.0.26"
+          version: "0.0.27"
 
       - name: Fetch locked packages
         run: |

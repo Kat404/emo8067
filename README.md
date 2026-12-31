@@ -39,7 +39,7 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 | Path | What it is |
 |---|---|
-| `workspace.blood` | Blood workspace pinning `0.0.26` and the root package plus the `gui/` member. |
+| `workspace.blood` | Blood workspace pinning `0.0.27` and the root package plus the `gui/` member. |
 | `package.blood` | Root Blood package (`emo8067`, entry `emo8067.cli.main`): core/asm/debug/CLI/TUI and their dependencies (`terminal`, `tui`, `ui.tokens`), with no `pkg/ui`. |
 | `gui/package.blood` | GUI workspace member (`emo8067.gui`): `pkg/ui`/`pkg/ui.app` plus the root package. |
 | `src/core` | The emulator core: memory/registers/flags/execution, history/rewind, VGA BIOS and keyboard, devices, transport. |
@@ -58,7 +58,7 @@ printing lists as unused and the hardware executes as `POP CS`.
 
 ## Building and running
 
-Requires [Blood](https://blood-lang.org/) `0.0.26` (pinned in
+Requires [Blood](https://blood-lang.org/) `0.0.27` (pinned in
 `workspace.blood`). The root package (core/asm/debug/CLI/TUI) uses Blood's
 normal linker requirement (Clang 16+ per Blood's guide). The GUI's `pkg/ui`
 C sources use `-std=c23`, so the GUI package requires **Clang 18+**; on Linux
@@ -107,7 +107,7 @@ oracle runs with the test suite; the full 646,000-case oracle
 
 ## Platforms
 
-Blood 0.0.26 ships prebuilt toolchains for Linux x86-64 and macOS 15+ arm64
+Blood 0.0.27 ships prebuilt toolchains for Linux x86-64 and macOS 15+ arm64
 (Linux arm64 toolchains are also published). CI runs Linux x86-64 on every
 push and pull request for both the default `x86-64-v3` target and the portable
 `BLOOD_CPU=generic` target; macOS arm64 runs only on main pushes and manual
