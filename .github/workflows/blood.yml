@@ -1,6 +1,6 @@
 # The Blood gate: the project's CI after the Rust cutover (T16).
 #
-# These jobs pin Blood 0.0.27, run the check/lint/test/build gates, prove
+# These jobs pin Blood 0.0.28, run the check/lint/test/build gates, prove
 # release arithmetic still traps, compare the Blood binaries against the
 # recorded Rust-oracle reference snapshots, and build/run the release
 # portability matrix. The root package (core/asm/debug/CLI/TUI) does not link
@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   gate:
-    name: Blood gate (linux, 0.0.27)
+    name: Blood gate (linux, 0.0.28)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -41,9 +41,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+      - uses: anomalyco/blood/.github/actions/setup-blood@c3b7430d145ebedb7248e0b92a86780d14c8c211 # v0.0.28
         with:
-          version: "0.0.27"
+          version: "0.0.28"
 
       - name: Toolchain version
         run: blood --version
@@ -114,7 +114,7 @@ jobs:
         run: blood bench -k emo8067 --samples 5
 
   gui:
-    name: GUI gate (linux, 0.0.27)
+    name: GUI gate (linux, 0.0.28)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -131,9 +131,9 @@ jobs:
             libxkbcommon-dev
           clang -std=c23 -E -x c /dev/null >/dev/null
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+      - uses: anomalyco/blood/.github/actions/setup-blood@c3b7430d145ebedb7248e0b92a86780d14c8c211 # v0.0.28
         with:
-          version: "0.0.27"
+          version: "0.0.28"
 
       - name: Fetch locked packages
         run: |
@@ -183,9 +183,9 @@ jobs:
             libxkbcommon-dev
           clang -std=c23 -E -x c /dev/null >/dev/null
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+      - uses: anomalyco/blood/.github/actions/setup-blood@c3b7430d145ebedb7248e0b92a86780d14c8c211 # v0.0.28
         with:
-          version: "0.0.27"
+          version: "0.0.28"
 
       - name: Fetch locked packages
         run: |
@@ -225,9 +225,9 @@ jobs:
             libxkbcommon-dev
           clang -std=c23 -E -x c /dev/null >/dev/null
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+      - uses: anomalyco/blood/.github/actions/setup-blood@c3b7430d145ebedb7248e0b92a86780d14c8c211 # v0.0.28
         with:
-          version: "0.0.27"
+          version: "0.0.28"
 
       - name: Fetch locked packages
         run: |
@@ -269,9 +269,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: anomalyco/blood/.github/actions/setup-blood@635fdfc3b31d20361847ba01d5da6d3fd8193937 # v0.0.27
+      - uses: anomalyco/blood/.github/actions/setup-blood@c3b7430d145ebedb7248e0b92a86780d14c8c211 # v0.0.28
         with:
-          version: "0.0.27"
+          version: "0.0.28"
 
       - name: Fetch locked packages
         run: |
