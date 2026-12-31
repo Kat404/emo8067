@@ -76,3 +76,23 @@ test "memory clear writes empties the log" {
     assert m.take_writes().len() == 0
     assert m.read_u8(0x0000, 0x0000) == 0x55
 }
+
+test "memory store_at logs writes and refuses spills" {
+    let m = Memory.new()
+    m.set_logging(true)
+    let sample: [u8; 2] = b"\x12\x34"
+    assert match m.store_at(0x2000, sample) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+    assert m.slice(0x2000, 2)[0] == 0x12
+    let writes = m.take_writes()
+    assert writes.len() == 2
+    m.restore(writes)
+    assert m.slice(0x2000, 2)[0] == 0x00
+    let large: [u8; 32] = b"01234567890123456789012345678901"
+    assert match m.store_at(0xFFFF0, large) {
+        .Ok(_) => false
+        .Err(at) => at == 0xFFFF0,
+    }
+}

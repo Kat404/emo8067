@@ -31,6 +31,31 @@ priv fn dos_output(cpu: Cpu) -> str {
     std.text.from_utf8_lossy(cpu.dos.output.view_of())
 }
 
+priv fn dos_touch(mut cpu: Cpu, path: str, attr: u16) {
+    dos_setstr(mut cpu, 0x1000, 0x0800, path)
+    cpu.regs.set_word(.Dx, 0x0800)
+    cpu.regs.set_word(.Cx, attr)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    let handle = cpu.regs.word(.Ax)
+    cpu.regs.set_word(.Bx, handle)
+    dos_call(mut cpu, 0x3Eu8, 0u8)
+}
+
+priv fn dos_dta_name(cpu: Cpu, segment: u16, offset: u16) -> str {
+    let bytes: Vec<u8> = []
+    let i = 0u64
+    while i < 13u64 {
+        let b = cpu.mem.read_u8(segment, offset.wrapping_add(0x1Eu16 + i.to_u16()))
+        if b == 0u8 {
+            break
+        }
+        bytes.push(b)
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
 test "dos: 09 writes a dollar-terminated string and 4c exits" {
     let cpu = dos_machine()
     dos_setstr(mut cpu, 0x1000, 0x0200, "hello world$")
@@ -43,6 +68,22 @@ test "dos: 09 writes a dollar-terminated string and 4c exits" {
     dos_call(mut cpu, 0x4Cu8, 7u8)
     assert cpu.stop_reason == StopReason.Exit(7)
     assert cpu.halted
+}
+
+test "dos: 05 prints to an attached printer device or the console output" {
+    let cpu = dos_machine()
+    cpu.regs.set_byte(.Dl, 0x41)
+    dos_call(mut cpu, 0x05u8, 0u8)
+    assert cpu.regs.byte(.Al) == 0x41
+    assert dos_output(cpu) == "A"
+
+    let cpu = dos_machine()
+    cpu.bus.add_printer()
+    cpu.regs.set_byte(.Dl, 0x42)
+    dos_call(mut cpu, 0x05u8, 0u8)
+    let printed = cpu.bus.printer_output()
+    assert printed.len() == 1 && printed[0] == 0x42
+    assert std.text.from_utf8_lossy(cpu.dos.output.view_of()).len() == 0
 }
 
 test "dos: 02 writes a character and returns it in al" {
@@ -269,4 +310,257 @@ test "dos: int 20h terminates with code zero" {
     let _ = cpu.step()
     assert cpu.stop_reason == StopReason.Exit(0)
     assert cpu.halted
+}
+
+test "dos: 48 allocates memory paragraphs" {
+    let cpu = dos_machine()
+    cpu.regs.set_word(.Bx, 0x0100)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 0x1000
+    cpu.regs.set_word(.Bx, 0x0200)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 0x1100
+    cpu.regs.set_word(.Bx, 0)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert cpu.regs.flags.get(CF)
+}
+
+test "dos: 4e and 4f find matching files in the dta" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    for name in ["c:\\work\\a.txt", "c:\\work\\b.txt"] {
+        dos_setstr(mut cpu, 0x1000, 0x0600, name)
+        cpu.regs.set_word(.Dx, 0x0600)
+        cpu.regs.set_word(.Cx, 0)
+        dos_call(mut cpu, 0x3Cu8, 0u8)
+        let h = cpu.regs.word(.Ax)
+        cpu.regs.set_word(.Bx, h)
+        dos_call(mut cpu, 0x3Eu8, 0u8)
+    }
+    assert cpu.dos.files.len() == 2
+    assert cpu.dos.files[0].path == "work/a.txt"
+    assert cpu.dos.files[1].path == "work/b.txt"
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "A.TXT"
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 5u16) == 0u8
+
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "B.TXT"
+
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+}
+
+test "dos: 4e needs a configured dta and leaves the ivt untouched" {
+    let cpu = dos_machine()
+    dos_touch(mut cpu, "c:\\a.txt", 0u16)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 9
+    assert cpu.mem.read_u16(0x0000, 0x80u16) == TERMINATE_ENTRY_OFFSET
+    assert cpu.mem.read_u16(0x0000, 0x82u16) == ENTRY_SEGMENT
+    assert cpu.mem.read_u16(0x0000, 0x84u16) == DOS_ENTRY_OFFSET
+    assert cpu.mem.read_u16(0x0000, 0x86u16) == ENTRY_SEGMENT
+
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "A.TXT"
+}
+
+test "dos: 4e applies the attribute mask and returns directories when requested" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\sub")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    dos_touch(mut cpu, "c:\\work\\normal.txt", 0u16)
+    dos_touch(mut cpu, "c:\\work\\hidden.txt", 2u16)
+
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "NORMAL.TXT"
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\h*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+
+    cpu.regs.set_word(.Cx, 2u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "HIDDEN.TXT"
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x15u16) == 2u8
+
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\s*")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0x10u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "SUB"
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x15u16) == 0x10u8
+}
+
+test "dos: find searches keep separate state per dta" {
+    let cpu = dos_machine()
+    for directory in ["c:\\one", "c:\\two"] {
+        dos_setstr(mut cpu, 0x1000, 0x0600, directory)
+        cpu.regs.set_word(.Dx, 0x0600)
+        dos_call(mut cpu, 0x39u8, 0u8)
+    }
+    for path in ["c:\\one\\a1.txt", "c:\\one\\a2.txt", "c:\\two\\b1.txt", "c:\\two\\b2.txt"] {
+        dos_touch(mut cpu, path, 0u16)
+    }
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\one\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "A1.TXT"
+
+    dos_setstr(mut cpu, 0x1000, 0x0780, "")
+    cpu.regs.set_word(.Dx, 0x0780)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\two\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0780) == "B1.TXT"
+
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "A2.TXT"
+
+    cpu.regs.set_word(.Dx, 0x0780)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0780) == "B2.TXT"
+}
+
+test "dos: find keeps the requested directory and matches extensionless under star dot star" {
+    let cpu = dos_machine()
+    for directory in ["c:\\work", "c:\\other"] {
+        dos_setstr(mut cpu, 0x1000, 0x0600, directory)
+        cpu.regs.set_word(.Dx, 0x0600)
+        dos_call(mut cpu, 0x39u8, 0u8)
+    }
+    dos_touch(mut cpu, "c:\\work\\readme", 0u16)
+    dos_touch(mut cpu, "c:\\other\\a.txt", 0u16)
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\*.*")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "README"
+    dos_call(mut cpu, 0x4Fu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\missing\\*.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 18
+}
+
+test "dos: 48 skips loaded ranges reports largest free and stops at usable RAM" {
+    let cpu = dos_machine()
+    cpu.reserve_loaded_range(0x10000u32, 4u64)
+    cpu.regs.set_word(.Bx, 1u16)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 0x1001
+
+    let cpu = dos_machine()
+    cpu.regs.set_word(.Bx, 0xFFFFu16)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 8
+    assert cpu.regs.word(.Bx) == 0x9000
+
+    let cpu = dos_machine()
+    cpu.dos.next_alloc = 0x9FFFu16
+    cpu.regs.set_word(.Bx, 2u16)
+    dos_call(mut cpu, 0x48u8, 0u8)
+    assert cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Ax) == 8
+    assert cpu.regs.word(.Bx) == 1
+}
+
+test "dos: 57 gets and sets file time and date" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\time.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0)
+    dos_call(mut cpu, 0x3Cu8, 0u8)
+    let h = cpu.regs.word(.Ax)
+    cpu.regs.set_word(.Bx, h)
+    cpu.regs.set_word(.Cx, 0x1234)
+    cpu.regs.set_word(.Dx, 0x2345)
+    dos_call(mut cpu, 0x57u8, 1u8)
+    assert !cpu.regs.flags.get(CF)
+    cpu.regs.set_word(.Cx, 0)
+    cpu.regs.set_word(.Dx, 0)
+    dos_call(mut cpu, 0x57u8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert cpu.regs.word(.Cx) == 0x1234
+    assert cpu.regs.word(.Dx) == 0x2345
+}
+
+test "dos: dta returns a full valid 8.3 filename and terminator" {
+    let cpu = dos_machine()
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work")
+    cpu.regs.set_word(.Dx, 0x0600)
+    dos_call(mut cpu, 0x39u8, 0u8)
+    dos_touch(mut cpu, "c:\\work\\filename.txt", 0u16)
+    dos_setstr(mut cpu, 0x1000, 0x0700, "")
+    cpu.regs.set_word(.Dx, 0x0700)
+    dos_call(mut cpu, 0x1Au8, 0u8)
+    dos_setstr(mut cpu, 0x1000, 0x0600, "c:\\work\\filename.txt")
+    cpu.regs.set_word(.Dx, 0x0600)
+    cpu.regs.set_word(.Cx, 0u16)
+    dos_call(mut cpu, 0x4Eu8, 0u8)
+    assert !cpu.regs.flags.get(CF)
+    assert dos_dta_name(cpu, 0x1000, 0x0700) == "FILENAME.TXT"
+    assert cpu.mem.read_u8(0x1000, 0x0700u16 + 0x1Eu16 + 12u16) == 0u8
 }

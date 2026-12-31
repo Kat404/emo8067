@@ -249,3 +249,79 @@ test "machine loader honours index registers" {
     assert cpu.regs.word(.Di) == 0x5678
     assert cpu.regs.word(.Bp) == 0x9ABC
 }
+
+test "machine loader applies mem directives before execution" {
+    let program = match emo8067.asm.program.assemble_program("#mem=1000,DEADBEEF-0100:FFFE,00FF#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    let bytes = cpu.mem.slice(0x1000, 4)
+    assert bytes[0] == 0xDE && bytes[1] == 0xAD && bytes[2] == 0xBE && bytes[3] == 0xEF
+    let tail = cpu.mem.slice(0x10FFE, 2)
+    assert tail[0] == 0x00 && tail[1] == 0xFF
+}
+
+test "machine loader attaches the device named by start directives" {
+    let program = match emo8067.asm.program.assemble_program("#start=Robot.exe#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    assert program.start == .Some("Robot.exe")
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.bus.has(9) && cpu.bus.has(10) && cpu.bus.has(11)
+
+    let led_program = match emo8067.asm.program.assemble_program("#start=LED_Display.exe#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let led_cpu = match emo8067.debug.machine.load(led_program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert led_cpu.bus.has(199)
+}
+
+test "machine loader reserves the loaded image for DOS allocation" {
+    let program = match emo8067.asm.program.assemble_program("#make_bin#\n#LOAD_SEGMENT=1000#\n#LOAD_OFFSET=0000#\norg 0\nnop\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.dos.reserved.len() == 1u64
+    assert cpu.dos.reserved[0].0 == 0x1000u32
+    assert cpu.dos.reserved[0].1 >= 0x1001u32
+}

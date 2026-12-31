@@ -243,6 +243,14 @@ pub fn step(mut cpu: Cpu) -> Result<StepInfo, ExecError> {
             mouse_service(mut cpu)
         } else if at == TERMINATE_ENTRY_OFFSET {
             terminate_program(mut cpu, 0u8)
+        } else if at == TIME_ENTRY_OFFSET
+            || at == MEMORY_SIZE_ENTRY_OFFSET
+            || at == DISK_ENTRY_OFFSET
+            || at == EQUIPMENT_ENTRY_OFFSET
+            || at == WAIT_ENTRY_OFFSET
+            || at == PRINTER_ENTRY_OFFSET
+        {
+            extra_bios_service(mut cpu, at)
         }
     }
     let opcode = fetch_u8(mut cpu)

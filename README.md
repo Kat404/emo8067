@@ -90,9 +90,19 @@ The binaries run as:
 ```sh
 emo8067-cli run program.asm --golden
 emo8067-cli disasm program.asm
+emo8067-cli build program.asm -o program.com
 emo8067-tui program.asm
 emo8067-gui program.asm
 ```
+
+`build` writes raw bytes for `.com`/`.bin`/`.boot`, the 512-byte DOS MZ
+header plus image for `.exe`, and a sibling `.binf` when the program has
+directives that ask for one; without `-o` the output path is the source path
+with `.com`, `.bin` or `.exe`. `write-boot <floppy-image> <boot-file>` installs
+a 512-byte boot sector; `--floppy N:PATH` attaches a 1.44 MiB floppy image
+(`FLOPPY_0..3` are auto-loaded from the working directory when present), and
+`--memory-map FILE` applies a custom `address - file` memory map (with
+`NO_SYS_INFO`).
 
 The generated opcode tables are checked with
 `python3 tools/gen_opcode_table.py --check`; the transcription gates are
@@ -131,8 +141,10 @@ accepts the build directives (`#make_bin#`, `#make_com#`, `#make_boot#`,
 `#make_exe#`, `#mem=…`) and emits `.binf` text; `#make_exe#` produces a
 512-byte DOS MZ header followed by the image (`Program.exe_image()`), and
 near `JMP`/rewritten conditional jumps encode 16-bit displacements modulo
-65536 across the segment. The Blood suite, the transcription gates and the
-recorded reference gate are green in CI.
+65536 across the segment. The CLI `build` command emits the selected output
+(and `.binf` when asked), and both the CLI and debugger loaders share one
+load model that applies `#MEM=` writes before execution. The Blood suite,
+the transcription gates and the recorded reference gate are green in CI.
 
 ### DOS and mouse services
 
@@ -146,7 +158,13 @@ first use, so programs that never call them keep the original reset layout.
 DOS console bytes are emitted by `run` under a `--- dos output ---` section;
 `INT 21h/4Ch` prints `EXIT  <code>` and maps code 0 to CLI exit 0 and nonzero
 to CLI exit 1. The virtual date/time is deterministic (`1980-01-01`,
-`00:00:00.00`).
+`00:00:00.00`). The BIOS also installs the reference's full vector table and
+BDA equipment/memory words and implements `INT 11h`, `12h`, `13h` (floppy
+read/write over optional images), `15h/86h`, `17h` (printer), `19h` and
+`1Ah/00h`; DOS adds `48h`, `4Eh/4Fh`, `57h` and DTA support. `#start=<device.exe>#` attaches the
+built-in traffic-light, stepper/robot, LED, thermometer, printer, VGA-state
+and simple device port models; `Cpu.raise_hardware_interrupt` delivers host
+interrupts only when IF is set.
 
 ## Licence
 

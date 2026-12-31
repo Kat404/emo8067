@@ -9,6 +9,13 @@ pub enum PortKind {
     RobotData
     RobotStatus
     Counter
+    LedDisplay
+    ThermometerTemp
+    ThermometerHeater
+    Printer
+    VgaState
+    SimpleByte
+    SimpleWord
 }
 
 /// The traffic lights: twelve lamps on word port 4.
@@ -177,6 +184,13 @@ pub struct DeviceBus {
     /// a reference-counted handle.
     pub robot: Robot
     priv counters: Map<u16, u32>
+    priv led: u16
+    priv temperature: u8
+    priv heater: u8
+    priv printer: Vec<u8>
+    priv vga_high: bool
+    priv simple_byte: u8
+    priv simple_word: u16
 }
 
 pub fn DeviceBus.new() -> DeviceBus {
@@ -186,6 +200,13 @@ pub fn DeviceBus.new() -> DeviceBus {
         stepper: StepperMotor.new()
         robot: Robot.new()
         counters: Map.new()
+        led: 0u16
+        temperature: 25u8
+        heater: 0u8
+        printer: []
+        vga_high: false
+        simple_byte: 0u8
+        simple_word: 0u16
     }
 }
 
@@ -205,6 +226,96 @@ pub fn DeviceBus.attach_robot(mut b: DeviceBus) {
     b.ports.insert(9, .RobotCommand)
     b.ports.insert(10, .RobotData)
     b.ports.insert(11, .RobotStatus)
+}
+
+pub fn DeviceBus.add_led_display(mut b: DeviceBus) {
+    b.ports.insert(199, .LedDisplay)
+}
+
+pub fn DeviceBus.add_thermometer(mut b: DeviceBus) {
+    b.ports.insert(125, .ThermometerTemp)
+    b.ports.insert(127, .ThermometerHeater)
+}
+
+pub fn DeviceBus.add_printer(mut b: DeviceBus) {
+    b.ports.insert(130, .Printer)
+}
+
+pub fn DeviceBus.add_vga_state(mut b: DeviceBus) {
+    b.ports.insert(986, .VgaState)
+}
+
+pub fn DeviceBus.add_simple_device(mut b: DeviceBus) {
+    b.ports.insert(110, .SimpleByte)
+    b.ports.insert(112, .SimpleWord)
+    b.ports.insert(113, .SimpleWord)
+}
+
+pub fn DeviceBus.led_value(b: DeviceBus) -> u16 {
+    b.led
+}
+
+pub fn DeviceBus.temperature(b: DeviceBus) -> u8 {
+    b.temperature
+}
+
+pub fn DeviceBus.heater(b: DeviceBus) -> u8 {
+    b.heater
+}
+
+pub fn DeviceBus.printer_output(b: DeviceBus) -> [u8] {
+    b.printer.view_of()
+}
+
+pub fn DeviceBus.set_temperature(mut b: DeviceBus, value: u8) {
+    b.temperature = value
+}
+
+/// The file name and stem of a `#start=<file>#` value.
+priv fn start_device_stem(raw: str) -> str {
+    let text = raw.trim()
+    let cut = 0u64
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '/' || b == '\\' || b == ':' {
+            cut = i + 1u64
+        }
+        i += 1u64
+    }
+    let lower = std.text.ascii_lower_str(text[cut..].clone())
+    if lower.len() > 4u64 && (std.text.ends_with(lower, ".exe") || std.text.ends_with(lower, ".com")) {
+        lower[0..lower.len() - 4u64].clone()
+    } else {
+        lower
+    }
+}
+
+/// Attach the device named by a `#start=<file>#` directive.
+pub fn Cpu.attach_start_device(mut cpu: Cpu, start: Option<str>) {
+    match start {
+        .Some(name) => {
+            let stem = start_device_stem(name)
+            if stem == "traffic_lights" {
+                cpu.bus.add_traffic_lights()
+            } else if stem == "stepper_motor" {
+                cpu.bus.add_stepper_motor()
+            } else if stem == "robot" {
+                cpu.bus.attach_robot()
+            } else if stem == "led_display" {
+                cpu.bus.add_led_display()
+            } else if stem == "thermometer" {
+                cpu.bus.add_thermometer()
+            } else if stem == "printer" {
+                cpu.bus.add_printer()
+            } else if stem == "vga_state" {
+                cpu.bus.add_vga_state()
+            } else if stem == "simple" || stem == "simplest" {
+                cpu.bus.add_simple_device()
+            }
+        }
+        .None => {}
+    }
 }
 
 /// A simple counter port used by the transport and core tests: read returns
@@ -236,6 +347,17 @@ pub fn DeviceBus.read(mut b: DeviceBus, port: u16) -> u8 {
         .Some(.RobotData) => b.robot.data
         .Some(.RobotStatus) => b.robot.status
         .Some(.Counter) => (b.counters.lookup(port) ?? 0).to_u8()
+        .Some(.LedDisplay) => (b.led & 0x00FF).to_u8()
+        .Some(.ThermometerTemp) => b.temperature
+        .Some(.ThermometerHeater) => b.heater
+        .Some(.Printer) => 0u8
+        .Some(.VgaState) => {
+            let value = if b.vga_high { 8u8 } else { 0u8 }
+            b.vga_high = !b.vga_high
+            value
+        }
+        .Some(.SimpleByte) => b.simple_byte
+        .Some(.SimpleWord) => (b.simple_word & 0x00FF).to_u8()
         _ => 0xFF,
     }
 }
@@ -245,6 +367,11 @@ pub fn DeviceBus.write(mut b: DeviceBus, port: u16, value: u8) {
         .Some(.StepperMotor) => b.stepper.write(value)
         .Some(.RobotCommand) => b.robot.command(value)
         .Some(.Counter) => b.counters.insert(port, value.to_u32() + 1)
+        .Some(.LedDisplay) => b.led = (b.led & 0xFF00u16) | value.to_u16()
+        .Some(.ThermometerHeater) => b.heater = value
+        .Some(.Printer) => if value != 0u8 { b.printer.push(value) }
+        .Some(.SimpleByte) => b.simple_byte = value
+        .Some(.SimpleWord) => b.simple_word = (b.simple_word & 0xFF00u16) | value.to_u16()
         _ => {}
     }
 }
@@ -252,9 +379,11 @@ pub fn DeviceBus.write(mut b: DeviceBus, port: u16, value: u8) {
 pub fn DeviceBus.read_word(mut b: DeviceBus, port: u16) -> u16 {
     match b.ports.lookup(port) {
         .Some(.TrafficLights) => b.traffic.read_word()
+        .Some(.LedDisplay) => b.led
+        .Some(.SimpleWord) => b.simple_word
         _ => {
             let low = b.read(port)
-            let high = b.read(port)
+            let high = b.read(port.wrapping_add(1u16))
             low.to_u16() | (high.to_u16() << 8u16)
         }
     }
@@ -263,9 +392,11 @@ pub fn DeviceBus.read_word(mut b: DeviceBus, port: u16) -> u16 {
 pub fn DeviceBus.write_word(mut b: DeviceBus, port: u16, value: u16) {
     match b.ports.lookup(port) {
         .Some(.TrafficLights) => b.traffic.write_word(value)
+        .Some(.LedDisplay) => b.led = value
+        .Some(.SimpleWord) => b.simple_word = value
         _ => {
             b.write(port, (value & 0x00FF).to_u8())
-            b.write(port, (value >> 8u16).to_u8())
+            b.write(port.wrapping_add(1u16), (value >> 8u16).to_u8())
         }
     }
 }

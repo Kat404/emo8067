@@ -33,6 +33,8 @@ pub struct Cpu {
     pub dos: DosState
     /// Mouse driver state (`INT 33h`).
     pub mouse: MouseState
+    /// Optional floppy images (`FLOPPY_0..3`, `INT 13h`).
+    pub floppy: FloppyState
 }
 
 /// A fresh processor: FLAGS start with interrupts enabled and bit 1 set.
@@ -49,6 +51,7 @@ pub fn Cpu.new() -> Cpu {
         call_depth: 0
         dos: DosState.new()
         mouse: MouseState.new()
+        floppy: FloppyState.new()
     }
     init(mut cpu)
     cpu
@@ -90,6 +93,38 @@ pub fn Cpu.interrupt(mut cpu: Cpu, n: u8) {
     cpu.regs.ip = offset
     cpu.stop_reason = StopReason.Interrupt(n)
     cpu.call_depth = cpu.call_depth.saturating_add(1)
+}
+
+/// The flags word an interrupt handler sees at `SS:SP + 4`.
+pub fn interrupt_frame_flags(cpu: Cpu) -> u16 {
+    let segment = cpu.regs.segment(Seg.Ss)
+    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
+    cpu.mem.read_u16(segment, at)
+}
+
+/// Replace the flags word an interrupt handler will return with.
+pub fn write_interrupt_frame_flags(mut cpu: Cpu, flags: u16) {
+    let segment = cpu.regs.segment(Seg.Ss)
+    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
+    cpu.mem.write_u16(segment, at, flags)
+}
+
+/// Set or clear CF in the interrupt return frame.
+pub fn set_interrupt_frame_carry(mut cpu: Cpu, value: bool) {
+    let flags = interrupt_frame_flags(cpu)
+    let updated = if value { flags | CF } else { flags & ~CF }
+    write_interrupt_frame_flags(mut cpu, updated)
+}
+
+/// Request a hardware interrupt from a peripheral; it is taken only when
+/// interrupts are enabled, and it wakes a halted machine.
+pub fn Cpu.raise_hardware_interrupt(mut cpu: Cpu, n: u8) -> bool {
+    if !cpu.regs.flags.get(IF) {
+        return false
+    }
+    cpu.halted = false
+    cpu.interrupt(n)
+    true
 }
 
 /// Execute exactly one instruction.

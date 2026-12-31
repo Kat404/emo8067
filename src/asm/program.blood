@@ -139,7 +139,9 @@ pub struct Program {
     pub output: Option<Output>
     pub memory: Vec<MemoryWrite>
     pub lines: Vec<SourceLine>
+    pub segments: Vec<str>
     pub entry: Option<u16>
+    pub start: Option<str>
 }
 
 pub fn Program.empty() -> Program {
@@ -151,7 +153,31 @@ pub fn Program.empty() -> Program {
         output: .None
         memory: []
         lines: []
+        segments: []
         entry: .None
+        start: .None
+    }
+}
+
+/// The output kind the reference would pick when no directive names one.
+pub fn Program.build_output(p: Program) -> Option<Output> {
+    match p.output {
+        .Some(kind) => .Some(kind)
+        .None => {
+            let has_stack = false
+            for name in p.segments {
+                if name == "stack" {
+                    has_stack = true
+                }
+            }
+            if has_stack {
+                .Some(.Exe)
+            } else if p.origin == 0x0100 {
+                .Some(.Com)
+            } else {
+                .None
+            }
+        }
     }
 }
 
@@ -332,10 +358,11 @@ struct Directives {
     initial: Vec<(Register, u16)>
     output: Option<Output>
     memory: Vec<MemoryWrite>
+    start: Option<str>
 }
 
 fn new_directives() -> Directives {
-    Directives { initial: [], output: .None, memory: [] }
+    Directives { initial: [], output: .None, memory: [], start: .None }
 }
 
 priv fn hash_body(raw: str) -> Option<str> {
@@ -581,7 +608,12 @@ pub fn directives_of(lines: Vec<(u64, str)>) -> Result<Directives, Error> {
         } else if (name == "fasm" || name == "masm") && value is .None {
         } else if name == "start" && value is .Some(_) {
             match value {
-                .Some(v) => if v.is_empty() { return .Err(unknown) },
+                .Some(v) => {
+                    if v.is_empty() {
+                        return .Err(unknown)
+                    }
+                    out.start = .Some(v.trim().clone())
+                }
                 .None => {}
             }
         } else if name == "mem" && value is .Some(_) {
@@ -744,6 +776,137 @@ priv fn copy_line(l: emo8067.asm.line.Line) -> emo8067.asm.line.Line {
     }
 }
 
+/// Apply `.RADIX` directives by rewriting bare digit tokens to explicit hex
+/// literals in the rest of the expanded source.
+priv fn radix_lines(lines: Vec<(u64, str)>) -> Result<Vec<(u64, str)>, Error> {
+    let out: Vec<(u64, str)> = []
+    let radix = 10u8
+    for pair in lines {
+        let number = pair.0
+        let raw = pair.1.clone()
+        let trimmed = raw.trim()
+        let lower = std.text.ascii_lower_str(trimmed)
+        if lower.starts_with(".radix") {
+            let operand = trimmed[6..]
+            let code = (operand.split_once(";") ?? std.text.Pair { before: operand.clone(), after: "" }).before
+            let rest = code.trim()
+            let parsed = try {
+                std.num.parse_u64(rest)?
+            } catch {
+                _ => {
+                    return .Err(Error.AtLine {
+                        line: number
+                        error: Error.Directive { message: "bad .RADIX value: ${rest}" }
+                    })
+                }
+            }
+            if parsed != 2u64 && parsed != 8u64 && parsed != 10u64 && parsed != 16u64 {
+                return .Err(Error.AtLine {
+                    line: number
+                    error: Error.Directive { message: "bad .RADIX value: ${rest}" }
+                })
+            }
+            radix = parsed.to_u8()
+            continue
+        }
+        if trimmed.starts_with("#") {
+            out.push((number, raw.clone()))
+            continue
+        }
+        out.push((number, radix_line(raw, radix)))
+    }
+    .Ok(out)
+}
+
+priv fn radix_line(line: str, radix: u8) -> str {
+    if radix == 10u8 {
+        return line.clone()
+    }
+    let out = ""
+    let i = 0u64
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == ';' {
+            out.push(line[i..].clone())
+            break
+        }
+        if b == '\'' || b == '"' {
+            let quote = b
+            out.push(line[i..i + 1u64].clone())
+            i += 1u64
+            while i < line.len() {
+                let c = line.byte(i)
+                out.push(line[i..i + 1u64].clone())
+                i += 1u64
+                if c == quote {
+                    break
+                }
+            }
+            continue
+        }
+        if b >= '0' && b <= '9' {
+            let start = i
+            while i < line.len() {
+                let c = line.byte(i)
+                if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
+                {
+                    i += 1u64
+                } else {
+                    break
+                }
+            }
+            let token = line[start..i].clone()
+            let digits_only = {
+                let ok = true
+                let k = 0u64
+                while k < token.len() {
+                    let c = token.byte(k)
+                    if !((c >= '0' && c <= '9') || c == '_') {
+                        ok = false
+                    }
+                    k += 1u64
+                }
+                ok
+            }
+            if digits_only {
+                let clean = std.text.replace(token, "_", "")
+                let parsed: Option<u64> = try {
+                    .Some(std.num.parse_u64_radix(clean, radix)?)
+                } catch {
+                    std.Malformed { .. } => .None
+                    std.Overflow {} => .None
+                }
+                match parsed {
+                    .Some(value) => out.push("0x${std.text.fmt_hex_u64_upper(value, 1)}"),
+                    .None => out.push(token),
+                }
+            } else {
+                out.push(token)
+            }
+            continue
+        }
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$' {
+            let start = i
+            while i < line.len() {
+                let c = line.byte(i)
+                if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
+                {
+                    i += 1u64
+                } else {
+                    break
+                }
+            }
+            out.push(line[start..i].clone())
+            continue
+        }
+        out.push(line[i..i + 1u64].clone())
+        i += 1u64
+    }
+    out
+}
+
 /// Assemble a program.
 pub fn assemble_program(source: str) -> Result<Program, Error> {
     let macros = emo8067.asm.macros.read(source)
@@ -755,7 +918,8 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
             source_lines.push((pair.0, pair.1.clone()))
         }
     }
-    let source_lines = expand_macros(source_lines, macros)?
+    let expanded = expand_macros(source_lines, macros)?
+    let source_lines = radix_lines(expanded)?
     let directives = directives_of(source_lines)?
     let labelled: Vec<(u64, str, str)> = []
     for pair in source_lines {
@@ -809,6 +973,7 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
     let initial_writes = directives.initial
     let output_kind = directives.output
     let memory_writes = directives.memory
+    let start_device = directives.start
     let entry: Option<u16> = match entry_name {
         .Some(name) => {
             let found: Option<u16> = .None
@@ -830,7 +995,9 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
         output: output_kind
         memory: memory_writes
         lines: []
+        segments: segments.clone()
         entry: entry
+        start: start_device
     }
     let address = origin
     for source_line in lines {

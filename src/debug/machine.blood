@@ -55,63 +55,163 @@ impl emo8067.debug.expr.Context for emo8067.core.Cpu {
     }
 }
 
-priv fn declared(program: emo8067.asm.program.Program, register: emo8067.asm.program.Register) -> Option<u16> {
-    let i = program.initial.len()
+priv fn declared(
+    initial: Vec<(emo8067.asm.program.Register, u16)>,
+    register: emo8067.asm.program.Register,
+) -> Option<u16> {
+    let i = initial.len()
     while i > 0 {
         i -= 1u64
-        if program.initial[i].0 == register {
-            return .Some(program.initial[i].1)
+        if initial[i].0 == register {
+            return .Some(initial[i].1)
         }
     }
     .None
 }
 
+/// The image and initial state a loader receives.
+pub struct LoadInput {
+    pub bytes: Vec<u8>
+    /// `None` means a raw file (the CLI's 0100:0000 default); an `.asm`
+    /// program always names its origin, even when it is zero.
+    pub origin: Option<u16>
+    pub initial: Vec<(emo8067.asm.program.Register, u16)>
+    pub memory: Vec<emo8067.asm.program.MemoryWrite>
+    pub start: Option<str>
+}
+
+/// Command-line overrides of the load model.
+@derive(Copy)
+pub struct LoadOptions {
+    pub load_phys: Option<u32>
+    pub load_segment: Option<u16>
+    pub org: Option<(u16, u16)>
+    pub ss: Option<u16>
+    pub sp: Option<u16>
+    pub ds: Option<u16>
+    pub es: Option<u16>
+}
+
+pub fn LoadOptions.none() -> LoadOptions {
+    LoadOptions {
+        load_phys: .None
+        load_segment: .None
+        org: .None
+        ss: .None
+        sp: .None
+        ds: .None
+        es: .None
+    }
+}
+
+pub fn LoadInput.from_program(program: emo8067.asm.program.Program) -> LoadInput {
+    LoadInput {
+        bytes: program.bytes.clone()
+        origin: .Some(program.origin)
+        initial: program.initial.clone()
+        memory: program.memory.clone()
+        start: program.start.clone()
+    }
+}
+
 /// Load a program into a machine, the way the reference's own model does.
 pub fn load(program: emo8067.asm.program.Program) -> Result<emo8067.core.Cpu, str> {
-    let load_segment = match declared(program, .LoadSegment) {
+    load_input(LoadInput.from_program(program), LoadOptions.none())
+}
+
+/// Load one image with the shared defaults and the caller's overrides.
+pub fn load_input(input: LoadInput, options: LoadOptions) -> Result<emo8067.core.Cpu, str> {
+    let (default_segment, default_offset): (u16, u16) = match input.origin {
+        .Some(origin) => (0x0000u16, origin)
+        .None => (0x0100u16, 0x0000u16)
+    }
+    let load_segment = match options.load_segment {
         .Some(v) => v
-        .None => match declared(program, .Cs) {
+        .None => match declared(input.initial, .LoadSegment) {
             .Some(v) => v
-            .None => 0x0000
+            .None => match declared(input.initial, .Cs) {
+                .Some(v) => v
+                .None => default_segment
+            }
         }
     }
-    let load_offset = match declared(program, .LoadOffset) {
+    let load_offset = match declared(input.initial, .LoadOffset) {
         .Some(v) => v
-        .None => match declared(program, .Ip) {
+        .None => match declared(input.initial, .Ip) {
             .Some(v) => v
-            .None => program.origin
+            .None => default_offset
         }
     }
-    let cs = match declared(program, .Cs) {
+    let load_phys = match options.load_phys {
         .Some(v) => v
-        .None => load_segment
+        .None => load_segment.to_u32() * 16u32 + load_offset.to_u32()
     }
-    let ip = match declared(program, .Ip) {
-        .Some(v) => v
-        .None => load_offset
+    let (cs, ip) = match options.org {
+        .Some((seg, off)) => (seg, off)
+        .None => {
+            let cs_value = match declared(input.initial, .Cs) {
+                .Some(v) => v
+                .None => load_segment
+            }
+            let ip_value = match declared(input.initial, .Ip) {
+                .Some(v) => v
+                .None => load_offset
+            }
+            (cs_value, ip_value)
+        }
     }
-    let ss = match declared(program, .Ss) {
+    let ss = match options.ss {
         .Some(v) => v
-        .None => load_segment
+        .None => match declared(input.initial, .Ss) {
+            .Some(v) => v
+            .None => load_segment
+        }
     }
-    let sp = match declared(program, .Sp) {
+    let sp = match options.sp {
         .Some(v) => v
-        .None => 0xFFFE
+        .None => match declared(input.initial, .Sp) {
+            .Some(v) => v
+            .None => 0xFFFE
+        }
     }
-    let ds = match declared(program, .Ds) {
+    let ds = match options.ds {
         .Some(v) => v
-        .None => load_segment
+        .None => match declared(input.initial, .Ds) {
+            .Some(v) => v
+            .None => load_segment
+        }
     }
-    let es = match declared(program, .Es) {
+    let es = match options.es {
         .Some(v) => v
-        .None => ds
+        .None => match declared(input.initial, .Es) {
+            .Some(v) => v
+            .None => ds
+        }
     }
 
     let cpu = emo8067.core.Cpu.new()
-    let physical = load_segment.to_u32() * 16u32 + load_offset.to_u32()
-    match cpu.mem.load_at(physical, program.bytes.view_of()) {
+    cpu.attach_start_device(input.start)
+    match cpu.mem.load_at(load_phys, input.bytes.view_of()) {
         .Ok(_) => {}
-        .Err(offset) => return .Err("the image does not fit: 0x${std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(offset.to_u64(), 1))}")
+        .Err(_) => {
+            let hex_load = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(load_phys.to_u64(), 1))
+            return .Err("image does not fit: 0x${hex_load} + ${input.bytes.len()} bytes spills past 1 MiB")
+        }
+    }
+    cpu.reserve_loaded_range(load_phys, input.bytes.len())
+    let w: u64 = 0
+    while w < input.memory.len() {
+        let write = input.memory[w]
+        let physical = write.target.physical()
+        match cpu.mem.load_at(physical, write.bytes.view_of()) {
+            .Ok(_) => {}
+            .Err(_) => {
+                let hex_at = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(physical.to_u64(), 1))
+                return .Err("memory write does not fit: 0x${hex_at} + ${write.bytes.len()} bytes spills past 1 MiB")
+            }
+        }
+        cpu.reserve_loaded_range(physical, write.bytes.len())
+        w += 1u64
     }
     cpu.regs.set_segment(.Cs, cs)
     cpu.regs.ip = ip
@@ -121,9 +221,9 @@ pub fn load(program: emo8067.asm.program.Program) -> Result<emo8067.core.Cpu, st
     cpu.regs.set_word(.Sp, sp)
 
     let i: u64 = 0
-    while i < program.initial.len() {
-        let reg = program.initial[i].0
-        let val = program.initial[i].1
+    while i < input.initial.len() {
+        let reg = input.initial[i].0
+        let val = input.initial[i].1
         let byte = (val & 0x00FF).to_u8()
         match reg {
             .Al => cpu.regs.set_byte(.Al, byte)

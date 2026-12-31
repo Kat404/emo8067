@@ -119,11 +119,28 @@ pub fn parse(text: str) -> Result<i64, Error> {
         return .Ok(parsed)
     }
 
-    // Negative decimal.
+    // Decimal suffix.
+    if body.ends_with("d") || body.ends_with("D") {
+        let digits = body[..body.len() - 1]
+        let parsed = try {
+            std.num.parse_i64(digits)?
+        } catch {
+            _ => return .Err(bad)
+        }
+        return .Ok(parsed)
+    }
+
+    // Negative decimal, or a negative hexadecimal magnitude rewritten by radix.
     if body.starts_with("-") {
         let rest = body[1..]
         let parsed = try {
-            std.num.parse_i64(rest)?
+            if rest.starts_with("0x") || rest.starts_with("0X") {
+                std.num.parse_i64_radix(rest[2..], 16u8)?
+            } else if rest.ends_with("h") || rest.ends_with("H") {
+                std.num.parse_i64_radix(rest[..rest.len() - 1u64], 16u8)?
+            } else {
+                std.num.parse_i64(rest)?
+            }
         } catch {
             _ => return .Err(bad)
         }

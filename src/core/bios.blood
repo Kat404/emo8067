@@ -383,6 +383,26 @@ priv const KEYBOARD_VECTOR: u8 = 0x16
 /// code: the return that ends the handler.
 pub const ENTRY_BYTE: u8 = 0xCF
 
+/// The default stub every non-special vector points at in the reference ROM.
+pub const DEFAULT_STUB_OFFSET: u16 = 0x0100
+
+/// The BIOS data words the reference loads from `INT_VECT`.
+pub const EQUIPMENT_OFFSET: u16 = 0x0010
+pub const MEMORY_SIZE_OFFSET: u16 = 0x0013
+pub const EQUIPMENT_DEFAULT: u16 = 0x0023
+pub const MEMORY_SIZE_KB: u16 = 0x0280
+
+/// The extra BIOS entry offsets from the reference's memory map.
+pub const TIME_ENTRY_OFFSET: u16 = 0x0160
+pub const DIVIDE_ENTRY_OFFSET: u16 = 0x0170
+pub const INTO_ENTRY_OFFSET: u16 = 0x0180
+pub const MEMORY_SIZE_ENTRY_OFFSET: u16 = 0x01A0
+pub const DISK_ENTRY_OFFSET: u16 = 0x01B0
+pub const EQUIPMENT_ENTRY_OFFSET: u16 = 0x01D0
+pub const WAIT_ENTRY_OFFSET: u16 = 0x01E0
+pub const PRINTER_ENTRY_OFFSET: u16 = 0x0400
+pub const DISK_PARAMS_ENTRY_OFFSET: u16 = 0xAFC7
+
 /// The columns the machine starts in: the equipment list's "80x25 CGA color
 /// (emulator default)".
 pub const DEFAULT_COLUMNS: u16 = 80
@@ -853,28 +873,57 @@ pub fn init(mut cpu: Cpu) {
     cpu.set_data_byte(MODE_OFFSET, MODE_TEXT_80)
     cpu.set_data_byte(SHAPE, DEFAULT_CURSOR_START)
     cpu.set_data_byte(SHAPE + 1u16, DEFAULT_CURSOR_BOTTOM)
+    cpu.set_data_word(EQUIPMENT_OFFSET, EQUIPMENT_DEFAULT)
+    cpu.set_data_word(MEMORY_SIZE_OFFSET, MEMORY_SIZE_KB)
     for page in 0..PAGES {
         cpu.set_cursor(page, 0, 0)
     }
-    // The machine installs the video BIOS's vector, so that the `INT` is
-    // the chip's `INT` and the service runs where the ROM is.
-    let at = VECTOR.to_u16() * 4u16
-    cpu.mem.write_u16(0x0000, at, ENTRY_OFFSET)
-    cpu.mem.write_u16(0x0000, at + 2u16, ENTRY_SEGMENT)
-    // And the ROM's own byte at the entry.
+    // The reference's interrupt vector table: every vector defaults to the
+    // F400:0100 stub, and the special entries point to their ROM entries.
+    let n = 0u16
+    while n < 256u16 {
+        write_vector(mut cpu, n, ENTRY_SEGMENT, DEFAULT_STUB_OFFSET)
+        n += 1u16
+    }
+    write_vector(mut cpu, 0x00, ENTRY_SEGMENT, DIVIDE_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x04, ENTRY_SEGMENT, INTO_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x10, ENTRY_SEGMENT, ENTRY_OFFSET)
+    write_vector(mut cpu, 0x11, ENTRY_SEGMENT, EQUIPMENT_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x12, ENTRY_SEGMENT, MEMORY_SIZE_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x13, ENTRY_SEGMENT, DISK_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x15, ENTRY_SEGMENT, WAIT_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x16, ENTRY_SEGMENT, KEYBOARD_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x17, ENTRY_SEGMENT, PRINTER_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x19, 0xFFFFu16, 0x0000u16)
+    write_vector(mut cpu, 0x1A, ENTRY_SEGMENT, TIME_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x1E, ENTRY_SEGMENT, DISK_PARAMS_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x20, ENTRY_SEGMENT, TERMINATE_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x21, ENTRY_SEGMENT, DOS_ENTRY_OFFSET)
+    write_vector(mut cpu, 0x33, ENTRY_SEGMENT, MOUSE_ENTRY_OFFSET)
+    // Native hooks return through the byte at their entry.
     cpu.mem.write_u8(ENTRY_SEGMENT, ENTRY_OFFSET, ENTRY_BYTE)
-    // The keyboard's entry is the mirror of the video's, and the machine
-    // installs its vector the same way.
-    let keyboard_at = KEYBOARD_VECTOR.to_u16() * 4u16
-    cpu.mem.write_u16(0x0000, keyboard_at, KEYBOARD_ENTRY_OFFSET)
-    cpu.mem.write_u16(0x0000, keyboard_at + 2u16, ENTRY_SEGMENT)
     cpu.mem.write_u8(ENTRY_SEGMENT, KEYBOARD_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, DOS_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, TERMINATE_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, MOUSE_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, TIME_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, MEMORY_SIZE_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, DISK_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, EQUIPMENT_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, WAIT_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, PRINTER_ENTRY_OFFSET, ENTRY_BYTE)
     // And the keyboard buffer: empty, and the layout this project chose.
     // The head and the tail hold absolute offsets, so they point at the
     // ring's first entry, and the size word holds the ring's size.
     cpu.set_data_word(KEYBOARD_HEAD, KEYBOARD_BUFFER)
     cpu.set_data_word(KEYBOARD_TAIL, KEYBOARD_BUFFER)
     cpu.set_data_word(KEYBOARD_SIZE, KEYBOARD_RING)
+}
+
+priv fn write_vector(mut cpu: Cpu, n: u16, segment: u16, offset: u16) {
+    let at = n * 4u16
+    cpu.mem.write_u16(0x0000, at, offset)
+    cpu.mem.write_u16(0x0000, at + 2u16, segment)
 }
 
 /// The offset of a cell in the video memory.

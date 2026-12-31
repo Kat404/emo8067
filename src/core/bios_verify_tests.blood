@@ -54,12 +54,12 @@ test "bios verifier: s1 a machine whose vector table points elsewhere runs what 
     assert bios_test_character(c, 0u16, 0u16) == 0
 }
 
-test "bios verifier: s1 every other vector is untouched" {
+test "bios verifier: s1 other vectors use the default stub" {
     let c = bios_test_machine([0xCD, 0x22])
     let _ = bios_test_step(mut c)
     assert c.stop_reason == StopReason.Interrupt(0x22)
-    assert c.regs.segment(.Cs) == 0x0000
-    assert c.regs.ip == 0x0000
+    assert c.regs.segment(.Cs) == ENTRY_SEGMENT
+    assert c.regs.ip == DEFAULT_STUB_OFFSET
 
     let c = bios_test_machine([
         0xB8, 0x0C, 0x00,

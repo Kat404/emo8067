@@ -1,0 +1,109 @@
+namespace emo8067.core
+
+/// The reference's floppy geometry: 80 cylinders, 2 heads, 18 sectors of
+/// 512 bytes, and four drive slots (`FLOPPY_0..3`).
+pub const FLOPPY_SECTOR_BYTES: u64 = 512
+pub const FLOPPY_SECTORS_PER_TRACK: u16 = 18
+pub const FLOPPY_HEADS: u16 = 2
+pub const FLOPPY_CYLINDERS: u16 = 80
+pub const FLOPPY_SIZE: u64 = 1_474_560
+
+/// The four optional floppy images; an empty vector means no disk.
+pub struct FloppyState {
+    priv disks: Vec<Vec<u8>>
+    priv dirty: Vec<bool>
+}
+
+pub fn FloppyState.new() -> FloppyState {
+    let disks: Vec<Vec<u8>> = []
+    let dirty: Vec<bool> = []
+    let i = 0u64
+    while i < 4u64 {
+        disks.push([])
+        dirty.push(false)
+        i += 1u64
+    }
+    FloppyState { disks: disks, dirty: dirty }
+}
+
+pub fn Cpu.attach_floppy(mut cpu: Cpu, drive: u8, image: Vec<u8>) {
+    if drive < 4u8 {
+        cpu.floppy.disks[drive.to_u64()] = image.clone()
+        cpu.floppy.dirty[drive.to_u64()] = false
+    }
+}
+
+pub fn Cpu.floppy_dirty(cpu: Cpu, drive: u8) -> bool {
+    if drive >= 4u8 {
+        return false
+    }
+    cpu.floppy.dirty[drive.to_u64()]
+}
+
+pub fn Cpu.floppy_present(cpu: Cpu, drive: u8) -> bool {
+    if drive >= 4u8 {
+        return false
+    }
+    cpu.floppy.disks[drive.to_u64()].len() > 0
+}
+
+pub fn Cpu.floppy_image(cpu: Cpu, drive: u8) -> Option<Vec<u8>> {
+    if drive >= 4u8 {
+        return .None
+    }
+    let image = cpu.floppy.disks[drive.to_u64()]
+    if image.len() == 0 {
+        return .None
+    }
+    .Some(image.clone())
+}
+
+pub fn Cpu.floppy_sector_count(cpu: Cpu, drive: u8) -> u64 {
+    if drive >= 4u8 {
+        return 0
+    }
+    cpu.floppy.disks[drive.to_u64()].len() / FLOPPY_SECTOR_BYTES
+}
+
+pub fn Cpu.read_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32) -> bool {
+    if drive >= 4u8 {
+        return false
+    }
+    if physical.to_u64() + FLOPPY_SECTOR_BYTES > ADDR_SPACE {
+        return false
+    }
+    let image = cpu.floppy.disks[drive.to_u64()]
+    let start = lba * FLOPPY_SECTOR_BYTES
+    if start + FLOPPY_SECTOR_BYTES > image.len() {
+        return false
+    }
+    let bytes: Vec<u8> = []
+    let i = 0u64
+    while i < FLOPPY_SECTOR_BYTES {
+        bytes.push(image[start + i])
+        i += 1u64
+    }
+    cpu.mem.store_at(physical, bytes.view_of()).is_ok()
+}
+
+pub fn Cpu.write_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32) -> bool {
+    if drive >= 4u8 {
+        return false
+    }
+    if physical.to_u64() + FLOPPY_SECTOR_BYTES > ADDR_SPACE {
+        return false
+    }
+    let image_len = cpu.floppy.disks[drive.to_u64()].len()
+    let start = lba * FLOPPY_SECTOR_BYTES
+    if start + FLOPPY_SECTOR_BYTES > image_len {
+        return false
+    }
+    let bytes = cpu.mem.slice(physical, FLOPPY_SECTOR_BYTES)
+    let i = 0u64
+    while i < FLOPPY_SECTOR_BYTES {
+        cpu.floppy.disks[drive.to_u64()][start + i] = bytes[i]
+        i += 1u64
+    }
+    cpu.floppy.dirty[drive.to_u64()] = true
+    true
+}

@@ -92,6 +92,175 @@ test "cli: help text names the exit codes and the device socket" {
             assert std.text.contains(out, "EXIT CODES:")
             assert std.text.contains(out, "2  the command line is wrong")
             assert std.text.contains(out, "--device-socket")
+            assert std.text.contains(out, "emo8067 build")
+        }
+    }
+}
+
+test "cli: run applies mem directives" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-mem")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "mem.asm")
+            std.sys.write_text(src, "#mem=1000,DEADBEEF#\norg 100h\nhlt\n")?
+            let args: [str; 6] = ["run", src, "--dump", "1000:4", "--max", "10"]
+            assert dispatch(args[0..6]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "DE AD BE EF")
+        }
+    }
+}
+
+test "cli: memory map loads files and can suppress the system area" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-map")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let data = std.path.join(dir.path(), "data.bin")
+        std.sys.write_text(data, "Z")?
+        let map = std.path.join(dir.path(), "custom_memory_map.inf")
+        std.sys.write_text(map, "NO_SYS_INFO\n1000 - data.bin\n")?
+        let src = std.path.join(dir.path(), "main.asm")
+        std.sys.write_text(src, "org 100h\nhlt\n")?
+        provide { std.sys.Stdio.Capture } {
+            let args: [str; 8] = ["run", src.clone(), "--memory-map", map.clone(), "--dump", "1000:2", "--max", "3"]
+            assert dispatch(args[0..8]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "5A 00")
+        }
+        provide { std.sys.Stdio.Capture } {
+            let sys_args: [str; 8] = ["run", src, "--memory-map", map, "--dump", "0410:2", "--max", "3"]
+            assert dispatch(sys_args[0..8]) == .Ok(0u8)
+            let sys_out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(sys_out, "00000000  00 00")
+        }
+    }
+}
+
+test "cli: floppy option serves INT 13h sector reads" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-floppy")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let image = Vec.filled<u8>(emo8067.core.FLOPPY_SIZE, 0u8)
+        image[0] = 0xDE
+        image[1] = 0xAD
+        image[2] = 0xBE
+        image[3] = 0xEF
+        let floppy = std.path.join(dir.path(), "floppy.img")
+        std.sys.Fs.write(floppy, image)?
+        let src = std.path.join(dir.path(), "disk.asm")
+        std.sys.write_text(
+            src,
+            "org 100h\nmov ax, 0\nmov es, ax\nmov ax, 0201h\nmov cx, 1\nmov dx, 0\nmov bx, 0500h\nint 13h\nhlt\n",
+        )?
+        provide { std.sys.Stdio.Capture } {
+            let args: [str; 8] = [
+                "run", src, "--floppy", "0:${floppy}", "--dump", "0500:4", "--max", "50",
+            ]
+            assert dispatch(args[0..8]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "DE AD BE EF")
+        }
+    }
+}
+
+test "cli: write-boot installs a sector into a floppy image" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-boot")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let floppy = std.path.join(dir.path(), "floppy.img")
+        let image = Vec.filled<u8>(512u64, 0u8)
+        std.sys.Fs.write(floppy, image)?
+        let boot = std.path.join(dir.path(), "boot.bin")
+        std.sys.write_text(boot, "AB")?
+        let args: [str; 3] = ["write-boot", floppy.clone(), boot]
+        assert dispatch(args[0..3]) == .Ok(0u8)
+        let wrote = std.sys.Fs.read(floppy)?
+        assert wrote.len() == 512
+        assert wrote[0] == 0x41 && wrote[1] == 0x42 && wrote[2] == 0x00
+    }
+}
+
+test "cli: build writes com bin exe and binf artifacts" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-build")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+
+            let com_src = std.path.join(dir.path(), "hello.asm")
+            std.sys.write_text(com_src, "org 100h\nmov ax, 1234h\nhlt\n")?
+            let com_args: [str; 2] = ["build", com_src]
+            assert dispatch(com_args[0..2]) == .Ok(0u8)
+            let com = std.sys.Fs.read(std.path.join(dir.path(), "hello.com"))?
+            assert com.len() == 4
+            assert com[0] == 0xB8 && com[1] == 0x34 && com[2] == 0x12 && com[3] == 0xF4
+
+            let bin_src = std.path.join(dir.path(), "bin.asm")
+            std.sys.write_text(
+                bin_src,
+                "#make_bin#\n#load_segment=1234#\n#mem=1000,DEADBEEF#\norg 100h\nhlt\n",
+            )?
+            let bin_path = std.path.join(dir.path(), "custom.bin")
+            let bin_args: [str; 4] = ["build", bin_src, "-o", bin_path.clone()]
+            assert dispatch(bin_args[0..4]) == .Ok(0u8)
+            let image = std.sys.Fs.read(bin_path)?
+            assert image.len() == 1 && image[0] == 0xF4
+            let binf = std.sys.Fs.read_text(std.path.join(dir.path(), "custom.binf"))?
+            assert std.text.contains(binf, "1234")
+            assert std.text.contains(binf, "MEM=1000,DEADBEEF")
+
+            let exe_src = std.path.join(dir.path(), "program.asm")
+            std.sys.write_text(exe_src, "#make_exe#\norg 0\nnop\nstart:\nnop\nend start\n")?
+            let exe_path = std.path.join(dir.path(), "program.exe")
+            let exe_args: [str; 4] = ["build", exe_src, "-o", exe_path.clone()]
+            assert dispatch(exe_args[0..4]) == .Ok(0u8)
+            let exe = std.sys.Fs.read(exe_path)?
+            assert exe.len() == 514
+            assert exe[0] == 0x4D && exe[1] == 0x5A
+            assert exe[20] == 0x01 && exe[21] == 0x00
+
+            let auto_src = std.path.join(dir.path(), "auto.asm")
+            std.sys.write_text(auto_src, "stack segment\ndb 2 dup(0)\nends\ncode segment\nnop\nends\nend\n")?
+            let auto_args: [str; 2] = ["build", auto_src]
+            assert dispatch(auto_args[0..2]) == .Ok(0u8)
+            let auto_exe = std.sys.Fs.read(std.path.join(dir.path(), "auto.exe"))?
+            assert auto_exe.len() == 515
+            assert auto_exe[0] == 0x4D && auto_exe[1] == 0x5A
+
+            let unknown_src = std.path.join(dir.path(), "unknown.asm")
+            std.sys.write_text(unknown_src, "nop\n")?
+            let unknown_args: [str; 2] = ["build", unknown_src]
+            assert dispatch(unknown_args[0..2]).is_err()
         }
     }
 }
@@ -217,5 +386,79 @@ test "cli: mouse init reports found and exits" {
             let out = std.sys.Stdio.Capture.stdout_text()?
             assert std.text.contains(out, "mouse found")
         }
+    }
+}
+
+test "cli: duplicate floppy drive is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-dupe-floppy")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let a = std.path.join(dir.path(), "a.img")
+        let b = std.path.join(dir.path(), "b.img")
+        let image = Vec.filled<u8>(emo8067.core.FLOPPY_SIZE, 0u8)
+        std.sys.Fs.write(a, image)?
+        std.sys.Fs.write(b, image)?
+        let src = std.path.join(dir.path(), "disk.asm")
+        std.sys.write_text(src, "org 100h\nhlt\n")?
+        let args: [str; 6] = [
+            "run", src, "--floppy", "0:${a}", "--floppy", "0:${b}",
+        ]
+        match dispatch(args[0..6]) {
+            .Err(message) => assert std.text.contains(message, "more than once")
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "cli: an installed int 19 handler runs instead of stopping" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-int19")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "reboot.asm")
+            let source = "org 100h\nmov ax, 2519h\nmov dx, offset handler\nint 21h\nint 19h\nhlt\nhandler:\nmov ah, 09h\nmov dx, offset msg\nint 21h\nmov ax, 4C00h\nint 21h\nmsg db \"handled$\"\n"
+            std.sys.write_text(src, source)?
+            let args: [str; 4] = ["run", src, "--max", "100"]
+            assert dispatch(args[0..4]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "handled")
+            assert !std.text.contains(out, "STOP  took INT 0x19")
+        }
+    }
+}
+
+test "cli: build refuses an output path that equals its binf sidecar" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-cli-collide")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let src = std.path.join(dir.path(), "bin.asm")
+        std.sys.write_text(src, "#make_bin#\n#load_segment=1234#\norg 100h\nhlt\n")?
+        let output = std.path.join(dir.path(), "out.binf")
+        std.sys.write_text(output, "original")?
+        let args: [str; 4] = ["build", src, "-o", output.clone()]
+        match dispatch(args[0..4]) {
+            .Err(message) => assert std.text.contains(message, "collides")
+            .Ok(_) => assert false
+        }
+        let kept = std.sys.Fs.read_text(output)?
+        assert kept == "original"
     }
 }

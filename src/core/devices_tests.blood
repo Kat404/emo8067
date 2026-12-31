@@ -98,3 +98,63 @@ test "port space is the flat 64k view" {
     assert space[0x60] == 0x5A
     assert space[0x61] == 0xFF
 }
+
+test "led thermometer printer vga and simple devices expose their ports" {
+    let bus = DeviceBus.new()
+    bus.add_led_display()
+    bus.write_word(199, 0x1234)
+    assert bus.read_word(199) == 0x1234
+    assert bus.led_value() == 0x1234
+
+    bus.add_thermometer()
+    assert bus.read(125) == 25
+    bus.write(127, 1)
+    assert bus.read(127) == 1
+    assert bus.heater() == 1
+    bus.set_temperature(40)
+    assert bus.read(125) == 40
+
+    bus.add_printer()
+    bus.write(130, 72u8)
+    bus.write(130, 105u8)
+    assert bus.read(130) == 0
+    let printed = bus.printer_output()
+    assert printed.len() == 2 && printed[0] == 72u8 && printed[1] == 105u8
+
+    bus.add_vga_state()
+    assert bus.read(986) == 0
+    assert bus.read(986) == 8
+    assert bus.read(986) == 0
+
+    bus.add_simple_device()
+    bus.write(110, 0x5A)
+    bus.write_word(112, 0xBEEF)
+    assert bus.read(110) == 0x5A
+    assert bus.read_word(112) == 0xBEEF
+}
+
+test "hardware interrupts obey IF and wake a halted machine" {
+    let cpu = Cpu.new()
+    cpu.regs.flags.set(IF, false)
+    assert !cpu.raise_hardware_interrupt(0x20)
+    cpu.regs.flags.set(IF, true)
+    cpu.halted = true
+    assert cpu.raise_hardware_interrupt(0x20)
+    assert !cpu.halted
+    assert cpu.stop_reason == .Interrupt(0x20)
+    assert !cpu.regs.flags.get(IF)
+}
+
+test "start device names ignore directory text and match the file stem" {
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("C:\\compiled\\Thermometer.exe"))
+    assert cpu.bus.has(125) && !cpu.bus.has(199)
+
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("known\\led_display.exe"))
+    assert cpu.bus.has(199) && !cpu.bus.has(125)
+
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("dir-thermometer\\Robot.exe"))
+    assert cpu.bus.has(9) && !cpu.bus.has(125)
+}

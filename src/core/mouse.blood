@@ -1,7 +1,7 @@
 namespace emo8067.core
 
-/// The ROM entry for the mouse driver, installed lazily at `INT 33h`.
-pub const MOUSE_ENTRY_OFFSET: u16 = 0x0240
+/// The ROM entry for the mouse driver, as the reference's ROM map gives it.
+pub const MOUSE_ENTRY_OFFSET: u16 = 0x0300
 
 /// What the mouse driver reports through `INT 33h`.
 @derive(Copy, Eq, Show)
