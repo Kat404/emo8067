@@ -92,6 +92,88 @@ test "cli: help text names the exit codes and the device socket" {
             assert std.text.contains(out, "EXIT CODES:")
             assert std.text.contains(out, "2  the command line is wrong")
             assert std.text.contains(out, "--device-socket")
+            assert std.text.contains(out, "emo8067 build")
+        }
+    }
+}
+
+test "cli: run applies mem directives" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-mem")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "mem.asm")
+            std.sys.write_text(src, "#mem=1000,DEADBEEF#\norg 100h\nhlt\n")?
+            let args: [str; 6] = ["run", src, "--dump", "1000:4", "--max", "10"]
+            assert dispatch(args[0..6]) == .Ok(0u8)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert std.text.contains(out, "DE AD BE EF")
+        }
+    }
+}
+
+test "cli: build writes com bin exe and binf artifacts" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-build")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+
+            let com_src = std.path.join(dir.path(), "hello.asm")
+            std.sys.write_text(com_src, "org 100h\nmov ax, 1234h\nhlt\n")?
+            let com_args: [str; 2] = ["build", com_src]
+            assert dispatch(com_args[0..2]) == .Ok(0u8)
+            let com = std.sys.Fs.read(std.path.join(dir.path(), "hello.com"))?
+            assert com.len() == 4
+            assert com[0] == 0xB8 && com[1] == 0x34 && com[2] == 0x12 && com[3] == 0xF4
+
+            let bin_src = std.path.join(dir.path(), "bin.asm")
+            std.sys.write_text(
+                bin_src,
+                "#make_bin#\n#load_segment=1234#\n#mem=1000,DEADBEEF#\norg 100h\nhlt\n",
+            )?
+            let bin_path = std.path.join(dir.path(), "custom.bin")
+            let bin_args: [str; 4] = ["build", bin_src, "-o", bin_path.clone()]
+            assert dispatch(bin_args[0..4]) == .Ok(0u8)
+            let image = std.sys.Fs.read(bin_path)?
+            assert image.len() == 1 && image[0] == 0xF4
+            let binf = std.sys.Fs.read_text(std.path.join(dir.path(), "custom.binf"))?
+            assert std.text.contains(binf, "1234")
+            assert std.text.contains(binf, "MEM=1000,DEADBEEF")
+
+            let exe_src = std.path.join(dir.path(), "program.asm")
+            std.sys.write_text(exe_src, "#make_exe#\norg 0\nnop\nstart:\nnop\nend start\n")?
+            let exe_path = std.path.join(dir.path(), "program.exe")
+            let exe_args: [str; 4] = ["build", exe_src, "-o", exe_path.clone()]
+            assert dispatch(exe_args[0..4]) == .Ok(0u8)
+            let exe = std.sys.Fs.read(exe_path)?
+            assert exe.len() == 514
+            assert exe[0] == 0x4D && exe[1] == 0x5A
+            assert exe[20] == 0x01 && exe[21] == 0x00
+
+            let auto_src = std.path.join(dir.path(), "auto.asm")
+            std.sys.write_text(auto_src, "stack segment\ndb 2 dup(0)\nends\ncode segment\nnop\nends\nend\n")?
+            let auto_args: [str; 2] = ["build", auto_src]
+            assert dispatch(auto_args[0..2]) == .Ok(0u8)
+            let auto_exe = std.sys.Fs.read(std.path.join(dir.path(), "auto.exe"))?
+            assert auto_exe.len() == 515
+            assert auto_exe[0] == 0x4D && auto_exe[1] == 0x5A
+
+            let unknown_src = std.path.join(dir.path(), "unknown.asm")
+            std.sys.write_text(unknown_src, "nop\n")?
+            let unknown_args: [str; 2] = ["build", unknown_src]
+            assert dispatch(unknown_args[0..2]).is_err()
         }
     }
 }

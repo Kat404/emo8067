@@ -68,16 +68,16 @@
     "cli (no args)": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "cdfc5609ed050cc9d2837615bcd1eae04359c3f8b27644c1051239eaf02d9c4e"
+      "stdout": "4f79f32f8ba140ac817ba73dfb11f6a1335c002e3b0a839d4db11596e07a0fe8"
     },
     "cli --help": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "cdfc5609ed050cc9d2837615bcd1eae04359c3f8b27644c1051239eaf02d9c4e"
+      "stdout": "4f79f32f8ba140ac817ba73dfb11f6a1335c002e3b0a839d4db11596e07a0fe8"
     },
     "cli bogus": {
       "rc": 2,
-      "stderr": "f5b9bcf68b320be2a7718582251831743943b28289a159baa9d212483f12a591",
+      "stderr": "9340b992f63085df1a199450447563cadbe940c4d0eba0f1f031ee79f2fc2907",
       "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     "cli disasm": {
@@ -198,7 +198,7 @@
     "cli run binf.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "de51ddcfc814ef105de9550a8ce3621774b1db7d5b751a9cb19697a712a4ca74"
+      "stdout": "4ff6c35f704fcfc23b7c16d7cad259165712949e5424d4f9ece883754cfe02b6"
     },
     "cli run bios_graphics.asm": {
       "rc": 0,

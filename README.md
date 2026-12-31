@@ -90,9 +90,15 @@ The binaries run as:
 ```sh
 emo8067-cli run program.asm --golden
 emo8067-cli disasm program.asm
+emo8067-cli build program.asm -o program.com
 emo8067-tui program.asm
 emo8067-gui program.asm
 ```
+
+`build` writes raw bytes for `.com`/`.bin`/`.boot`, the 512-byte DOS MZ
+header plus image for `.exe`, and a sibling `.binf` when the program has
+directives that ask for one; without `-o` the output path is the source path
+with `.com`, `.bin` or `.exe`.
 
 The generated opcode tables are checked with
 `python3 tools/gen_opcode_table.py --check`; the transcription gates are
@@ -131,8 +137,10 @@ accepts the build directives (`#make_bin#`, `#make_com#`, `#make_boot#`,
 `#make_exe#`, `#mem=…`) and emits `.binf` text; `#make_exe#` produces a
 512-byte DOS MZ header followed by the image (`Program.exe_image()`), and
 near `JMP`/rewritten conditional jumps encode 16-bit displacements modulo
-65536 across the segment. The Blood suite, the transcription gates and the
-recorded reference gate are green in CI.
+65536 across the segment. The CLI `build` command emits the selected output
+(and `.binf` when asked), and both the CLI and debugger loaders share one
+load model that applies `#MEM=` writes before execution. The Blood suite,
+the transcription gates and the recorded reference gate are green in CI.
 
 ### DOS and mouse services
 

@@ -139,6 +139,7 @@ pub struct Program {
     pub output: Option<Output>
     pub memory: Vec<MemoryWrite>
     pub lines: Vec<SourceLine>
+    pub segments: Vec<str>
     pub entry: Option<u16>
 }
 
@@ -151,7 +152,30 @@ pub fn Program.empty() -> Program {
         output: .None
         memory: []
         lines: []
+        segments: []
         entry: .None
+    }
+}
+
+/// The output kind the reference would pick when no directive names one.
+pub fn Program.build_output(p: Program) -> Option<Output> {
+    match p.output {
+        .Some(kind) => .Some(kind)
+        .None => {
+            let has_stack = false
+            for name in p.segments {
+                if name == "stack" {
+                    has_stack = true
+                }
+            }
+            if has_stack {
+                .Some(.Exe)
+            } else if p.origin == 0x0100 {
+                .Some(.Com)
+            } else {
+                .None
+            }
+        }
     }
 }
 
@@ -830,6 +854,7 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
         output: output_kind
         memory: memory_writes
         lines: []
+        segments: segments.clone()
         entry: entry
     }
     let address = origin

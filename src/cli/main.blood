@@ -10,7 +10,7 @@ const EXIT_WAITING_FOR_A_KEY: u8 = 3
 /// How many pages of memory there are (1 MiB / 4096).
 const PAGES: u64 = 256
 
-const USAGE: str = "emo8067 — headless 8086 runner and disassembler\n\nUSAGE:\n    emo8067 run <file.asm|file.bin> [options]\n    emo8067 disasm <file.asm|file.bin> [options]\n\nRUN OPTIONS:\n    --load SEG:OFF     load the file at SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --load-seg SEG     the segment to load the file in (default 0100, or 0000)\n    --org SEG:OFF      set CS and IP to SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --ss SEG           set SS                           (default 0100, or 0000)\n    --sp VALUE         set SP                           (default FFFE)\n    --ds SEG           set DS                           (default 0100, or 0000)\n    --max N            stop after N instructions       (default 100000)\n    --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right\n                       a character set 1 has no code for gets scan code 0\n    --include DIR      look for includes in DIR        (repeatable)\n    --golden           print the memory that is not zero, page by page\n    --trace            print one line per instruction\n    --dump ADDR:LEN    hex dump of memory at physical ADDR\n    --device-socket P serve the I/O bus on a unix socket at P\n\nDISASM OPTIONS:\n    --at SEG:OFF       start the listing at SEG:OFF    (default: where the image loads)\n    --count N          how many instructions to list   (default: all of them)\n    --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)\n    --include DIR      look for includes in DIR        (repeatable)\n\nEXIT CODES:\n    0  the run ended (halted, or the budget ran out)\n    1  the run failed\n    2  the command line is wrong\n    3  the step budget ran out while the guest waited for a key\n"
+const USAGE: str = "emo8067 — headless 8086 runner, builder and disassembler\n\nUSAGE:\n    emo8067 run <file.asm|file.bin> [options]\n    emo8067 disasm <file.asm|file.bin> [options]\n    emo8067 build <file.asm> [-o OUT] [--include DIR]...\n\nRUN OPTIONS:\n    --load SEG:OFF     load the file at SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --load-seg SEG     the segment to load the file in (default 0100, or 0000)\n    --org SEG:OFF      set CS and IP to SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --ss SEG           set SS                           (default 0100, or 0000)\n    --sp VALUE         set SP                           (default FFFE)\n    --ds SEG           set DS                           (default 0100, or 0000)\n    --max N            stop after N instructions       (default 100000)\n    --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right\n                       a character set 1 has no code for gets scan code 0\n    --include DIR      look for includes in DIR        (repeatable)\n    --golden           print the memory that is not zero, page by page\n    --trace            print one line per instruction\n    --dump ADDR:LEN    hex dump of memory at physical ADDR\n    --device-socket P serve the I/O bus on a unix socket at P\n\nDISASM OPTIONS:\n    --at SEG:OFF       start the listing at SEG:OFF    (default: where the image loads)\n    --count N          how many instructions to list   (default: all of them)\n    --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)\n    --include DIR      look for includes in DIR        (repeatable)\n\nBUILD OPTIONS:\n    -o OUT             output path (default: source path with .com/.bin/.exe)\n    --include DIR      look for includes in DIR        (repeatable)\n\nEXIT CODES:\n    0  the run ended (halted, or the budget ran out)\n    1  the run failed\n    2  the command line is wrong\n    3  the step budget ran out while the guest waited for a key\n"
 
 priv fn write_stdout(text: str) needs { std.sys.Stdio } {
     let bytes = std.bytes.of_str(text)
@@ -59,6 +59,8 @@ pub fn dispatch(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix
         run_command(rest.view_of())
     } else if cmd == "disasm" {
         disasm_command(rest.view_of())
+    } else if cmd == "build" {
+        build_command(rest.view_of())
     } else {
         .Err("unknown command `${cmd}`\n\n${USAGE}")
     }
@@ -156,109 +158,19 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
         .Some(p) => p
         .None => return .Err("no input file")
     }
-    let (image, origin, initial) = image_of(input_path, includes)?
-
-    let (default_seg, default_off): (u16, u16) = match origin {
-        .Some(o) => (0x0000u16, o)
-        .None => (0x0100u16, 0x0000u16)
+    let input = image_of(input_path, includes)?
+    let load_options = emo8067.debug.machine.LoadOptions {
+        load_phys: load
+        load_segment: load_seg
+        org: org
+        ss: ss
+        sp: sp
+        ds: ds
+        es: .None
     }
-    let lseg = match load_seg {
-        .Some(v) => v
-        .None => match declared(initial, .LoadSegment) {
-            .Some(v) => v
-            .None => match declared(initial, .Cs) {
-                .Some(v) => v
-                .None => default_seg
-            }
-        }
-    }
-    let loff = match declared(initial, .LoadOffset) {
-        .Some(v) => v
-        .None => match declared(initial, .Ip) {
-            .Some(v) => v
-            .None => default_off
-        }
-    }
-    let load_phys = match load {
-        .Some(v) => v
-        .None => lseg.to_u32() * 16u32 + loff.to_u32()
-    }
-    let cs = match org {
-        .Some((seg, _)) => seg
-        .None => match declared(initial, .Cs) {
-            .Some(v) => v
-            .None => lseg
-        }
-    }
-    let ip = match org {
-        .Some((_, off)) => off
-        .None => match declared(initial, .Ip) {
-            .Some(v) => v
-            .None => loff
-        }
-    }
-    let ss_val = match ss {
-        .Some(v) => v
-        .None => match declared(initial, .Ss) {
-            .Some(v) => v
-            .None => lseg
-        }
-    }
-    let sp_val = match sp {
-        .Some(v) => v
-        .None => match declared(initial, .Sp) {
-            .Some(v) => v
-            .None => 0xFFFEu16
-        }
-    }
-    let ds_val = match ds {
-        .Some(v) => v
-        .None => match declared(initial, .Ds) {
-            .Some(v) => v
-            .None => lseg
-        }
-    }
-    let es_val = match declared(initial, .Es) {
-        .Some(v) => v
-        .None => ds_val
-    }
-
-    let cpu = emo8067.core.Cpu.new()
-    match cpu.mem.load_at(load_phys, image.view_of()) {
-        .Ok(_) => {}
-        .Err(_) => {
-            let hex_load = std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(load_phys.to_u64(), 1))
-            return .Err("image does not fit: 0x${hex_load} + ${image.len()} bytes spills past 1 MiB")
-        }
-    }
-
-    cpu.regs.set_segment(.Cs, cs)
-    cpu.regs.ip = ip
-    cpu.regs.set_segment(.Ss, ss_val)
-    cpu.regs.set_word(.Sp, sp_val)
-    cpu.regs.set_segment(.Ds, ds_val)
-    cpu.regs.set_segment(.Es, es_val)
-
-    let k: u64 = 0
-    while k < initial.len() {
-        let reg = initial[k].0
-        let val = initial[k].1
-        let byte = (val & 0x00FF).to_u8()
-        match reg {
-            .Al => cpu.regs.set_byte(.Al, byte)
-            .Ah => cpu.regs.set_byte(.Ah, byte)
-            .Bl => cpu.regs.set_byte(.Bl, byte)
-            .Bh => cpu.regs.set_byte(.Bh, byte)
-            .Cl => cpu.regs.set_byte(.Cl, byte)
-            .Ch => cpu.regs.set_byte(.Ch, byte)
-            .Dl => cpu.regs.set_byte(.Dl, byte)
-            .Dh => cpu.regs.set_byte(.Dh, byte)
-            .Si => cpu.regs.set_word(.Si, val)
-            .Di => cpu.regs.set_word(.Di, val)
-            .Bp => cpu.regs.set_word(.Bp, val)
-            _ => {}
-        }
-        k += 1u64
+    let cpu = match emo8067.debug.machine.load_input(input, load_options) {
+        .Ok(c) => c
+        .Err(e) => return .Err(e)
     }
 
     let server: Option<emo8067.core.DeviceServer> = match device_socket {
@@ -448,6 +360,136 @@ priv fn starts_at(haystack: [u8], at: u64, needle: str) -> bool {
     true
 }
 
+priv fn output_extension(kind: emo8067.asm.program.Output) -> str {
+    match kind {
+        .Com => ".com"
+        .Exe => ".exe"
+        .Bin => ".bin"
+        .Boot => ".bin"
+    }
+}
+
+priv fn strip_asm_extension(path: str) -> str {
+    let lower = std.text.ascii_lower_str(path)
+    if lower.ends_with(".asm") {
+        return path[..path.len() - 4u64].clone()
+    }
+    path.clone()
+}
+
+priv fn default_output_path(source: str, kind: emo8067.asm.program.Output) -> str {
+    "${strip_asm_extension(source)}${output_extension(kind)}"
+}
+
+priv fn replace_extension(path: str, extension: str) -> str {
+    let i = 0u64
+    let last_dot: Option<u64> = .None
+    while i < path.len() {
+        let b = path.byte(i)
+        if b == '/' || b == '\\' {
+            last_dot = .None
+        } else if b == '.' {
+            last_dot = .Some(i)
+        }
+        i += 1u64
+    }
+    match last_dot {
+        .Some(dot) => "${path[..dot]}${extension}"
+        .None => "${path}${extension}"
+    }
+}
+
+priv fn build_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let path: Option<str> = .None
+    let out: Option<str> = .None
+    let includes: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "-o" {
+            let v = next_val(args, i, a)?
+            out = .Some(v.clone())
+            i += 1u64
+        } else if a == "--include" {
+            let v = next_val(args, i, a)?
+            includes.push(v.clone())
+            i += 1u64
+        } else if a.starts_with("-") {
+            return .Err("unknown option `${a}`")
+        } else {
+            path = .Some(a.clone())
+        }
+        i += 1u64
+    }
+    let input_path = match path {
+        .Some(p) => p
+        .None => return .Err("no input file")
+    }
+    if !is_asm_path(input_path) {
+        return .Err("build wants a .asm file: ${input_path}")
+    }
+    let inc: Vec<str> = []
+    let j = 0u64
+    while j < includes.len() {
+        inc.push(includes[j].clone())
+        j += 1u64
+    }
+    let program = match emo8067.asm.program.assemble_file(input_path, inc) {
+        .Ok(p) => p
+        .Err(err) => return .Err("${input_path}: ${emo8067.asm.program.Error.text(err)}")
+    }
+    let kind = match program.build_output() {
+        .Some(k) => k
+        .None => return .Err("${input_path}: cannot determine output type; add #make_com#, #make_bin#, #make_boot# or #make_exe#")
+    }
+    let checked = emo8067.asm.program.Program { output: .Some(kind), ..program }
+    match emo8067.asm.program.validate_build(checked, checked.segments) {
+        .Ok(_) => {}
+        .Err(err) => return .Err("${input_path}: ${emo8067.asm.program.Error.text(err)}")
+    }
+    let output_path = match out {
+        .Some(o) => o
+        .None => default_output_path(input_path, kind)
+    }
+    let binf_text = checked.binf()
+    let bytes = match kind {
+        .Exe => match checked.exe_image() {
+            .Some(image) => image
+            .None => return .Err("${input_path}: executable image unavailable")
+        }
+        _ => checked.bytes.clone()
+    }
+    let len = bytes.len()
+    let written: Result<(), str> = try {
+        std.sys.Fs.write(output_path, bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err("${output_path}: could not write file")
+    }
+    match written {
+        .Ok(_) => {}
+        .Err(msg) => return .Err(msg)
+    }
+    match binf_text {
+        .Some(text) => {
+            let binf_path = replace_extension(output_path, ".binf")
+            let binf_written: Result<(), str> = try {
+                std.sys.write_text(binf_path, text)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("${binf_path}: could not write file")
+            }
+            match binf_written {
+                .Ok(_) => {}
+                .Err(msg) => return .Err(msg)
+            }
+        }
+        .None => {}
+    }
+    println_out("built ${output_path}: ${len} bytes")
+    .Ok(0u8)
+}
+
 /// The disassembler: a listing of a file, one instruction per line.
 pub fn disasm_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {
     let path: Option<str> = .None
@@ -493,7 +535,9 @@ pub fn disasm_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sy
         .Some(p) => p
         .None => return .Err("no input file")
     }
-    let (image, origin, _initial) = image_of(input_path, includes)?
+    let input = image_of(input_path, includes)?
+    let origin = input.origin
+    let image = input.bytes
     let (segment, offset): (u16, u16) = match load {
         .Some(pair) => pair
         .None => match origin {
@@ -595,17 +639,6 @@ priv fn hex_bytes(bytes: [u8]) -> str {
     out
 }
 
-priv fn declared(initial: [(emo8067.asm.program.Register, u16)], register: emo8067.asm.program.Register) -> Option<u16> {
-    let i = initial.len()
-    while i > 0 {
-        i -= 1u64
-        if initial[i].0 == register {
-            return .Some(initial[i].1)
-        }
-    }
-    .None
-}
-
 priv fn is_asm_path(path: str) -> bool {
     std.text.ascii_lower_str(path).ends_with(".asm")
 }
@@ -613,7 +646,7 @@ priv fn is_asm_path(path: str) -> bool {
 priv fn image_of(
     path: str,
     includes: [str]
-) -> Result<(Vec<u8>, Option<u16>, Vec<(emo8067.asm.program.Register, u16)>), str> needs { std.sys.Fs } {
+) -> Result<emo8067.debug.machine.LoadInput, str> needs { std.sys.Fs } {
     if is_asm_path(path) {
         let inc: Vec<str> = []
         let i: u64 = 0
@@ -622,7 +655,7 @@ priv fn image_of(
             i += 1u64
         }
         match emo8067.asm.program.assemble_file(path, inc) {
-            .Ok(program) => .Ok((program.bytes, .Some(program.origin), program.initial))
+            .Ok(program) => .Ok(emo8067.debug.machine.LoadInput.from_program(program))
             .Err(err) => .Err("${path}: ${emo8067.asm.program.Error.text(err)}")
         }
     } else {
@@ -632,7 +665,12 @@ priv fn image_of(
             std.sys.IoError { .. } => .Err("${path}: could not read file")
         }
         let bytes = read?
-        .Ok((bytes, .None, []))
+        .Ok(emo8067.debug.machine.LoadInput {
+            bytes: bytes
+            origin: .None
+            initial: []
+            memory: []
+        })
     }
 }
 

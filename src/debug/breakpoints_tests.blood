@@ -249,3 +249,24 @@ test "machine loader honours index registers" {
     assert cpu.regs.word(.Di) == 0x5678
     assert cpu.regs.word(.Bp) == 0x9ABC
 }
+
+test "machine loader applies mem directives before execution" {
+    let program = match emo8067.asm.program.assemble_program("#mem=1000,DEADBEEF-0100:FFFE,00FF#\norg 100h\nhlt\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    let bytes = cpu.mem.slice(0x1000, 4)
+    assert bytes[0] == 0xDE && bytes[1] == 0xAD && bytes[2] == 0xBE && bytes[3] == 0xEF
+    let tail = cpu.mem.slice(0x10FFE, 2)
+    assert tail[0] == 0x00 && tail[1] == 0xFF
+}
