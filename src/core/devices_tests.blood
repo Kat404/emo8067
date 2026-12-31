@@ -144,3 +144,17 @@ test "hardware interrupts obey IF and wake a halted machine" {
     assert cpu.stop_reason == .Interrupt(0x20)
     assert !cpu.regs.flags.get(IF)
 }
+
+test "start device names ignore directory text and match the file stem" {
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("C:\\compiled\\Thermometer.exe"))
+    assert cpu.bus.has(125) && !cpu.bus.has(199)
+
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("known\\led_display.exe"))
+    assert cpu.bus.has(199) && !cpu.bus.has(125)
+
+    let cpu = Cpu.new()
+    cpu.attach_start_device(.Some("dir-thermometer\\Robot.exe"))
+    assert cpu.bus.has(9) && !cpu.bus.has(125)
+}

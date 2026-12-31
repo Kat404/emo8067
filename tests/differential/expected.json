@@ -183,7 +183,7 @@
     "cli run arith.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "5172888d8aa3da25780c63e880a10752d7fb779c893f42c516798785e4cb93fc"
+      "stdout": "d640cf074269a20e817e377f5466fd3fd7327329890cb932447d11d0c4fdd303"
     },
     "cli run bad_directive.asm": {
       "rc": 2,
@@ -198,22 +198,22 @@
     "cli run binf.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "0bb332e1c0f5babb885908d43eb79f9ffd96157131df6548a4ec15c600ef686d"
+      "stdout": "43796677a50b2fac0f6bb252bcf28a3b12baad53b0168330d38cc6634fdc5ffa"
     },
     "cli run bios_graphics.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "c21b0ab8072cb283207871541cf054f3c7cc216994807539a8c11265bec5658b"
+      "stdout": "9e5e7420e5a4d632a9b8d10654f5d7c8bc2ff42c4510dd0d2eedd5a77981f8b3"
     },
     "cli run bios_text.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "916c9d004d4874647d20ae5cecb17d53b4e4195d1537368a8438fe97d95ad62d"
+      "stdout": "360c55e6343cd76719d64873b6750c1aef03b53fa38aa9edf55dc7ebf66025a2"
     },
     "cli run fault.asm": {
       "rc": 1,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "3181662a1a5ba5bb293d6806c308411047f76d1f18ae8e2c88748e11a7465741"
+      "stdout": "17f22bc850ba93b3702bd17d26e1f8e321e4476d4e89d4487e55e7c471c83631"
     },
     "cli run include.asm": {
       "rc": 2,
@@ -223,12 +223,12 @@
     "cli run jumps.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "67c7653a18d5c7bec092d91005461a013109cb262280066d1a3429c0096110c4"
+      "stdout": "6eeaa7fdc5b58311a452c2a05b52efeb09212f589d5a8613e99ad9bf2bd5bb17"
     },
     "cli run keys.asm": {
       "rc": 3,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "024fd024d9f60356e4624afbf4cbe989f962f3fc0af873a620a378c539270365"
+      "stdout": "f10cb027aa48b5d7a808d284d27184dac72cd2131c5c9c59d591ae949bc958b3"
     },
     "cli run missing.asm": {
       "rc": 2,
@@ -238,7 +238,7 @@
     "cli run reverse_pair.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "5c81628a7f3cd059107fa4590f2aed0863ca694bc3ec346e7696b832c709574e"
+      "stdout": "5cc1d7fccbd231a615ef6d928b95921b1aba754c4759c27f30722e1f9b29bf48"
     },
     "cli run shifts.asm": {
       "rc": 2,
@@ -248,7 +248,7 @@
     "cli run strings.asm": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "19e4af9a66aac6daf51fdbe1119a14904c4fd25dcf30d4e7d532ffe751fc6bd1"
+      "stdout": "f3d1f5de1638199ae1f05df60d9f28aaf13a8ee1dcf98481d22d9defa0c71dcf"
     },
     "cli run tests/differential/arith.asm --dump 0000": {
       "rc": 2,
@@ -298,7 +298,7 @@
     "cli run tests/differential/keys.asm --include tests/differential/inc --keys y --golden --max 100": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "336ca0e209f59f83e79356b7d61f3e6fefcfdeaddddb43cdd44f9b78de66af20"
+      "stdout": "20a474764bf5797e63f59511573d4022d53ded602fe9c87a8599c5205b7248a3"
     },
     "gui screen arith.asm steps=0": {
       "rc": 0,
@@ -571,5 +571,5 @@
       "stdout": "23dd9649dae4bfc38a81994bfa5fa356e95a423fe6b3a27fcbf35b7f5a2dcb70"
     }
   },
-  "provenance": "Captured from the Rust oracle at e994bcc before the Blood cutover (T16); the corpus is authored by tests/differential/*.asm. The paths were re-based for the src/ layout move (only path-bearing error hashes updated)."
+  "provenance": "Captured from the Rust oracle at e994bcc before the Blood cutover (T16); the corpus is authored by tests/differential/*.asm. The 32 cases refreshed in PR #16 (14 CLI cases: --help, no args, bogus, the run corpus and the dump/keys cases; all 18 TUI screenshots) and the 10 CLI --golden corpus cases refreshed by its review fixes (printer ROM entry byte at F400:0400) record intentional Blood behavior changes from the shared loader/build pipeline, the reference BIOS vector/BDA reset layout, extra BIOS/DOS services and .RADIX, with the Blood release runner as their source. The other 72 cases remain unchanged Rust-oracle captures; path-bearing error hashes were re-based for the src/ layout move."
 }

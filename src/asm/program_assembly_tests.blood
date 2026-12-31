@@ -316,6 +316,27 @@ test "program assembly radix directives change following numbers" {
     assert asm_assembly_err(".radix 7\nnop\n") is .AtLine { .. }
 }
 
+test "program assembly radix keeps comments, hash directives and negative values" {
+    let commented = asm_assembly_bytes(".radix 16 ; hexadecimal\nmov ax, 10\n")
+    assert asm_assembly_same(commented, [0xB8, 0x10, 0x00])
+
+    let negative = asm_assembly_bytes(".radix 16\nmov ax, -10\n")
+    assert asm_assembly_same(negative, [0xB8, 0xF0, 0xFF])
+
+    let mem = asm_assembly_ok(".radix 16\n#MEM=1000,90#\nmov ax, 10\n")
+    assert asm_assembly_same(mem.bytes, [0xB8, 0x10, 0x00])
+    assert mem.memory.len() == 1u64
+    assert mem.memory[0].bytes.len() == 1u64 && mem.memory[0].bytes[0] == 0x90
+}
+
+test "program assembly applies radix only in expanded source order" {
+    let unused = asm_assembly_bytes("unused MACRO\n.radix 16\nENDM\nmov ax, 10\n")
+    assert asm_assembly_same(unused, [0xB8, 0x0A, 0x00])
+
+    let called = asm_assembly_bytes("emit MACRO\n.radix 16\nENDM\nemit\nmov ax, 10\n")
+    assert asm_assembly_same(called, [0xB8, 0x10, 0x00])
+}
+
 test "program assembly near jumps wrap past 32767 bytes" {
     let forward = asm_assembly_ok("org 0\njmp away\ndb 32770 dup(0)\naway:\nnop\n")
     assert asm_assembly_address(forward, "away") == 32773

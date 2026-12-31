@@ -99,6 +99,25 @@ pub fn Memory.load_at(mut m: Memory, physical: u32, data: [u8]) -> Result<(), u3
     .Ok(())
 }
 
+/// Bulk store at a physical address, logging the bytes it replaces when
+/// logging is on, and refusing a range that spills past the bus.
+pub fn Memory.store_at(mut m: Memory, physical: u32, data: [u8]) -> Result<(), u32> {
+    let start = physical.to_u64()
+    if start + data.len() > ADDR_SPACE {
+        return .Err(physical)
+    }
+    let i = 0u64
+    while i < data.len() {
+        let at = start + i
+        if m.logging {
+            m.log(at.to_u32())
+        }
+        m.bytes[at] = data[i]
+        i += 1u64
+    }
+    .Ok(())
+}
+
 /// Read `len` contiguous physical bytes.
 pub fn Memory.slice(m: Memory, physical: u32, len: u64) -> [u8] {
     let start = (physical & BUS_MASK).to_u64()

@@ -198,6 +198,7 @@ pub fn load_input(input: LoadInput, options: LoadOptions) -> Result<emo8067.core
             return .Err("image does not fit: 0x${hex_load} + ${input.bytes.len()} bytes spills past 1 MiB")
         }
     }
+    cpu.reserve_loaded_range(load_phys, input.bytes.len())
     let w: u64 = 0
     while w < input.memory.len() {
         let write = input.memory[w]
@@ -209,6 +210,7 @@ pub fn load_input(input: LoadInput, options: LoadOptions) -> Result<emo8067.core
                 return .Err("memory write does not fit: 0x${hex_at} + ${write.bytes.len()} bytes spills past 1 MiB")
             }
         }
+        cpu.reserve_loaded_range(physical, write.bytes.len())
         w += 1u64
     }
     cpu.regs.set_segment(.Cs, cs)

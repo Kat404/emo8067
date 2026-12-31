@@ -248,6 +248,7 @@ pub fn step(mut cpu: Cpu) -> Result<StepInfo, ExecError> {
             || at == DISK_ENTRY_OFFSET
             || at == EQUIPMENT_ENTRY_OFFSET
             || at == WAIT_ENTRY_OFFSET
+            || at == PRINTER_ENTRY_OFFSET
         {
             extra_bios_service(mut cpu, at)
         }

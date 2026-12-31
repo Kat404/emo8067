@@ -22,6 +22,8 @@ test "literals parse the four ways of writing a number" {
     assert lit_ok("10o") == 8
     assert lit_ok("42d") == 42
     assert lit_ok("-5") == -5
+    assert lit_ok("-0x10") == -16
+    assert lit_ok("-10h") == -16
     assert lit_ok("'A'") == 65
 }
 

@@ -911,6 +911,7 @@ pub fn init(mut cpu: Cpu) {
     cpu.mem.write_u8(ENTRY_SEGMENT, DISK_ENTRY_OFFSET, ENTRY_BYTE)
     cpu.mem.write_u8(ENTRY_SEGMENT, EQUIPMENT_ENTRY_OFFSET, ENTRY_BYTE)
     cpu.mem.write_u8(ENTRY_SEGMENT, WAIT_ENTRY_OFFSET, ENTRY_BYTE)
+    cpu.mem.write_u8(ENTRY_SEGMENT, PRINTER_ENTRY_OFFSET, ENTRY_BYTE)
     // And the keyboard buffer: empty, and the layout this project chose.
     // The head and the tail hold absolute offsets, so they point at the
     // ring's first entry, and the size word holds the ring's size.

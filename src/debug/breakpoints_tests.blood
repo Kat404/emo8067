@@ -305,3 +305,23 @@ test "machine loader attaches the device named by start directives" {
     }
     assert led_cpu.bus.has(199)
 }
+
+test "machine loader reserves the loaded image for DOS allocation" {
+    let program = match emo8067.asm.program.assemble_program("#make_bin#\n#LOAD_SEGMENT=1000#\n#LOAD_OFFSET=0000#\norg 0\nnop\n") {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+    let cpu = match emo8067.debug.machine.load(program) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            emo8067.core.Cpu.new()
+        }
+    }
+    assert cpu.dos.reserved.len() == 1u64
+    assert cpu.dos.reserved[0].0 == 0x1000u32
+    assert cpu.dos.reserved[0].1 >= 0x1001u32
+}

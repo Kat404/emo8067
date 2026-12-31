@@ -74,3 +74,13 @@ not evidenced. The intentional IVT/BDA/BIOS changes moved the local state
 goldens (all 85 regenerated, 0 superseded) and `expected.json` (199
 comparisons, 0 mismatches). Gates: check/lint 0, `blood test --all-reaching
 --release` 616/616, hardware 6/6, differential 199/0, release builds ok.
+
+
+**L3 — PR #16 review corrections, 2026-12-31.** DOS fixes from the review:
+find calls require an explicit DTA, return full ASCIIZ 8.3 names, apply the
+CX attribute mask, include directories when requested, keep independent
+search state per DTA, compare parent directories, match `*.*` extensionless
+names and report the largest free block in BX on 48h failure; allocations
+skip loader-reserved image/`#MEM` ranges and stay within 640 KiB usable RAM.
+`.RADIX` now ignores comments, fixed hash directives processed in expanded
+source order and handles negative hex literals. See `odd/tasks/pr16-review.md`.

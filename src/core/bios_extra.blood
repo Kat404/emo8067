@@ -12,47 +12,38 @@ pub fn extra_bios_service(mut cpu: Cpu, at: u16) {
         if cpu.regs.byte(Reg8.Ah) == 0u8 {
             cpu.regs.set_word(Reg16.Cx, 0u16)
             cpu.regs.set_word(Reg16.Dx, 0u16)
-            set_extra_carry(mut cpu, false)
+            set_interrupt_frame_carry(mut cpu, false)
         }
     } else if at == WAIT_ENTRY_OFFSET {
         if cpu.regs.byte(Reg8.Ah) == 0x86u8 {
-            set_extra_carry(mut cpu, false)
+            set_interrupt_frame_carry(mut cpu, false)
         } else {
-            set_extra_carry(mut cpu, true)
+            set_interrupt_frame_carry(mut cpu, true)
         }
     } else if at == DISK_ENTRY_OFFSET {
         disk_service(mut cpu)
+    } else if at == PRINTER_ENTRY_OFFSET {
+        printer_service(mut cpu)
     }
 }
 
-priv fn extra_frame_flags(cpu: Cpu) -> u16 {
-    let segment = cpu.regs.segment(Seg.Ss)
-    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
-    cpu.mem.read_u16(segment, at)
-}
-
-priv fn extra_write_flags(mut cpu: Cpu, flags: u16) {
-    let segment = cpu.regs.segment(Seg.Ss)
-    let at = cpu.regs.word(Reg16.Sp).wrapping_add(4u16)
-    cpu.mem.write_u16(segment, at, flags)
-}
-
-priv fn set_extra_carry(mut cpu: Cpu, value: bool) {
-    let flags = extra_frame_flags(cpu)
-    let updated = if value { flags | CF } else { flags & ~CF }
-    extra_write_flags(mut cpu, updated)
+priv fn printer_service(mut cpu: Cpu) {
+    if cpu.regs.byte(Reg8.Ah) == 0u8 && cpu.bus.has(130) {
+        cpu.bus.write(130, cpu.regs.byte(Reg8.Al))
+    }
+    cpu.regs.set_byte(Reg8.Ah, 0x90u8)
 }
 
 priv fn disk_fail(mut cpu: Cpu) {
     cpu.regs.set_byte(Reg8.Ah, 1u8)
     cpu.regs.set_byte(Reg8.Al, 0u8)
-    set_extra_carry(mut cpu, true)
+    set_interrupt_frame_carry(mut cpu, true)
 }
 
 priv fn disk_success(mut cpu: Cpu, count: u8) {
     cpu.regs.set_byte(Reg8.Ah, 0u8)
     cpu.regs.set_byte(Reg8.Al, count)
-    set_extra_carry(mut cpu, false)
+    set_interrupt_frame_carry(mut cpu, false)
 }
 
 priv fn disk_service(mut cpu: Cpu) {
@@ -87,6 +78,10 @@ priv fn disk_service(mut cpu: Cpu) {
         return
     }
     let physical = Memory.physical(cpu.regs.segment(Seg.Es), cpu.regs.word(Reg16.Bx))
+    if physical.to_u64() + count.to_u64() * FLOPPY_SECTOR_BYTES > ADDR_SPACE {
+        disk_fail(mut cpu)
+        return
+    }
     let s: u64 = 0
     while s < count.to_u64() {
         let at = physical + (s * FLOPPY_SECTOR_BYTES).to_u32()

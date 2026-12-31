@@ -69,6 +69,9 @@ pub fn Cpu.read_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32) 
     if drive >= 4u8 {
         return false
     }
+    if physical.to_u64() + FLOPPY_SECTOR_BYTES > ADDR_SPACE {
+        return false
+    }
     let image = cpu.floppy.disks[drive.to_u64()]
     let start = lba * FLOPPY_SECTOR_BYTES
     if start + FLOPPY_SECTOR_BYTES > image.len() {
@@ -80,11 +83,14 @@ pub fn Cpu.read_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32) 
         bytes.push(image[start + i])
         i += 1u64
     }
-    cpu.mem.load_at(physical, bytes.view_of()).is_ok()
+    cpu.mem.store_at(physical, bytes.view_of()).is_ok()
 }
 
 pub fn Cpu.write_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32) -> bool {
     if drive >= 4u8 {
+        return false
+    }
+    if physical.to_u64() + FLOPPY_SECTOR_BYTES > ADDR_SPACE {
         return false
     }
     let image_len = cpu.floppy.disks[drive.to_u64()].len()

@@ -160,8 +160,8 @@ DOS console bytes are emitted by `run` under a `--- dos output ---` section;
 to CLI exit 1. The virtual date/time is deterministic (`1980-01-01`,
 `00:00:00.00`). The BIOS also installs the reference's full vector table and
 BDA equipment/memory words and implements `INT 11h`, `12h`, `13h` (floppy
-read/write over optional images), `15h/86h`, `19h` and `1Ah/00h`; DOS adds
-`48h`, `4Eh/4Fh`, `57h` and DTA support. `#start=<device.exe>#` attaches the
+read/write over optional images), `15h/86h`, `17h` (printer), `19h` and
+`1Ah/00h`; DOS adds `48h`, `4Eh/4Fh`, `57h` and DTA support. `#start=<device.exe>#` attaches the
 built-in traffic-light, stepper/robot, LED, thermometer, printer, VGA-state
 and simple device port models; `Cpu.raise_hardware_interrupt` delivers host
 interrupts only when IF is set.

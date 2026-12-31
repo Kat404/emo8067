@@ -201,6 +201,16 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
     }
     let floppy_paths: Vec<(u8, str)> = []
     for spec in floppy_specs {
+        let duplicate = for pair in floppy_paths {
+            if pair.0 == spec.0 {
+                break true
+            }
+        } else {
+            false
+        }
+        if duplicate {
+            return .Err("--floppy drive ${spec.0} given more than once")
+        }
         attach_floppy_file(mut cpu, spec.0, spec.1)?
         floppy_paths.push((spec.0, spec.1.clone()))
     }
@@ -289,7 +299,7 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
                 match cpu.stop_reason {
                     .Exit(_) => break,
                     .Interrupt(n) => {
-                        if n == 0x19u8 {
+                        if n == 0x19u8 && reset_vector_intact(cpu) {
                             break
                         }
                         if !handler_installed(cpu, n) {
@@ -524,6 +534,15 @@ priv fn build_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sy
         .None => default_output_path(input_path, kind)
     }
     let binf_text = checked.binf()
+    let binf_path: Option<str> = if binf_text is .Some(_) {
+        let candidate = replace_extension(output_path, ".binf")
+        if candidate == output_path {
+            return .Err("${output_path}: output path collides with its .binf sidecar")
+        }
+        .Some(candidate)
+    } else {
+        .None
+    }
     let bytes = match kind {
         .Exe => match checked.exe_image() {
             .Some(image) => image
@@ -542,18 +561,22 @@ priv fn build_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sy
         .Ok(_) => {}
         .Err(msg) => return .Err(msg)
     }
-    match binf_text {
-        .Some(text) => {
-            let binf_path = replace_extension(output_path, ".binf")
-            let binf_written: Result<(), str> = try {
-                std.sys.write_text(binf_path, text)?
-                .Ok(())
-            } catch {
-                std.sys.IoError { .. } => .Err("${binf_path}: could not write file")
-            }
-            match binf_written {
-                .Ok(_) => {}
-                .Err(msg) => return .Err(msg)
+    match binf_path {
+        .Some(sidecar) => {
+            match binf_text {
+                .Some(text) => {
+                    let binf_written: Result<(), str> = try {
+                        std.sys.write_text(sidecar, text)?
+                        .Ok(())
+                    } catch {
+                        std.sys.IoError { .. } => .Err("${sidecar}: could not write file")
+                    }
+                    match binf_written {
+                        .Ok(_) => {}
+                        .Err(msg) => return .Err(msg)
+                    }
+                }
+                .None => {}
             }
         }
         .None => {}
@@ -898,6 +921,12 @@ priv fn image_of(
             start: .None
         })
     }
+}
+
+priv fn reset_vector_intact(cpu: emo8067.core.Cpu) -> bool {
+    let at = 0x19u16 * 4u16
+    cpu.mem.read_u16(0x0000, at) == 0u16
+        && cpu.mem.read_u16(0x0000, at + 2u16) == 0xFFFFu16
 }
 
 priv fn handler_installed(cpu: emo8067.core.Cpu, n: u8) -> bool {

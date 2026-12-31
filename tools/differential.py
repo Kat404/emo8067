@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,14 +48,38 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def waiting_for_input(text: str) -> bool:
+    """Mirror Cpu.asking_for_a_key() from the recorded final state."""
+    states = list(re.finditer(r"CS:IP\s+([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})", text))
+    for state in reversed(states):
+        if state.group(1).upper() != "F400":
+            continue
+        try:
+            ip = int(state.group(2), 16)
+        except ValueError:
+            continue
+        ax_match = re.search(r"^AX\s+([0-9A-Fa-f]{4})", text[state.end():], re.MULTILINE)
+        if ax_match is None:
+            continue
+        ax = int(ax_match.group(1), 16)
+        ah = (ax >> 8) & 0xFF
+        al = ax & 0xFF
+        if ip == 0x01C0:
+            return ah == 0
+        if ip == 0x0200:
+            if ah in (0x01, 0x07, 0x08, 0x0A):
+                return True
+            if ah == 0x0C and al in (0x01, 0x06, 0x07, 0x08, 0x0A):
+                return True
+    return False
+
+
 def expected_exit(golden: bytes) -> int:
     """The exit code the recorded state implies for the CLI runner."""
     text = golden.decode("utf-8", "replace")
     if "STOP  took INT " in text:
         return 1
-    if "step budget exhausted" in text and (
-        "CS:IP  F400:01C0" in text or "CS:IP  F400:0200" in text
-    ):
+    if "step budget exhausted" in text and waiting_for_input(text):
         return 3
     return 0
 

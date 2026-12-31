@@ -120,3 +120,49 @@ test "bios extra: int 13 refuses a missing disk and bad geometry" {
     assert c.regs.byte(Reg8.Al) == 0
     assert c.regs.flags.get(CF)
 }
+test "bios extra: int 17 writes to the printer device and returns status" {
+    let c = extra_cpu([0xCD, 0x17, 0xF4])
+    c.bus.add_printer()
+    c.regs.set_byte(Reg8.Ah, 0u8)
+    c.regs.set_byte(Reg8.Al, 0x41u8)
+    extra_run(mut c)
+    let printed = c.bus.printer_output()
+    assert printed.len() == 1u64 && printed[0] == 0x41u8
+    assert c.regs.byte(Reg8.Ah) == 0x90u8
+}
+
+test "bios extra: int 13 refuses a write transfer that spills past memory" {
+    let c = extra_cpu([0xCD, 0x13, 0xF4])
+    let image = Vec.filled<u8>(FLOPPY_SIZE, 0u8)
+    c.attach_floppy(0, image)
+    c.regs.set_word(Reg16.Ax, 0x0301)
+    c.regs.set_word(Reg16.Cx, 0x0001)
+    c.regs.set_word(Reg16.Dx, 0x0000)
+    c.regs.set_segment(Seg.Es, 0xFFFF)
+    c.regs.set_word(Reg16.Bx, 0x000F)
+    extra_run(mut c)
+    assert c.regs.flags.get(CF)
+    assert c.regs.byte(Reg8.Ah) == 1u8
+    assert c.regs.byte(Reg8.Al) == 0u8
+    let written = c.floppy_image(0) ?? []
+    assert written[0] == 0u8
+}
+
+test "bios extra: int 13 read logs destination writes for rewind" {
+    let c = extra_cpu([0xCD, 0x13, 0xF4])
+    let image = Vec.filled<u8>(FLOPPY_SIZE, 0u8)
+    image[0] = 0xAAu8
+    c.attach_floppy(0, image)
+    c.enable_history()
+    let _ = c.mem.load_at(0x20000, [0u8, 0u8, 0u8, 0u8])
+    c.regs.set_word(Reg16.Ax, 0x0201)
+    c.regs.set_word(Reg16.Cx, 0x0001)
+    c.regs.set_word(Reg16.Dx, 0x0000)
+    c.regs.set_segment(Seg.Es, 0x2000)
+    c.regs.set_word(Reg16.Bx, 0x0000)
+    let _ = c.step()
+    let _ = c.step()
+    assert c.mem.read_u8(0x2000, 0x0000) == 0xAAu8
+    assert c.rewind() is .Some(_)
+    assert c.mem.read_u8(0x2000, 0x0000) == 0x00u8
+}

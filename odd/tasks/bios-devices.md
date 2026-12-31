@@ -15,9 +15,9 @@ for an elapsed wait), `INT 1Ah/00h` (deterministic `CX:DX = 0`, leave AL
 alone), `INT 19h` (stop execution like the reference), and `INT 13h`
 `AH=00h/02h/03h` over optional floppy images (sector count/CHS validation,
 512-byte sectors, CF/AH/AL contract). The reference equipment/memory words
-are initialised in the BIOS data area, and the new vectors install lazily at
-their reference entry offsets (`F400:01D0`, `F400:01A0`, `F400:01B0`,
-`F400:01E0`, `F400:0160`).
+are initialised in the BIOS data area, and the new vectors are installed during
+reset in `init`, before any interrupt executes, at their reference entry offsets
+(`F400:01D0`, `F400:01A0`, `F400:01B0`, `F400:01E0`, `F400:0160`).
 
 **S2 — Virtual devices and IRQ.** `#start=<device.exe>#` is recorded in the
 assembled `Program` and attached by the shared loader: `Traffic_Lights.exe`
@@ -66,3 +66,12 @@ deliberate limits: exact reference 5-byte ROM entry bodies are represented by
 the native entry byte, and robot map persistence/collision is not modeled.
 Gates after the full P1/P2 tree: check/lint 0, tests 616/616, hardware 6/6,
 differential 199/0 (85 local goldens), release builds ok.
+
+
+**L3 — PR #16 review corrections, 2026-12-31.** Added the native `INT 17h`
+printer entry at `F400:0400` (ROM entry byte plus service writing AL to port
+130 and returning status `90h`), so the reference printer vector is a real
+installed handler; `#start=` matching now uses the file stem so directory
+text cannot select the wrong device; `INT 19h` still stops only on the reset
+vector. Full matrix: check/lint 0, 633/633 tests, hardware 6/6, differential
+199/0, release builds ok (`odd/tasks/pr16-review.md`).
