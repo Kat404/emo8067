@@ -734,11 +734,21 @@ pub fn Cpu.keys_waiting(cpu: Cpu) -> u64 {
 /// nothing a browsing user did not mean to write, and a key queued
 /// behind another one cannot hide it.
 pub fn Cpu.asking_for_a_key(cpu: Cpu) -> bool {
-    !cpu.halted
-        && cpu.regs.segment(Seg.Cs) == ENTRY_SEGMENT
-        && cpu.regs.ip == KEYBOARD_ENTRY_OFFSET
-        && cpu.regs.byte(Reg8.Ah) == 0x00
-        && cpu.keys_waiting() == 0
+    if cpu.halted || cpu.regs.segment(Seg.Cs) != ENTRY_SEGMENT || cpu.keys_waiting() != 0u64 {
+        return false
+    }
+    if cpu.regs.ip == KEYBOARD_ENTRY_OFFSET {
+        return cpu.regs.byte(Reg8.Ah) == 0x00
+    }
+    if cpu.regs.ip == DOS_ENTRY_OFFSET {
+        let ah = cpu.regs.byte(Reg8.Ah)
+        let al = cpu.regs.byte(Reg8.Al)
+        if ah == 0x01u8 || ah == 0x07u8 || ah == 0x08u8 || ah == 0x0Au8 {
+            return true
+        }
+        return ah == 0x0Cu8 && (al == 0x01u8 || al == 0x06u8 || al == 0x07u8 || al == 0x08u8 || al == 0x0Au8)
+    }
+    false
 }
 
 /// The offset of the entry after the one at `offset`.

@@ -231,6 +231,18 @@ pub fn step(mut cpu: Cpu) -> Result<StepInfo, ExecError> {
                     next_ip: at
                 })
             }
+        } else if at == DOS_ENTRY_OFFSET {
+            if !dos_service(mut cpu) {
+                return .Ok(StepInfo {
+                    at: at
+                    opcode: ENTRY_BYTE
+                    next_ip: at
+                })
+            }
+        } else if at == MOUSE_ENTRY_OFFSET {
+            mouse_service(mut cpu)
+        } else if at == TERMINATE_ENTRY_OFFSET {
+            terminate_program(mut cpu, 0u8)
         }
     }
     let opcode = fetch_u8(mut cpu)

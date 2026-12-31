@@ -29,6 +29,10 @@ pub struct Cpu {
     pub history: History
     /// How deep the machine is in the calls it made.
     pub call_depth: i32
+    /// DOS services, virtual files and console output.
+    pub dos: DosState
+    /// Mouse driver state (`INT 33h`).
+    pub mouse: MouseState
 }
 
 /// A fresh processor: FLAGS start with interrupts enabled and bit 1 set.
@@ -43,6 +47,8 @@ pub fn Cpu.new() -> Cpu {
         bus: empty_bus()
         history: History.new(0)
         call_depth: 0
+        dos: DosState.new()
+        mouse: MouseState.new()
     }
     init(mut cpu)
     cpu
@@ -72,6 +78,10 @@ pub fn Cpu.interrupt(mut cpu: Cpu, n: u8) {
     let ip = cpu.regs.ip
     push(mut cpu, ip)
 
+    // The DOS, mouse and terminate vectors are installed lazily on their
+    // first use, so a program that never calls them leaves the reset memory
+    // layout unchanged.
+    install_lazy_vector(mut cpu, n)
     let at = n.to_u16() * 4u16
     let offset = cpu.mem.read_u16(0x0000, at)
     let segment = cpu.mem.read_u16(0x0000, at + 2u16)

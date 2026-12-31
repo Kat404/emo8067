@@ -55,9 +55,9 @@ test "bios verifier: s1 a machine whose vector table points elsewhere runs what 
 }
 
 test "bios verifier: s1 every other vector is untouched" {
-    let c = bios_test_machine([0xCD, 0x21])
+    let c = bios_test_machine([0xCD, 0x22])
     let _ = bios_test_step(mut c)
-    assert c.stop_reason == StopReason.Interrupt(0x21)
+    assert c.stop_reason == StopReason.Interrupt(0x22)
     assert c.regs.segment(.Cs) == 0x0000
     assert c.regs.ip == 0x0000
 

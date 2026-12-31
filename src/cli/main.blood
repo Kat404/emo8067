@@ -326,6 +326,7 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
                     break
                 }
                 match cpu.stop_reason {
+                    .Exit(_) => break,
                     .Interrupt(n) => {
                         if !handler_installed(cpu, n) {
                             let n_s = std.text.ascii_lower_str(fmt_u8(n))
@@ -355,6 +356,14 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
         eprintln_err("emo8067: ${never_reached} of the script's keys never reached the guest")
     }
 
+    if cpu.dos.output.len() > 0u64 {
+        println_out("--- dos output ---")
+        let dos_text = std.text.from_utf8_lossy(cpu.dos.output.view_of())
+        write_stdout(dos_text)
+        if !dos_text.ends_with("\n") {
+            write_stdout("\n")
+        }
+    }
     print_state(cpu, executed, max, failure)
     if golden {
         pages(cpu)
@@ -370,7 +379,10 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
     } else if waiting {
         .Ok(EXIT_WAITING_FOR_A_KEY)
     } else {
-        .Ok(0u8)
+        match cpu.stop_reason {
+            .Exit(code) => if code == 0u8 { .Ok(0u8) } else { .Ok(1u8) },
+            _ => .Ok(0u8),
+        }
     }
 }
 
@@ -740,6 +752,10 @@ priv fn print_state(cpu: emo8067.core.Cpu, executed: u64, max: u64, failure: Opt
     match failure {
         .Some(f) => println_out("STOP  ${f}")
         .None => {}
+    }
+    match cpu.stop_reason {
+        .Exit(code) => println_out("EXIT  ${code}"),
+        _ => {}
     }
 }
 
