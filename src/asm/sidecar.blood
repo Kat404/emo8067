@@ -14,6 +14,82 @@ priv fn pad_end(s: str, width: u64) -> str {
     if len >= width { s.clone() } else { "${s}${spaces(width - len)}" }
 }
 
+priv fn pad_start(s: str, width: u64) -> str {
+    let len = std.text.char_count(s)
+    if len >= width { s.clone() } else { "${spaces(width - len)}${s}" }
+}
+
+priv fn chunk_hex(bytes: Vec<u8>, start: u64, count: u64) -> str {
+    let out = ""
+    let i = 0u64
+    while i < count {
+        out.push(std.text.fmt_hex_u64_upper(bytes[start + i].to_u64(), 2))
+        out.push(" ")
+        i += 1u64
+    }
+    out
+}
+
+/// The `.list` sidecar: machine code beside the source, one entry per
+/// source line, 12 bytes per row, like the reference's generated listing.
+pub fn listing(p: emo8067.asm.program.Program, name: str) -> str {
+    let rule = std.text.repeat("=", 99u64)
+    let out = "EMU8086 GENERATED LISTING. MACHINE CODE <- SOURCE.\n \n"
+    out.push("${name} -- emo8067 assembler 0.1.0  \n \n")
+    out.push("[ emo8067 ] \n \n")
+    out.push("${rule}\n")
+    out.push("[LINE]     LOC: MACHINE CODE                          SOURCE\n")
+    out.push("${rule}\n \n")
+    let source_lines = p.source.lines()
+    let j = 0u64
+    let cursor = 0u64
+    let i = 0u64
+    while i < source_lines.len() {
+        let wanted = i + 1u64
+        while j < p.lines.len() && p.lines[j].number < wanted {
+            j += 1u64
+        }
+        let has = false
+        let at = 0u16
+        let line_bytes: Vec<u8> = []
+        while j < p.lines.len() && p.lines[j].number == wanted {
+            let entry = p.lines[j]
+            if !has {
+                at = entry.address
+                has = true
+            }
+            let k = 0u64
+            while k < entry.length && cursor < p.bytes.len() {
+                line_bytes.push(p.bytes[cursor])
+                cursor += 1u64
+                k += 1u64
+            }
+            j += 1u64
+        }
+        let number_text = pad_start("${wanted}", 4u64)
+        let source_text = source_lines[i].trim()
+        if has {
+            let address_text = std.text.fmt_hex_u64_upper(at.to_u64(), 4)
+            let first_count = if line_bytes.len() > 12u64 { 12u64 } else { line_bytes.len() }
+            let first_hex = chunk_hex(line_bytes, 0u64, first_count)
+            out.push("[${number_text}]    ${address_text}: ${pad_end(first_hex, 38u64)}${source_text}\n")
+            let pos = first_count
+            while pos < line_bytes.len() {
+                let remaining = line_bytes.len() - pos
+                let count = if remaining > 12u64 { 12u64 } else { remaining }
+                let row = chunk_hex(line_bytes, pos, count)
+                out.push("${spaces(16u64)}${pad_end(row, 36u64)}\n")
+                pos += count
+            }
+        } else {
+            out.push("[${number_text}]        : ${pad_end("", 38u64)}${source_text}\n")
+        }
+        i += 1u64
+    }
+    out.push("\n${rule}\n")
+    out
+}
+
 /// The `.symbol` sidecar: the reference's plain-text symbol table.
 pub fn symbol_table(p: emo8067.asm.program.Program, name: str) -> str {
     let rule = std.text.repeat("=", 99u64)

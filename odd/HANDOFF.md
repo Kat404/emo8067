@@ -14,12 +14,13 @@ a real open item, not a reminder.
 **Current state (2026-12-31):** the Blood workspace is pinned to 0.0.29
 (`workspace.blood`, lock refreshed to v0.0.29 commit
 `e81cbcb1b714fe58b5f7105029795fb684385674`; `blood rewrite` reports 0 files to
-change). `main` is at `58cf492` (PR #16, #17, #18 and #19 merged, including the
-CodeRabbit review fixes, the P3.1/P3.2 IDE-shell utilities and the P3.3
-virtual-drive panel and local examples browser); branch `feat/sidecars`
-carries the `.symbol`/`.debug`/`*.~asm` build sidecars
-(`odd/tasks/sidecars.md`). The Blood workspace has 654 tests (root 595 +
-GUI 59), lint 0 findings, 199 differential comparisons, the full 646,000-case
+change). `main` is at `d741cc4` (PR #16, #17, #18, #19 and #20 merged,
+including the CodeRabbit review fixes, the P3.1/P3.2 IDE-shell utilities, the
+P3.3 virtual-drive panel and local examples browser, and the
+`.symbol`/`.debug`/`*.~asm` build sidecars); branch `feat/listing` adds
+`<output>.list` (`odd/tasks/listing.md`) and the CodeGraph -> Graphify
+tooling cleanup. The Blood workspace has 656 tests (root 597 + GUI 59), lint
+0 findings, 199 differential comparisons, the full 646,000-case
 capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
 root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;
 the GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits

@@ -100,3 +100,30 @@ test "sidecar debug records map a macro call to its expanded bytes" {
     assert call.2 == 5u32 && call.3 == 5u32
     assert call.4 == 0x100u32 && call.5 == 0x101u32
 }
+
+test "sidecar listing shows machine code beside source" {
+    let source = "org 100h\nx db 1\nstart:\nmov ax, 1234h\nhlt\n"
+    let p = assembled(source)
+    let text = listing(p, "demo.com")
+    assert text.contains("EMU8086 GENERATED LISTING. MACHINE CODE <- SOURCE.")
+    assert text.contains("[LINE]     LOC: MACHINE CODE                          SOURCE")
+    assert text.contains("[   1]        :                                       org 100h\n")
+    assert text.contains("[   2]    0100: 01 ")
+    assert text.contains("x db 1\n")
+    assert text.contains("[   3]        :                                       start:\n")
+    assert text.contains("[   4]    0101: B8 34 12 ")
+    assert text.contains("mov ax, 1234h\n")
+    assert text.contains("[   5]    0104: F4 ")
+    assert text.contains("hlt\n")
+}
+
+test "sidecar listing wraps long bytes and aggregates macro expansion" {
+    let p = assembled("org 100h\nmsg db \"0123456789ABCDEF\"\n")
+    let text = listing(p, "demo.com")
+    assert text.contains("[   2]    0100: 30 31 32 33 34 35 36 37 38 39 41 42   msg db")
+    assert text.contains("                43 44 45 46 ")
+
+    let macro = listing(assembled("org 100h\ntwice macro\nnop\nnop\nendm\ntwice\n"), "demo.com")
+    assert macro.contains("[   6]    0100: 90 90 ")
+    assert macro.lines().len() > 0
+}

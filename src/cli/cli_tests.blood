@@ -488,6 +488,10 @@ test "cli: build writes symbol debug and original source sidecars" {
             assert debug.len() == 5u64 * 24u64
             let original = std.sys.Fs.read_text("${output}.~asm")?
             assert original == source
+            let listing = std.sys.Fs.read_text("${output}.list")?
+            assert std.text.contains(listing, "EMU8086 GENERATED LISTING. MACHINE CODE <- SOURCE.")
+            assert std.text.contains(listing, "[   4]    0101: B8 34 12 ")
+            assert std.text.contains(listing, "mov ax, 1234h")
         }
     }
 }

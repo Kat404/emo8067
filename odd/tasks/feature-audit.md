@@ -71,7 +71,7 @@ Status: plan only; P0, P1 and P2 are implemented on PR #16
 | CLI `build` command writing `.bin/.com/.exe/.binf` | Missing | No build command; CLI has only `run` and `disasm` |
 | Apply `#MEM=` before execution in CLI and debugger | Missing | `MemoryWrite` parsed/rendered to `.binf`, but both loaders ignore it |
 | Auto output type (COM with `ORG 100h`, EXE with stack segment) | Missing | `validate_build` checks only explicitly set `Output`; reference auto-selects |
-| `.symbol`, `.debug`, `.list`, `*.~asm` sidecar files | `.symbol`/`.debug`/`*.~asm` complete | `src/asm/sidecar.blood`, CLI `build` (`odd/tasks/sidecars.md`); `.list` remains unemitted |
+| `.symbol`, `.debug`, `.list`, `*.~asm` sidecar files | Complete | `src/asm/sidecar.blood`, CLI `build` (`odd/tasks/sidecars.md`, `odd/tasks/listing.md`) |
 | `.RADIX` directive | Unsupported | Reference `version.txt`; current `directives.blood` DOTTED list omits RADIX |
 | External FASM/MASM integration (`#fasm#`, `#masm#`) | Parsed as no-ops | Reference invokes external assemblers; probably out of scope for FOSS parity |
 | Reference assembler byte goldens | Unavailable | Reference is PE32 with no wine/dosbox/dosemu; local `goldens/` are emulator state snapshots |

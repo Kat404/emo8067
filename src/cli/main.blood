@@ -603,6 +603,12 @@ priv fn build_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sy
         .Ok(_) => {}
         .Err(msg) => return .Err(msg)
     }
+    let listing_path = "${output_path}.list"
+    let listing_text = emo8067.asm.sidecar.listing(checked, sidecar_name)
+    match write_sidecar_text(listing_path, listing_text) {
+        .Ok(_) => {}
+        .Err(msg) => return .Err(msg)
+    }
     println_out("built ${output_path}: ${len} bytes")
     .Ok(0u8)
 }
