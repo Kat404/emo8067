@@ -1,0 +1,102 @@
+namespace emo8067.asm.sidecar
+
+priv fn assembled(source: str) -> emo8067.asm.program.Program {
+    match emo8067.asm.program.assemble_program(source) {
+        .Ok(p) => p
+        .Err(_) => {
+            assert false
+            emo8067.asm.program.Program.empty()
+        }
+    }
+}
+
+priv fn record(bytes: Vec<u8>, index: u64) -> (u32, u32, u32, u32, u32, u32) {
+    let at = index * 24u64
+    let a = (bytes[at].to_u32())
+        | (bytes[at + 1u64].to_u32() << 8u32)
+        | (bytes[at + 2u64].to_u32() << 16u32)
+        | (bytes[at + 3u64].to_u32() << 24u32)
+    let b = (bytes[at + 4u64].to_u32())
+        | (bytes[at + 5u64].to_u32() << 8u32)
+        | (bytes[at + 6u64].to_u32() << 16u32)
+        | (bytes[at + 7u64].to_u32() << 24u32)
+    let c = (bytes[at + 8u64].to_u32())
+        | (bytes[at + 9u64].to_u32() << 8u32)
+        | (bytes[at + 10u64].to_u32() << 16u32)
+        | (bytes[at + 11u64].to_u32() << 24u32)
+    let d = (bytes[at + 12u64].to_u32())
+        | (bytes[at + 13u64].to_u32() << 8u32)
+        | (bytes[at + 14u64].to_u32() << 16u32)
+        | (bytes[at + 15u64].to_u32() << 24u32)
+    let e = (bytes[at + 16u64].to_u32())
+        | (bytes[at + 17u64].to_u32() << 8u32)
+        | (bytes[at + 18u64].to_u32() << 16u32)
+        | (bytes[at + 19u64].to_u32() << 24u32)
+    let f = (bytes[at + 20u64].to_u32())
+        | (bytes[at + 21u64].to_u32() << 8u32)
+        | (bytes[at + 22u64].to_u32() << 16u32)
+        | (bytes[at + 23u64].to_u32() << 24u32)
+    (a, b, c, d, e, f)
+}
+
+test "sidecar symbol table lists variables labels and procs" {
+    let source = "org 100h\nx db 1\nw dw 2\nd dd 3\nstart:\nnop\nworker proc\nret\nendp\nend\n"
+    let p = assembled(source)
+    assert p.source == source
+    assert original_source(p) == source
+    assert p.symbols.len() == 5
+    assert p.symbols[0] == (emo8067.asm.program.Symbol { name: "x", address: 0x100, size: 1, kind: .Var })
+    assert p.symbols[1] == (emo8067.asm.program.Symbol { name: "w", address: 0x101, size: 2, kind: .Var })
+    assert p.symbols[2] == (emo8067.asm.program.Symbol { name: "d", address: 0x103, size: 4, kind: .Var })
+    assert p.symbols[3] == (emo8067.asm.program.Symbol { name: "start", address: 0x107, size: 0, kind: .Label })
+    assert p.symbols[4] == (emo8067.asm.program.Symbol { name: "worker", address: 0x108, size: 0, kind: .Near })
+    let table = symbol_table(p, "demo.com")
+    assert table.contains("< THE SYMBOL TABLE >  demo.com")
+    assert table.contains("Name                     \tOffset    \tSize      \tType      \tSegment   ")
+    assert table.contains("x                        \t00100     \t1         \tVAR       \t(NOSEG)   ")
+    assert table.contains("d                        \t00103     \t4         \tVAR       \t(NOSEG)   ")
+    assert table.contains("start                    \t00107     \t-1        \tLABEL     \t(NOSEG)   ")
+    assert table.contains("worker                   \t00108     \t-1        \tNEAR      \t(NOSEG)   ")
+    assert table.contains("< END >")
+}
+
+priv fn check_record(
+    bytes: Vec<u8>,
+    index: u64,
+    offset: u32,
+    length: u32,
+    line: u32,
+    first: u32,
+    last: u32,
+) {
+    let r = record(bytes, index)
+    assert r.0 == offset
+    assert r.1 == length
+    assert r.2 == line
+    assert r.3 == line
+    assert r.4 == first
+    assert r.5 == last
+}
+
+test "sidecar debug records map source lines to addresses" {
+    let source = "org 100h\nmov ax, 1234h\nvars:\nx db 1\nhere:\nnop\n"
+    let p = assembled(source)
+    let bytes = debug_bytes(p)
+    assert bytes.len() == 6u64 * 24u64
+    check_record(bytes, 0, 0u32, 9u32, 0u32, 0xFFFF_FFFFu32, 0u32)
+    check_record(bytes, 1, 9u32, 14u32, 1u32, 0x100u32, 0x102u32)
+    check_record(bytes, 2, 23u32, 6u32, 2u32, 0xFFFF_FFFFu32, 0u32)
+    check_record(bytes, 3, 29u32, 7u32, 3u32, 0x103u32, 0x103u32)
+    check_record(bytes, 4, 36u32, 6u32, 4u32, 0xFFFF_FFFFu32, 0u32)
+    check_record(bytes, 5, 42u32, 4u32, 5u32, 0x104u32, 0x104u32)
+}
+
+test "sidecar debug records map a macro call to its expanded bytes" {
+    let source = "org 100h\ntwice macro\nnop\nnop\nendm\ntwice\n"
+    let p = assembled(source)
+    let bytes = debug_bytes(p)
+    assert bytes.len() == 6u64 * 24u64
+    let call = record(bytes, 5)
+    assert call.2 == 5u32 && call.3 == 5u32
+    assert call.4 == 0x100u32 && call.5 == 0x101u32
+}

@@ -462,3 +462,32 @@ test "cli: build refuses an output path that equals its binf sidecar" {
         assert kept == "original"
     }
 }
+
+test "cli: build writes symbol debug and original source sidecars" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-sidecars")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let src = std.path.join(dir.path(), "side.asm")
+            let source = "org 100h\nx db 1\nstart:\nmov ax, 1234h\nhlt\n"
+            std.sys.write_text(src, source)?
+            let output = std.path.join(dir.path(), "custom.com")
+            let args: [str; 4] = ["build", src, "-o", output.clone()]
+            assert dispatch(args[0..4]) == .Ok(0u8)
+            let symbol = std.sys.Fs.read_text("${output}.symbol")?
+            assert std.text.contains(symbol, "custom.com")
+            assert std.text.contains(symbol, "x                        \t00100     \t1         \tVAR       \t(NOSEG)   ")
+            assert std.text.contains(symbol, "start                    \t00101     \t-1        \tLABEL     \t(NOSEG)   ")
+            let debug = std.sys.Fs.read("${output}.debug")?
+            assert debug.len() == 5u64 * 24u64
+            let original = std.sys.Fs.read_text("${output}.~asm")?
+            assert original == source
+        }
+    }
+}

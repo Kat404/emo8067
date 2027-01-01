@@ -581,8 +581,50 @@ priv fn build_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sy
         }
         .None => {}
     }
+    let sidecar_name = match std.path.file_name_view(output_path) {
+        .Some(v) => std.text.concat(v, "")
+        .None => output_path.clone()
+    }
+    let symbol_path = "${output_path}.symbol"
+    let symbol_text = emo8067.asm.sidecar.symbol_table(checked, sidecar_name)
+    match write_sidecar_text(symbol_path, symbol_text) {
+        .Ok(_) => {}
+        .Err(msg) => return .Err(msg)
+    }
+    let debug_path = "${output_path}.debug"
+    let debug = emo8067.asm.sidecar.debug_bytes(checked)
+    match write_sidecar_bytes(debug_path, debug) {
+        .Ok(_) => {}
+        .Err(msg) => return .Err(msg)
+    }
+    let source_path = "${output_path}.~asm"
+    let source_text = emo8067.asm.sidecar.original_source(checked)
+    match write_sidecar_text(source_path, source_text) {
+        .Ok(_) => {}
+        .Err(msg) => return .Err(msg)
+    }
     println_out("built ${output_path}: ${len} bytes")
     .Ok(0u8)
+}
+
+priv fn write_sidecar_text(path: str, text: str) -> Result<(), str> needs { std.sys.Fs } {
+    let outcome: Result<(), str> = try {
+        std.sys.write_text(path, text)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err("${path}: could not write file")
+    }
+    outcome
+}
+
+priv fn write_sidecar_bytes(path: str, bytes: Vec<u8>) -> Result<(), str> needs { std.sys.Fs } {
+    let outcome: Result<(), str> = try {
+        std.sys.Fs.write(path, bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err("${path}: could not write file")
+    }
+    outcome
 }
 
 priv fn write_boot_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Stdio } {

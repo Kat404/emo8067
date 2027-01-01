@@ -14,11 +14,12 @@ a real open item, not a reminder.
 **Current state (2026-12-31):** the Blood workspace is pinned to 0.0.29
 (`workspace.blood`, lock refreshed to v0.0.29 commit
 `e81cbcb1b714fe58b5f7105029795fb684385674`; `blood rewrite` reports 0 files to
-change). `main` is at `e97d01b` (PR #16, #17 and #18 merged, including the CodeRabbit
-review fixes and the P3.1/P3.2 IDE-shell utilities); the active P3.3 branch
-`feat/ide-floppies` carries the virtual-drive panel and local examples
-browser. The Blood workspace has 650 tests (root +
-GUI), lint 0 findings, 199 differential comparisons, the full 646,000-case
+change). `main` is at `58cf492` (PR #16, #17, #18 and #19 merged, including the
+CodeRabbit review fixes, the P3.1/P3.2 IDE-shell utilities and the P3.3
+virtual-drive panel and local examples browser); branch `feat/sidecars`
+carries the `.symbol`/`.debug`/`*.~asm` build sidecars
+(`odd/tasks/sidecars.md`). The Blood workspace has 654 tests (root 595 +
+GUI 59), lint 0 findings, 199 differential comparisons, the full 646,000-case
 capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
 root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;
 the GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits
@@ -34,7 +35,9 @@ workspace utilities are merged on `main` (PR #17): embedded templates, base
 converter/ASCII charmap, symbol viewer and HTML export over `ui`/`ui.app`
 (`odd/tasks/ide-shell.md`). P3.2 source editor and split views are merged on
 `main` (PR #18, `odd/tasks/ide-editor.md`). P3.3 virtual drives and examples
-browser are on `feat/ide-floppies` (`odd/tasks/ide-floppies.md`).
+browser are merged on `main` (PR #19, `odd/tasks/ide-floppies.md`). The CLI
+`build` command emits the sidecars `odd/tasks/sidecars.md` records
+(`<output>.symbol`, `<output>.debug`, `<output>.~asm`).
 
 The rewrite plan and log live in `odd/tasks/blood-rewrite.md`.
 The tree is 100% Blood: the T16 cutover `8383657` removed the Rust crates,
