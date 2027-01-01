@@ -451,6 +451,8 @@ priv fn header(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
             v.button("tools", "tools", .ToggleTools)
             v.button("symbols", "symbols", .ToggleSymbols)
             v.button("export-html", "export HTML", .ExportHtml)
+            v.button("floppies", "floppies", .ToggleFloppies)
+            v.button("examples", "examples", .ToggleExamples)
         })
         let editing = app_ref.debugger.ui.edit.clone()
         match editing {
@@ -819,6 +821,54 @@ priv fn symbols_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.
     })
 }
 
+priv fn floppies_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("floppies-panel", ui.Box { gap: 2.0 }, |mut v| {
+        section(mut v, "virtual drives", emo8067.gui.theme.text_secondary())
+        let d = 0u8
+        while d < 4u8 {
+            let mounted = app_ref.debugger.cpu.floppy_present(d)
+            let state = if mounted { "mounted" } else { "empty" }
+            let drive = d
+            v.row_ix(d.to_u64(), ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_secondary()) })
+                v.label_styled("drive ${drive} (${emo8067.gui.app.floppy_filename(drive)}): ${state}", st)
+                v.button("mount-${drive}", "mount", .Drive { drive: drive, action: .Mount })
+                v.button("new-${drive}", "new", .Drive { drive: drive, action: .New })
+                v.button("eject-${drive}", "eject", .Drive { drive: drive, action: .Eject })
+                v.button("write-boot-${drive}", "write boot", .Drive { drive: drive, action: .WriteBoot })
+                v.button("boot-${drive}", "boot", .Drive { drive: drive, action: .Boot })
+            })
+            d += 1u8
+        }
+    })
+}
+
+priv fn examples_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
+    let app_ref = app
+    v.col("examples-panel", ui.Box { gap: 2.0 }, |mut v| {
+        section(mut v, "examples", emo8067.gui.theme.text_secondary())
+        if app_ref.examples.len() == 0u64 {
+            let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_muted()) })
+            v.label_styled("no local examples under re/extracted/app/examples", st)
+        } else {
+            v.scroll("examples-list", ui.Box { w: .Fill, h: .Fixed(140.0), gap: 0.0 }, |mut v| {
+                let i = 0u64
+                while i < app_ref.examples.len() {
+                    let name = app_ref.examples[i].clone()
+                    let click_name = name.clone()
+                    v.row_ix(i, ui.Box { gap: 8.0 }, |mut v| {
+                        v.on_click(.LoadExample { name: click_name.clone() })
+                        let st = v.style(ui.Style { color: .Some(emo8067.gui.theme.text_primary()) })
+                        v.label_styled(name.clone(), st)
+                    })
+                    i += 1u64
+                }
+            })
+        }
+    })
+}
+
 priv fn console_panel(mut v: ui.View<emo8067.gui.app.Msg>, app: emo8067.gui.app.App) {
     let app_ref = app
     v.col("console", ui.Box { gap: 0.0, h: .Fill }, |mut v| {
@@ -934,6 +984,12 @@ pub fn draw(app: emo8067.gui.app.App, mut v: ui.View<emo8067.gui.app.Msg>) {
         if app_ref.tools_open {
             tools_panel(mut v, app_ref)
         }
+        if app_ref.floppies_open {
+            floppies_panel(mut v, app_ref)
+        }
+        if app_ref.examples_open {
+            examples_panel(mut v, app_ref)
+        }
         v.row("panels", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
             v.col("left", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 2.0 }, |mut v| {
                 registers_panel(mut v, app_ref)
@@ -1033,6 +1089,10 @@ pub fn update(
         .AssembleSource => { let _ = app.compile_document() }
         .AssembleRun => app.assemble_and_run()
         .EditorChanged { change } => { let _ = app.apply_editor_change(move change) }
+        .ToggleFloppies => app.toggle_floppies()
+        .Drive { drive, action } => app.request_drive(drive, action)
+        .ToggleExamples => app.toggle_examples()
+        .LoadExample { name } => app.request_example(name)
         .Key { key } => app.event_key(key, false)
     }
     if app.prompt_is_up() {

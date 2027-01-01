@@ -166,3 +166,20 @@ test "bios extra: int 13 read logs destination writes for rewind" {
     assert c.rewind() is .Some(_)
     assert c.mem.read_u8(0x2000, 0x0000) == 0x00u8
 }
+
+test "bios extra: boot from floppy loads sector zero and starts at 7c00" {
+    let c = Cpu.new()
+    let image = Vec.filled<u8>(FLOPPY_SIZE, 0u8)
+    image[0] = 0xB8u8
+    image[1] = 0x34u8
+    image[2] = 0x12u8
+    image[3] = 0xF4u8
+    c.attach_floppy(0u8, image)
+    assert c.boot_from_floppy(0u8)
+    assert c.regs.segment(.Cs) == 0u16 && c.regs.ip == 0x7C00u16
+    assert c.mem.read_u8(0, 0x7C00) == 0xB8u8
+    assert c.step().is_ok()
+    assert c.step().is_ok()
+    assert c.regs.word(Reg16.Ax) == 0x1234u16
+    assert c.halted
+}

@@ -107,3 +107,35 @@ pub fn Cpu.write_floppy_sector(mut cpu: Cpu, drive: u8, lba: u64, physical: u32)
     cpu.floppy.dirty[drive.to_u64()] = true
     true
 }
+
+pub fn Cpu.clear_floppy_dirty(mut cpu: Cpu, drive: u8) {
+    if drive < 4u8 {
+        cpu.floppy.dirty[drive.to_u64()] = false
+    }
+}
+
+pub fn Cpu.copy_floppies_from(mut cpu: Cpu, other: Cpu) {
+    let d = 0u64
+    while d < 4u64 {
+        cpu.floppy.disks[d] = other.floppy.disks[d].clone()
+        cpu.floppy.dirty[d] = other.floppy.dirty[d]
+        d += 1u64
+    }
+}
+
+/// Load sector 0 of `drive` at 0000:7C00 and start there, like the BIOS boot.
+pub fn Cpu.boot_from_floppy(mut cpu: Cpu, drive: u8) -> bool {
+    if !cpu.read_floppy_sector(drive, 0u64, 0x7C00u32) {
+        return false
+    }
+    cpu.regs.set_segment(Seg.Cs, 0u16)
+    cpu.regs.ip = 0x7C00u16
+    cpu.regs.set_segment(Seg.Ds, 0u16)
+    cpu.regs.set_segment(Seg.Es, 0u16)
+    cpu.regs.set_segment(Seg.Ss, 0u16)
+    cpu.regs.set_word(Reg16.Sp, 0x7C00u16)
+    cpu.halted = false
+    cpu.stop_reason = StopReason.None
+    cpu.call_depth = 0
+    true
+}
