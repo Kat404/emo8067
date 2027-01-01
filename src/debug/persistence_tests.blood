@@ -1,0 +1,94 @@
+namespace emo8067.debug.persistence
+
+test "vdrive loads and saves host files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-vdrive")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let root = std.path.join(dir.path(), "vdrive")
+        std.sys.Fs.make_dir_all(std.path.join(root, "work"))?
+        std.sys.write_text(std.path.join(root, "work/a.txt"), "hello")?
+        let cpu = emo8067.core.Cpu.new()
+        match load_vdrive(mut cpu, root) {
+            .Ok(_) => {}
+            .Err(msg) => { assert false; let _ = msg }
+        }
+        assert cpu.dos.dirs.len() == 1 && cpu.dos.dirs[0] == "work"
+        assert cpu.dos.files.len() == 1
+        assert cpu.dos.files[0].path == "work/a.txt"
+        let data: Vec<u8> = []
+        for b in std.bytes.of_str("world") {
+            data.push(b)
+        }
+        cpu.dos.files[0].data = data
+        cpu.dos.files.push(emo8067.core.DosFile {
+            path: "new.txt"
+            data: [0x21u8, 0x22u8]
+            attr: 0u8
+            alive: true
+            time: 0u16
+            date: 0x0021u16
+        })
+        let out = std.path.join(dir.path(), "out")
+        match save_vdrive(cpu, out) {
+            .Ok(_) => {}
+            .Err(msg) => { assert false; let _ = msg }
+        }
+        assert std.sys.Fs.read_text(std.path.join(out, "work/a.txt"))? == "world"
+        let new_bytes = std.sys.Fs.read(std.path.join(out, "new.txt"))?
+        assert new_bytes.len() == 2 && new_bytes[0] == 0x21
+        cpu.dos.files[0].alive = false
+        match save_vdrive(cpu, out) {
+            .Ok(_) => {}
+            .Err(msg) => { assert false; let _ = msg }
+        }
+        assert !(std.sys.Fs.exists(std.path.join(out, "work/a.txt")) ?? false)
+    }
+}
+
+test "robot map loads and saves 54-byte files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("emo8067-robotmap")?
+        defer {
+            let _ = try { dir.close()? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                }
+            }
+        }
+        let path = std.path.join(dir.path(), "robot_map.dat")
+        let cells = Vec.filled<u8>(54u64, 0u8)
+        cells[0u64] = 2u8
+        std.sys.Fs.write(path, cells)?
+        let cpu = emo8067.core.Cpu.new()
+        cpu.bus.attach_robot()
+        match load_robot_map(mut cpu, path) {
+            .Ok(_) => {}
+            .Err(msg) => { assert false; let _ = msg }
+        }
+        assert cpu.bus.robot.has_map()
+        assert cpu.bus.robot.position() == (0, 0)
+        cpu.bus.robot.command(3)
+        let out = std.path.join(dir.path(), "out_map.dat")
+        match save_robot_map(cpu, out) {
+            .Ok(_) => {}
+            .Err(msg) => { assert false; let _ = msg }
+        }
+        let saved = std.sys.Fs.read(out)?
+        assert saved.len() == 54u64 && saved[0] == 1u8
+
+        let bad = std.path.join(dir.path(), "bad.dat")
+        std.sys.write_text(bad, "xx")?
+        let cpu2 = emo8067.core.Cpu.new()
+        cpu2.bus.attach_robot()
+        match load_robot_map(mut cpu2, bad) {
+            .Err(msg) => assert std.text.contains(msg, "54"),
+            .Ok(_) => assert false,
+        }
+    }
+}

@@ -111,9 +111,11 @@ emu8086-style plain-text symbol table), `<output>.debug` (24-byte
 little-endian records mapping source lines to machine address ranges) and
 `<output>.~asm` (the assembled source). `write-boot <floppy-image> <boot-file>` installs
 a 512-byte boot sector; `--floppy N:PATH` attaches a 1.44 MiB floppy image
-(`FLOPPY_0..3` are auto-loaded from the working directory when present), and
-`--memory-map FILE` applies a custom `address - file` memory map (with
-`NO_SYS_INFO`).
+(`FLOPPY_0..3` are auto-loaded from the working directory when present),
+`--vdrive DIR` (or `EMU8067_VDRIVE`) backs the `INT 21h` filesystem with a
+host directory, `--robot-map FILE` loads/saves the 54-byte robot map
+(`robot_map.dat` is used when present), and `--memory-map FILE` applies a
+custom `address - file` memory map (with `NO_SYS_INFO`).
 
 The generated opcode tables are checked with
 `python3 tools/gen_opcode_table.py --check`; the transcription gates are
@@ -161,9 +163,11 @@ the transcription gates and the recorded reference gate are green in CI.
 
 `INT 21h` implements DOS console I/O (`01h`, `02h`, `05h`, `06h`, `07h`, `08h`,
 `09h`, `0Ah`, `0Bh`, `0Ch`), drive/vector/date-time (`0Eh`, `19h`, `25h`, `2Ah`,
-`2Ch`, `35h`), termination (`4Ch`; `INT 20h`), and an in-memory DOS filesystem
+`2Ch`, `35h`), termination (`4Ch`; `INT 20h`), and a DOS filesystem
 (`39h`, `3Ah`, `3Bh`, `3Ch`, `3Dh`, `3Eh`, `3Fh`, `40h`, `41h`, `42h`, `43h`,
-`47h`, `56h`). `INT 33h` implements the mouse driver (`0000h`–`0004h`). The
+`47h`, `56h`) that stays in memory by default and is backed by a host
+directory through `--vdrive DIR` / `EMU8067_VDRIVE` (loaded before the run
+and written back after it). `INT 33h` implements the mouse driver (`0000h`–`0004h`). The
 ROM entries for `INT 20h`, `INT 21h` and `INT 33h` are installed lazily on
 first use, so programs that never call them keep the original reset layout.
 DOS console bytes are emitted by `run` under a `--- dos output ---` section;
@@ -174,8 +178,10 @@ BDA equipment/memory words and implements `INT 11h`, `12h`, `13h` (floppy
 read/write over optional images), `15h/86h`, `17h` (printer), `19h` and
 `1Ah/00h`; DOS adds `48h`, `4Eh/4Fh`, `57h` and DTA support. `#start=<device.exe>#` attaches the
 built-in traffic-light, stepper/robot, LED, thermometer, printer, VGA-state
-and simple device port models; `Cpu.raise_hardware_interrupt` delivers host
-interrupts only when IF is set.
+and simple device port models; the robot honours the reference's 9x6 map
+(walls, lamps, collisions, examine/switch commands) and loads/saves it
+through `--robot-map` (default `robot_map.dat` when present).
+`Cpu.raise_hardware_interrupt` delivers host interrupts only when IF is set.
 
 ## Licence
 

@@ -158,3 +158,48 @@ test "start device names ignore directory text and match the file stem" {
     cpu.attach_start_device(.Some("dir-thermometer\\Robot.exe"))
     assert cpu.bus.has(9) && !cpu.bus.has(125)
 }
+
+test "robot map drives walls lamps and collisions" {
+    let bus = DeviceBus.new()
+    bus.attach_robot()
+    let cells = Vec.filled<u8>(ROBOT_MAP_SIZE, 0u8)
+    cells[1u64 * ROBOT_MAP_WIDTH + 0u64] = 2u8
+    cells[0u64] = 11u8
+    cells[1u64 * ROBOT_MAP_WIDTH + 1u64] = 7u8
+    assert bus.robot.load_map(cells)
+    assert bus.robot.position() == (0, 1)
+    assert bus.robot.facing() == 0
+    bus.robot.command(4)
+    assert bus.robot.data() == 8
+    bus.robot.command(5)
+    bus.robot.command(4)
+    assert bus.robot.data() == 7
+    bus.robot.command(6)
+    bus.robot.command(4)
+    assert bus.robot.data() == 8
+    bus.robot.command(3)
+    bus.robot.command(1)
+    assert (bus.robot.status() & ROBOT_STATUS_ERROR) != 0
+    assert bus.robot.position() == (0, 1)
+    bus.robot.command(3)
+    bus.robot.command(1)
+    assert (bus.robot.status() & ROBOT_STATUS_ERROR) == 0
+    assert bus.robot.position() == (0, 2)
+    let saved = bus.robot.map_bytes() ?? []
+    assert saved.len() == ROBOT_MAP_SIZE
+    assert saved[0u64] == 11u8
+    assert saved[2u64 * ROBOT_MAP_WIDTH + 0u64] == 4u8
+    assert saved[1u64 * ROBOT_MAP_WIDTH + 0u64] == 0u8
+}
+
+test "robot default map matches the reference layout" {
+    let robot = Robot.new()
+    robot.use_default_map()
+    assert robot.has_map()
+    assert robot.position() == (3, 3)
+    assert robot.facing() == 0
+    let bytes = robot.map_bytes() ?? []
+    assert bytes[3u64 * ROBOT_MAP_WIDTH + 3u64] == 2u8
+    assert bytes[1u64 * ROBOT_MAP_WIDTH + 4u64] == 7u8
+    assert bytes[0u64 * ROBOT_MAP_WIDTH + 7u64] == 11u8
+}

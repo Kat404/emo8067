@@ -95,6 +95,16 @@ pub const ROBOT_STATUS_NEW_DATA: u8 = 1 << 0
 pub const ROBOT_STATUS_BUSY: u8 = 1 << 1
 pub const ROBOT_STATUS_ERROR: u8 = 1 << 2
 
+/// The reference robot map: 9 columns by 6 rows, one byte per cell.
+pub const ROBOT_MAP_WIDTH: u64 = 9
+pub const ROBOT_MAP_HEIGHT: u64 = 6
+pub const ROBOT_MAP_SIZE: u64 = 54
+
+priv const ROBOT_CELL_EMPTY: u8 = 0
+priv const ROBOT_CELL_WALL: u8 = 7
+priv const ROBOT_CELL_LAMP_ON: u8 = 10
+priv const ROBOT_CELL_LAMP_OFF: u8 = 11
+
 /// The robot: command port 9, data port 10, status port 11.
 pub struct Robot {
     priv data: u8
@@ -103,6 +113,7 @@ pub struct Robot {
     priv y: i16
     priv facing: u8
     priv lamps: Vec<(i16, i16)>
+    priv map: Vec<u8>
 }
 
 pub fn Robot.new() -> Robot {
@@ -113,6 +124,148 @@ pub fn Robot.new() -> Robot {
         y: 0
         facing: 0
         lamps: []
+        map: []
+    }
+}
+
+priv fn robot_map_index(x: i16, y: i16) -> Option<u64> {
+    if x < 0i16 || y < 0i16 || x >= ROBOT_MAP_WIDTH.to_i16() || y >= ROBOT_MAP_HEIGHT.to_i16() {
+        return .None
+    }
+    .Some(y.to_u64() * ROBOT_MAP_WIDTH + x.to_u64())
+}
+
+priv fn robot_facing_of_cell(cell: u8) -> Option<u8> {
+    if cell == 1u8 {
+        .Some(1u8)
+    } else if cell == 2u8 {
+        .Some(0u8)
+    } else if cell == 3u8 {
+        .Some(3u8)
+    } else if cell == 4u8 {
+        .Some(2u8)
+    } else {
+        .None
+    }
+}
+
+priv fn robot_cell_of_facing(facing: u8) -> u8 {
+    if facing == 0u8 {
+        2u8
+    } else if facing == 1u8 {
+        1u8
+    } else if facing == 2u8 {
+        4u8
+    } else {
+        3u8
+    }
+}
+
+priv fn robot_front(r: Robot) -> (i16, i16) {
+    if r.facing == 0u8 {
+        (r.x, r.y - 1i16)
+    } else if r.facing == 1u8 {
+        (r.x + 1i16, r.y)
+    } else if r.facing == 2u8 {
+        (r.x, r.y + 1i16)
+    } else {
+        (r.x - 1i16, r.y)
+    }
+}
+
+priv fn robot_refresh_lamps(mut r: Robot) {
+    let lamps: Vec<(i16, i16)> = []
+    let y = 0u64
+    while y < ROBOT_MAP_HEIGHT {
+        let x = 0u64
+        while x < ROBOT_MAP_WIDTH {
+            if r.map[y * ROBOT_MAP_WIDTH + x] == ROBOT_CELL_LAMP_ON {
+                lamps.push((x.to_i16(), y.to_i16()))
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    r.lamps = lamps
+}
+
+/// Whether a map is loaded for this robot.
+pub fn Robot.has_map(r: Robot) -> bool {
+    r.map.len() == ROBOT_MAP_SIZE
+}
+
+/// Load the reference's 54-byte robot map, locating its robot cell.
+pub fn Robot.load_map(mut r: Robot, bytes: Vec<u8>) -> bool {
+    if bytes.len() != ROBOT_MAP_SIZE {
+        return false
+    }
+    let cells: Vec<u8> = []
+    for b in bytes {
+        cells.push(b)
+    }
+    let found = false
+    let rx = 0i16
+    let ry = 0i16
+    let facing = 0u8
+    let y = 0u64
+    while y < ROBOT_MAP_HEIGHT {
+        let x = 0u64
+        while x < ROBOT_MAP_WIDTH {
+            let idx = y * ROBOT_MAP_WIDTH + x
+            let cell = cells[idx]
+            match robot_facing_of_cell(cell) {
+                .Some(value) => {
+                    if !found {
+                        rx = x.to_i16()
+                        ry = y.to_i16()
+                        facing = value
+                        found = true
+                    } else {
+                        cells[idx] = ROBOT_CELL_EMPTY
+                    }
+                }
+                .None => {}
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    if !found {
+        rx = 0i16
+        ry = 0i16
+        facing = 0u8
+        cells[0] = robot_cell_of_facing(0u8)
+    }
+    r.map = cells
+    r.x = rx
+    r.y = ry
+    r.facing = facing
+    r.data = 0u8
+    r.status = 0u8
+    robot_refresh_lamps(mut r)
+    true
+}
+
+/// The map the reference creates when `robot_map.dat` is absent.
+pub fn Robot.use_default_map(mut r: Robot) {
+    let cells = Vec.filled<u8>(ROBOT_MAP_SIZE, ROBOT_CELL_EMPTY)
+    cells[3u64 * ROBOT_MAP_WIDTH + 3u64] = 2u8
+    cells[0u64 * ROBOT_MAP_WIDTH + 7u64] = ROBOT_CELL_LAMP_OFF
+    cells[1u64 * ROBOT_MAP_WIDTH + 1u64] = ROBOT_CELL_LAMP_OFF
+    cells[2u64 * ROBOT_MAP_WIDTH + 0u64] = ROBOT_CELL_LAMP_OFF
+    cells[4u64 * ROBOT_MAP_WIDTH + 7u64] = ROBOT_CELL_LAMP_OFF
+    cells[1u64 * ROBOT_MAP_WIDTH + 4u64] = ROBOT_CELL_WALL
+    cells[1u64 * ROBOT_MAP_WIDTH + 8u64] = ROBOT_CELL_WALL
+    cells[4u64 * ROBOT_MAP_WIDTH + 2u64] = ROBOT_CELL_WALL
+    let _ = r.load_map(cells)
+}
+
+/// The 54-byte map, if one is loaded.
+pub fn Robot.map_bytes(r: Robot) -> Option<Vec<u8>> {
+    if r.map.len() == ROBOT_MAP_SIZE {
+        .Some(r.map.clone())
+    } else {
+        .None
     }
 }
 
@@ -141,6 +294,10 @@ pub fn Robot.lamp_count(r: Robot) -> u64 {
 }
 
 pub fn Robot.command(mut r: Robot, value: u8) {
+    if r.map.len() == ROBOT_MAP_SIZE {
+        robot_command_map(mut r, value)
+        return
+    }
     r.status &= ~ROBOT_STATUS_NEW_DATA
     r.status &= ~ROBOT_STATUS_ERROR
     if value == 0 {
@@ -173,6 +330,95 @@ pub fn Robot.command(mut r: Robot, value: u8) {
     } else {
         r.status |= ROBOT_STATUS_ERROR
     }
+}
+
+priv fn robot_command_map(mut r: Robot, value: u8) {
+    r.status &= ~ROBOT_STATUS_NEW_DATA
+    r.status &= ~ROBOT_STATUS_ERROR
+    if value == 0u8 {
+        return
+    }
+    if value == 1u8 {
+        let (fx, fy) = robot_front(r)
+        let target = match robot_map_index(fx, fy) {
+            .Some(idx) => idx
+            .None => {
+                r.status |= ROBOT_STATUS_ERROR
+                return
+            }
+        }
+        if r.map[target] != ROBOT_CELL_EMPTY {
+            r.status |= ROBOT_STATUS_ERROR
+            return
+        }
+        match robot_map_index(r.x, r.y) {
+            .Some(old) => r.map[old] = ROBOT_CELL_EMPTY
+            .None => {}
+        }
+        r.map[target] = robot_cell_of_facing(r.facing)
+        r.x = fx
+        r.y = fy
+        return
+    }
+    if value == 2u8 || value == 3u8 {
+        if value == 2u8 {
+            r.facing = (r.facing + 3u8) % 4u8
+        } else {
+            r.facing = (r.facing + 1u8) % 4u8
+        }
+        match robot_map_index(r.x, r.y) {
+            .Some(idx) => r.map[idx] = robot_cell_of_facing(r.facing)
+            .None => {}
+        }
+        return
+    }
+    if value == 4u8 {
+        let (fx, fy) = robot_front(r)
+        let data = ROBOT_DATA_NOTHING
+        match robot_map_index(fx, fy) {
+            .Some(idx) => {
+                let cell = r.map[idx]
+                if cell == ROBOT_CELL_WALL {
+                    data = ROBOT_DATA_WALL
+                } else if cell == ROBOT_CELL_LAMP_ON {
+                    data = 7u8
+                } else if cell == ROBOT_CELL_LAMP_OFF {
+                    data = 8u8
+                } else {
+                    data = ROBOT_DATA_NOTHING
+                }
+            }
+            .None => data = ROBOT_DATA_WALL
+        }
+        r.data = data
+        r.status |= ROBOT_STATUS_NEW_DATA
+        return
+    }
+    if value == 5u8 || value == 6u8 {
+        let (fx, fy) = robot_front(r)
+        let target = match robot_map_index(fx, fy) {
+            .Some(idx) => idx
+            .None => {
+                r.status |= ROBOT_STATUS_ERROR
+                return
+            }
+        }
+        if value == 5u8 {
+            if r.map[target] == ROBOT_CELL_LAMP_OFF {
+                r.map[target] = ROBOT_CELL_LAMP_ON
+                robot_refresh_lamps(mut r)
+            } else {
+                r.status |= ROBOT_STATUS_ERROR
+            }
+        } else if r.map[target] == ROBOT_CELL_LAMP_ON {
+            r.map[target] = ROBOT_CELL_LAMP_OFF
+            robot_refresh_lamps(mut r)
+        } else {
+            r.status |= ROBOT_STATUS_ERROR
+        }
+        return
+    }
+    r.status |= ROBOT_STATUS_ERROR
 }
 
 /// The I/O bus: devices by port, and an empty port reads as all ones.

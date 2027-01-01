@@ -46,7 +46,7 @@ Status: plan only; P0, P1 and P2 are implemented on PR #16
 | `INT 21h/48h` allocate memory | Missing | `re/extracted/app/version.txt` ("More interrupts enabled") |
 | `INT 21h/4Eh,4Fh` find first/next | Missing | `version.txt` |
 | `INT 21h/57h` get/set file date/time | Missing | `version.txt` |
-| Host-backed virtual drive (`vdrive/x`) persistence | Not implemented | DOS filesystem is in-memory (`src/core/dos.blood` has no `std.sys.Fs`); resets per run |
+| Host-backed virtual drive (`vdrive/x`) persistence | CLI host-backed | `--vdrive DIR` / `EMU8067_VDRIVE` load/save `Cpu.dos` through `src/debug/persistence.blood` (`odd/tasks/dos-robot-persistence.md`); GUI/TUI remain in-memory |
 | `INT 33h/0000..0003` mouse API | Complete (+`0004`) | `src/core/mouse.blood`; reference documents 0000–0003 |
 | Host mouse input wired to `INT 33h` | Not wired | `set_mouse` is called only in mouse tests; CLI `--keys` is keyboard-only; TUI/GUI do not forward pointer events |
 
@@ -59,7 +59,7 @@ Status: plan only; P0, P1 and P2 are implemented on PR #16
 | Hardware interrupt request bus (`IF=1`, first 256 bytes of `.hw`) | Missing | No host/device interrupt injection API in core or front ends |
 | Traffic lights (port 4), stepper motor (port 7), robot (ports 9–11) | Core models only | `src/core/devices.blood` has models, but CLI/TUI/GUI never attach them; only tests attach manually |
 | `#start=device.exe#` auto-launch/routing | Ignored | `src/asm/program.blood` accepts and ignores `#start=`; `odd/tasks/assembler.md` L11 |
-| LED display (port 199), thermometer (ports 125/127), printer (port 130), VGA_STATE, simple device | Missing as built-in models | Reference `DEVICES/` and examples (`LED_display_test.asm`, `thermometer.asm`, `PrinterDemo.asm`, `VGA_STATE.exe`) |
+| LED display (port 199), thermometer (ports 125/127), printer (port 130), VGA_STATE, simple device | Built-in models | `src/core/devices.blood`; robot 9x6 map persistence/collision added in `odd/tasks/dos-robot-persistence.md` |
 | Custom memory map (`custom_memory_map.inf`, `NO_SYS_INFO`) | Missing | Reference `custom_memory_map.html`; CLI loads only one image |
 
 ### Assembler, build outputs and sidecars

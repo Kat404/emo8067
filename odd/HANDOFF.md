@@ -18,8 +18,10 @@ change). `main` is at `58cf492` (PR #16, #17, #18 and #19 merged, including the
 CodeRabbit review fixes, the P3.1/P3.2 IDE-shell utilities and the P3.3
 virtual-drive panel and local examples browser); branch `feat/sidecars`
 carries the `.symbol`/`.debug`/`*.~asm` build sidecars
-(`odd/tasks/sidecars.md`). The Blood workspace has 654 tests (root 595 +
-GUI 59), lint 0 findings, 199 differential comparisons, the full 646,000-case
+(`odd/tasks/sidecars.md`). Branch `feat/dos-robot-persistence` adds the
+CLI host-backed vdrive (`--vdrive`/`EMU8067_VDRIVE`) and robot 9x6 map
+persistence (`odd/tasks/dos-robot-persistence.md`). The Blood workspace has
+660 tests (root 601 + GUI 59), lint 0 findings, 199 differential comparisons, the full 646,000-case
 capture gate green and release builds of CLI/TUI/GUI/asm-oracle green. The
 root package `emo8067` (core/asm/debug/CLI/TUI) has no `pkg/ui` dependency;
 the GUI is the `gui/` workspace member `emo8067.gui`. The assembler now emits
