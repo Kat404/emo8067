@@ -1,0 +1,112 @@
+namespace emo8067.asm.sidecar
+
+/// The `.~asm` sidecar: the source that was assembled.
+pub fn original_source(p: emo8067.asm.program.Program) -> str {
+    p.source.clone()
+}
+
+priv fn spaces(n: u64) -> str {
+    std.text.repeat(" ", n)
+}
+
+priv fn pad_end(s: str, width: u64) -> str {
+    let len = std.text.char_count(s)
+    if len >= width { s.clone() } else { "${s}${spaces(width - len)}" }
+}
+
+/// The `.symbol` sidecar: the reference's plain-text symbol table.
+pub fn symbol_table(p: emo8067.asm.program.Program, name: str) -> str {
+    let rule = std.text.repeat("=", 99u64)
+    let out = "< THE SYMBOL TABLE >  ${name}  --  emo8067 assembler 0.1.0 \n"
+    out.push("${rule}\n")
+    out.push(
+        "${pad_end("Name", 25u64)}\t${pad_end("Offset", 10u64)}\t${pad_end("Size", 10u64)}\t${pad_end("Type", 10u64)}\t${pad_end("Segment", 10u64)}\n",
+    )
+    out.push("${rule}\n")
+    for symbol in p.symbols {
+        let kind = match symbol.kind {
+            .Var => "VAR"
+            .Label => "LABEL"
+            .Near => "NEAR"
+        }
+        let size = match symbol.kind {
+            .Var => "${symbol.size}"
+            _ => "-1"
+        }
+        let offset = std.text.fmt_hex_u64_upper(symbol.address.to_u64(), 5)
+        out.push(
+            "${pad_end(symbol.name, 25u64)}\t${pad_end(offset, 10u64)}\t${pad_end(size, 10u64)}\t${pad_end(kind, 10u64)}\t${pad_end("(NOSEG)", 10u64)}\n",
+        )
+    }
+    out.push("${rule}\n")
+    out.push("[ emo8067 ] \n")
+    out.push("< END >\n \n")
+    out
+}
+
+priv fn push_u32(mut out: Vec<u8>, value: u32) {
+    out.push((value & 0xFFu32).to_u8())
+    out.push(((value >> 8u32) & 0xFFu32).to_u8())
+    out.push(((value >> 16u32) & 0xFFu32).to_u8())
+    out.push(((value >> 24u32) & 0xFFu32).to_u8())
+}
+
+/// The `.debug` sidecar: one 24-byte record per source line, little-endian:
+/// source byte offset, line length including its newline, first and last
+/// 0-based source line index, and the inclusive machine address range (or
+/// `0xFFFFFFFF`/0 when the line emits no code).
+pub fn debug_bytes(p: emo8067.asm.program.Program) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bytes = std.bytes.of_str(p.source)
+    let total = bytes.len()
+    let start = 0u64
+    let line_number = 0u64
+    let j = 0u64
+    let line_count = p.lines.len()
+    while start < total {
+        let end = start
+        while end < total && bytes[end] != 0x0Au8 {
+            end += 1u64
+        }
+        let length = if end < total { end - start + 1u64 } else { end - start }
+        let wanted = line_number + 1u64
+        while j < line_count && p.lines[j].number < wanted {
+            j += 1u64
+        }
+        let has = false
+        let first = 0u64
+        let last = 0u64
+        while j < line_count && p.lines[j].number == wanted {
+            let line = p.lines[j]
+            let from = line.address.to_u64()
+            let to = from + line.length
+            if !has {
+                first = from
+                last = to
+                has = true
+            } else {
+                if from < first {
+                    first = from
+                }
+                if to > last {
+                    last = to
+                }
+            }
+            j += 1u64
+        }
+        push_u32(mut out, start.to_u32())
+        push_u32(mut out, length.to_u32())
+        push_u32(mut out, line_number.to_u32())
+        push_u32(mut out, line_number.to_u32())
+        if has {
+            push_u32(mut out, first.to_u32())
+            push_u32(mut out, (last - 1u64).to_u32())
+        } else {
+            push_u32(mut out, 0xFFFF_FFFFu32)
+            push_u32(mut out, 0u32)
+        }
+        start = if end < total { end + 1u64 } else { total }
+        line_number += 1u64
+    }
+    out
+}

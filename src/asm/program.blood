@@ -96,6 +96,23 @@ pub enum Output {
     Exe
 }
 
+/// What a symbol table entry is.
+@derive(Copy, Eq, Show)
+pub enum SymbolKind {
+    Var
+    Label
+    Near
+}
+
+/// One symbol table entry, for the `.symbol` sidecar.
+@derive(Eq, Show)
+pub struct Symbol {
+    pub name: str
+    pub address: u16
+    pub size: u8
+    pub kind: SymbolKind
+}
+
 /// Where a `#mem=` entry writes.
 @derive(Copy, Eq, Show)
 pub enum MemoryTarget {
@@ -142,6 +159,8 @@ pub struct Program {
     pub segments: Vec<str>
     pub entry: Option<u16>
     pub start: Option<str>
+    pub source: str
+    pub symbols: Vec<Symbol>
 }
 
 pub fn Program.empty() -> Program {
@@ -156,6 +175,8 @@ pub fn Program.empty() -> Program {
         segments: []
         entry: .None
         start: .None
+        source: ""
+        symbols: []
     }
 }
 
@@ -711,10 +732,11 @@ pub fn validate_build(p: Program, segments: Vec<str>) -> Result<(), Error> {
 priv enum Effect {
     Nothing
     Label(str)
+    NearLabel(str)
     Constant
     Origin(u16)
     End
-    Bytes(str, Vec<u8>)
+    Bytes(str, Vec<u8>, u8)
     Instruction(str, Vec<str>, u16, u64)
 }
 
@@ -998,6 +1020,8 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
         segments: segments.clone()
         entry: entry
         start: start_device
+        source: source.clone()
+        symbols: []
     }
     let address = origin
     for source_line in lines {
@@ -1015,21 +1039,41 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
             .Err(error) => return .Err(Error.AtLine { line: number, error: error })
         }
         match item {
-            .Nothing | .Label(_) | .Constant | .Origin(_) => {}
+            .Nothing | .Constant | .Origin(_) => {}
+            .Label(name) => program.symbols.push(Symbol {
+                name: name
+                address: address
+                size: 0
+                kind: .Label
+            }),
+            .NearLabel(name) => program.symbols.push(Symbol {
+                name: name
+                address: address
+                size: 0
+                kind: .Near
+            }),
             .End => break
-            .Bytes(_label, bytes) => {
+            .Bytes(label, bytes, width) => {
                 program.lines.push(SourceLine {
                     number: number
                     address: address
                     length: bytes.len()
                     text: source_line.text.clone()
                 })
+                if !label.is_empty() {
+                    program.symbols.push(Symbol {
+                        name: label
+                        address: address
+                        size: width
+                        kind: if width == 0u8 { .Label } else { .Var }
+                    })
+                }
                 for b in bytes {
                     program.bytes.push(b)
                 }
                 address = address.wrapping_add(bytes.len().to_u16())
             }
-            .Instruction(_label, texts, at, size) => {
+            .Instruction(label, texts, at, size) => {
                 let bytes = match assemble_instruction(
                     source_line.parsed,
                     texts,
@@ -1047,6 +1091,14 @@ pub fn assemble_program(source: str) -> Result<Program, Error> {
                     length: bytes.len()
                     text: source_line.text.clone()
                 })
+                if !label.is_empty() {
+                    program.symbols.push(Symbol {
+                        name: label
+                        address: at
+                        size: 0
+                        kind: .Label
+                    })
+                }
                 for b in bytes {
                     program.bytes.push(b)
                 }
@@ -1224,14 +1276,14 @@ priv fn count(
         }
         match item {
             .Nothing => {}
-            .Label(name) => names.push((name, address))
+            .Label(name) | .NearLabel(name) => names.push((name, address))
             .Constant => {}
             .Origin(start) => {
                 origin = start
                 address = start
             }
             .End => break
-            .Bytes(label, bytes) => {
+            .Bytes(label, bytes, _width) => {
                 if !label.is_empty() {
                     names.push((label, address))
                 }
@@ -1459,15 +1511,19 @@ priv fn effect(
         .Some(directive) => {
             return .Ok(match directive {
                 .Org(origin) => Effect.Origin(origin)
-                .Db(values) => Effect.Bytes(label.clone(), bytes_of(values, 1u64))
-                .Dw(values) => Effect.Bytes(label.clone(), bytes_of(values, 2u64))
-                .Dd(values) => Effect.Bytes(label.clone(), bytes_of(values, 4u64))
+                .Db(values) => Effect.Bytes(label.clone(), bytes_of(values, 1u64), 1u8)
+                .Dw(values) => Effect.Bytes(label.clone(), bytes_of(values, 2u64), 2u8)
+                .Dd(values) => Effect.Bytes(label.clone(), bytes_of(values, 4u64), 4u8)
                 .Equ(_, _) => Effect.Constant
                 .Label(name) => Effect.Label(name)
                 .End => Effect.End
                 .Ignored => {
                     if label_present {
-                        Effect.Label(label.clone())
+                        if std.text.eq_ignore_ascii_case(swapped.mnemonic, "PROC") {
+                            Effect.NearLabel(label.clone())
+                        } else {
+                            Effect.Label(label.clone())
+                        }
                     } else {
                         Effect.Nothing
                     }
@@ -1492,7 +1548,7 @@ priv fn effect(
         for b in pushed {
             all.push(b)
         }
-        return .Ok(Effect.Bytes(label.clone(), all))
+        return .Ok(Effect.Bytes(label.clone(), all, 0u8))
     }
     let jump = is_jump(swapped.mnemonic)
     let texts = swapped.operands.clone()
