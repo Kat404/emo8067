@@ -48,7 +48,7 @@ Do **not** touch §2, §3 or the `## Sources` list beyond adding references the 
 
 - Read-only on `crates/`. Part 2 writes only to `odd/research/documentation-guide.md`.
 - `odd/research/_brief-u7-segment-prefixes.md` and `odd/research/_brief-u6-remaining-opcodes.md` still contain claims this work overturns — report them; do not edit those briefs.
-- Use `codegraph_explore` for anything about `crates/`.
+- Use `graphify def` / `graphify callers` for anything about `crates/`.
 - Run `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --check`, both gates in `crates/core/tests/regression.rs`, and `python3 odd/research/verify_opcodes.py`.
 - A green suite is not evidence. This project's tests have carried wrong expectations repeatedly; trust the manual and the microcode.
 

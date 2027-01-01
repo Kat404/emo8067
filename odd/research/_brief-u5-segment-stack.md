@@ -6,12 +6,12 @@ You are implementing one unit of **emo8067**, a clean-room FOSS Intel 8086/8088 
 - Native `skill` tool, id `ponytail` — the smallest change that fully solves it. No speculative extras.
 
 ## How to read the code
-Use the `codegraph_codegraph_explore` MCP tool as your primary index and search, **not** grep and not Read loops. One call returns the verbatim source plus the call path and the blast radius. Useful queries:
+Use `graphify query` and the terse `graphify def` / `callers` / `callees` commands as your primary index and search, **not** grep and not Read loops. Useful queries:
 - `decode_modrm Operand Reg Base mem::read_u16 offset_of`
 - `push pop inc_dec write_operand`
 - `step dispatch ExecError`
 
-Fall back to `grep`/`Read` only for files CodeGraph does not index, such as the markdown under `odd/`.
+Fall back to `grep`/`Read` only for files the graph lacks, such as the markdown under `odd/`.
 
 ## What you are implementing
 

@@ -108,7 +108,8 @@ header plus image for `.exe`, and a sibling `.binf` when the program has
 directives that ask for one; without `-o` the output path is the source path
 with `.com`, `.bin` or `.exe`. It also writes `<output>.symbol` (the
 emu8086-style plain-text symbol table), `<output>.debug` (24-byte
-little-endian records mapping source lines to machine address ranges) and
+little-endian records mapping source lines to machine address ranges),
+`<output>.list` (machine code beside the source, 12 bytes per row) and
 `<output>.~asm` (the assembled source). `write-boot <floppy-image> <boot-file>` installs
 a 512-byte boot sector; `--floppy N:PATH` attaches a 1.44 MiB floppy image
 (`FLOPPY_0..3` are auto-loaded from the working directory when present), and
