@@ -109,7 +109,7 @@ declaration resolves, through fontconfig, and the family is installed.
 | `blood` | 0.0.29 | workspace `workspace.blood` pins 0.0.29 |
 | `clang` | 23.1.7 | Linux host linker; core/CLI/TUI need Blood's Clang 16+; the `gui/` package's `pkg/ui` needs Clang 18+ for `-std=c23` |
 | `zig` | 0.16.0 | present but not used; the stack decision is Blood |
-| CodeGraph | initialised | `.codegraph/codegraph.db`; use `codegraph_explore` ahead of grep/Read. Gitignored. |
+| Graphify | 0.9.139 | `graphify-out/graph.json`; extracts Blood via tree-sitter (`extractors/blood_ts.py`); use `graphify def/callers/callees` or `/graphify .` ahead of grep/Read. Gitignored. |
 
 `python3` is present without `pefile` and without `capstone`. PE parsing in this
 project is done with a small inline `struct.unpack_from` script plus `objdump`.

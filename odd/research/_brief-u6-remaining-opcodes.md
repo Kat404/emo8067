@@ -10,12 +10,12 @@ You are implementing one unit of **emo8067**, a clean-room FOSS Intel 8086/8088 
 - Native `skill` tool, id `ponytail` — the smallest change that fully works. No speculative extras.
 
 ## How to read the code
-Use `codegraph_explore` as your primary index and search, **not** grep and Read loops. One call returns verbatim source plus call path and blast radius. Useful queries:
+Use `graphify query` and `graphify def` / `callers` / `callees` as your primary index and search, **not** grep and Read loops. Useful queries:
 - `step dispatch ExecError mov_group string_op shift_group`
 - `decode_modrm Operand Reg Base mod_bits offset_of`
 - `load_far_pointer pop_to_memory xchg_memory`
 
-Fall back to grep only for files CodeGraph does not index, such as markdown under `odd/`.
+Fall back to grep only for files the graph lacks, such as markdown under `odd/`.
 
 ## What you are implementing
 

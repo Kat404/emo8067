@@ -12,7 +12,7 @@ You are working on **emu8067**, a clean-room FOSS Intel 8086/8088 emulator in Ru
 - Native `skill` tool, id `ponytail` — the smallest change that fully works.
 
 ## Tooling
-- **`codegraph_explore` is your primary index and search**, not grep/Read loops. Useful queries: `step prefix_effect dispatch`, `string_op compare push pop`, `Cpu seg_override Rep`.
+- **`graphify query` / `graphify def` is your primary index and search**, not grep/Read loops. Useful queries: `step prefix_effect dispatch`, `string_op compare push pop`, `Cpu seg_override Rep`.
 - **Context7** (`resolve-library-id` then `query-docs`) for library questions.
 - **webfetch** for anything about the 8086. **Never answer an encoding question from memory.** Four written specifications in this project have been wrong and had to be corrected by their implementers.
 
