@@ -1,0 +1,213 @@
+namespace emo8067.debug.persistence
+
+priv fn read_bytes(path: str) -> Result<Vec<u8>, str> needs { std.sys.Fs } {
+    let loaded: Result<Vec<u8>, str> = try {
+        .Ok(std.sys.Fs.read(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("${path}: could not read file")
+    }
+    loaded
+}
+
+priv fn list_entries(path: str) -> Result<Vec<std.sys.DirEntry>, str> needs { std.sys.Fs } {
+    let listed: Result<Vec<std.sys.DirEntry>, str> = try {
+        .Ok(std.sys.Fs.list(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("${path}: could not list directory")
+    }
+    listed
+}
+
+priv fn host_child(root: str, host_prefix: str, name: str) -> str {
+    if host_prefix.len() == 0u64 {
+        std.path.join(root, name)
+    } else {
+        std.path.join(std.path.join(root, host_prefix), name)
+    }
+}
+
+priv fn dos_child(dos_prefix: str, name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if dos_prefix.len() == 0u64 {
+        lower
+    } else {
+        "${dos_prefix}/${lower}"
+    }
+}
+
+priv fn load_dir(
+    mut cpu: emo8067.core.Cpu,
+    root: str,
+    host_prefix: str,
+    dos_prefix: str,
+) -> Result<(), str> needs { std.sys.Fs } {
+    let host_here = if host_prefix.len() == 0u64 {
+        root.clone()
+    } else {
+        std.path.join(root, host_prefix)
+    }
+    let entries = list_entries(host_here)?
+    let dir_names: Vec<str> = []
+    let file_names: Vec<str> = []
+    for entry in entries {
+        match entry.kind {
+            .Dir => dir_names.push(entry.name.clone())
+            .File => file_names.push(entry.name.clone())
+            _ => {}
+        }
+    }
+    dir_names.sort()
+    file_names.sort()
+    for name in dir_names {
+        let next_host = if host_prefix.len() == 0u64 {
+            name.clone()
+        } else {
+            "${host_prefix}/${name}"
+        }
+        let dos_path = dos_child(dos_prefix, name)
+        cpu.dos.dirs.push(dos_path.clone())
+        load_dir(mut cpu, root, next_host, dos_path)?
+    }
+    for name in file_names {
+        let path = host_child(root, host_prefix, name)
+        let bytes = read_bytes(path)?
+        let dos_path = dos_child(dos_prefix, name)
+        cpu.dos.files.push(emo8067.core.DosFile {
+            path: dos_path
+            data: bytes
+            attr: 0u8
+            alive: true
+            time: 0u16
+            date: 0x0021u16
+        })
+    }
+    .Ok(())
+}
+
+/// Load a host directory tree into the DOS in-memory filesystem.
+pub fn load_vdrive(mut cpu: emo8067.core.Cpu, root: str) -> Result<(), str> needs { std.sys.Fs } {
+    let present: bool = try {
+        std.sys.Fs.exists(root)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !present {
+        return .Ok(())
+    }
+    load_dir(mut cpu, root, "", "")
+}
+
+/// Write the DOS filesystem back to a host directory tree.
+pub fn save_vdrive(cpu: emo8067.core.Cpu, root: str) -> Result<(), str> needs { std.sys.Fs } {
+    let any_alive_dir = false
+    for dir in cpu.dos.dirs {
+        if dir.len() > 0u64 {
+            any_alive_dir = true
+        }
+    }
+    if cpu.dos.files.len() == 0u64 && !any_alive_dir {
+        return .Ok(())
+    }
+    let made: Result<(), str> = try {
+        std.sys.Fs.make_dir_all(root)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err("${root}: could not create directory")
+    }
+    made?
+    for dir in cpu.dos.dirs {
+        if dir.len() == 0u64 {
+            continue
+        }
+        let target = std.path.join(root, dir)
+        let created: Result<(), str> = try {
+            std.sys.Fs.make_dir_all(target)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { .. } => .Err("${target}: could not create directory")
+        }
+        created?
+    }
+    for file in cpu.dos.files {
+        let target = std.path.join(root, file.path)
+        if !file.alive {
+            let present: bool = try {
+                std.sys.Fs.exists(target)?
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if present {
+                let removed: Result<(), str> = try {
+                    std.sys.Fs.remove(target)?
+                    .Ok(())
+                } catch {
+                    std.sys.IoError { .. } => .Err("${target}: could not remove file")
+                }
+                removed?
+            }
+            continue
+        }
+        let dir = std.path.parent(target) ?? ""
+        if dir.len() > 0u64 {
+            let created: Result<(), str> = try {
+                std.sys.Fs.make_dir_all(dir)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("${dir}: could not create directory")
+            }
+            created?
+        }
+        let wrote: Result<(), str> = try {
+            std.sys.Fs.write(target, file.data)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { .. } => .Err("${target}: could not write file")
+        }
+        wrote?
+    }
+    .Ok(())
+}
+
+/// Load a 54-byte robot map into the attached robot, if the file exists.
+pub fn load_robot_map(mut cpu: emo8067.core.Cpu, path: str) -> Result<(), str> needs { std.sys.Fs } {
+    let present: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !present {
+        return .Ok(())
+    }
+    let bytes = read_bytes(path)?
+    if !cpu.bus.robot.load_map(bytes) {
+        return .Err("${path}: robot map must be 54 bytes")
+    }
+    .Ok(())
+}
+
+/// Write the robot map back to its file, if one is loaded.
+pub fn save_robot_map(cpu: emo8067.core.Cpu, path: str) -> Result<(), str> needs { std.sys.Fs } {
+    match cpu.bus.robot.map_bytes() {
+        .Some(bytes) => {
+            let dir = std.path.parent(path) ?? ""
+            if dir.len() > 0u64 {
+                let created: Result<(), str> = try {
+                    std.sys.Fs.make_dir_all(dir)?
+                    .Ok(())
+                } catch {
+                    std.sys.IoError { .. } => .Err("${dir}: could not create directory")
+                }
+                created?
+            }
+            let wrote: Result<(), str> = try {
+                std.sys.Fs.write(path, bytes)?
+                .Ok(())
+            } catch {
+                std.sys.IoError { .. } => .Err("${path}: could not write file")
+            }
+            wrote?
+            .Ok(())
+        }
+        .None => .Ok(()),
+    }
+}

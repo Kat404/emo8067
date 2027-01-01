@@ -68,16 +68,16 @@
     "cli (no args)": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "65f08ab447fdac76555986c8c052f6770df440ae6d07b7007b6a1927064c1fc9"
+      "stdout": "6127283ab0bf785ab0b2022890bb6805a8414c47b32cdc9ae66db887fadafef9"
     },
     "cli --help": {
       "rc": 0,
       "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "stdout": "65f08ab447fdac76555986c8c052f6770df440ae6d07b7007b6a1927064c1fc9"
+      "stdout": "6127283ab0bf785ab0b2022890bb6805a8414c47b32cdc9ae66db887fadafef9"
     },
     "cli bogus": {
       "rc": 2,
-      "stderr": "b25af09e3f51e8bb385af69885899455d601e4d87c7a3b07fee0d164da4562e5",
+      "stderr": "30437dbf2d64646b7b5e7aebc32a04335afae4ac0220a717eaeff5e67c491ab0",
       "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     "cli disasm": {
@@ -571,5 +571,5 @@
       "stdout": "23dd9649dae4bfc38a81994bfa5fa356e95a423fe6b3a27fcbf35b7f5a2dcb70"
     }
   },
-  "provenance": "Captured from the Rust oracle at e994bcc before the Blood cutover (T16); the corpus is authored by tests/differential/*.asm. The 32 cases refreshed in PR #16 (14 CLI cases: --help, no args, bogus, the run corpus and the dump/keys cases; all 18 TUI screenshots) and the 10 CLI --golden corpus cases refreshed by its review fixes (printer ROM entry byte at F400:0400) record intentional Blood behavior changes from the shared loader/build pipeline, the reference BIOS vector/BDA reset layout, extra BIOS/DOS services and .RADIX, with the Blood release runner as their source. The other 72 cases remain unchanged Rust-oracle captures; path-bearing error hashes were re-based for the src/ layout move."
+  "provenance": "Captured from the Rust oracle at e994bcc before the Blood cutover (T16); the corpus is authored by tests/differential/*.asm. The 32 cases refreshed in PR #16 (14 CLI cases: --help, no args, bogus, the run corpus and the dump/keys cases; all 18 TUI screenshots) and the 10 CLI --golden corpus cases refreshed by its review fixes (printer ROM entry byte at F400:0400) record intentional Blood behavior changes from the shared loader/build pipeline, the reference BIOS vector/BDA reset layout, extra BIOS/DOS services and .RADIX, with the Blood release runner as their source. The other 72 cases remain unchanged Rust-oracle captures; path-bearing error hashes were re-based for the src/ layout move. The 3 CLI help cases (--help, no args, bogus) were refreshed for the --vdrive/--robot-map options added by the DOS/robot persistence unit."
 }

@@ -491,3 +491,60 @@ test "cli: build writes symbol debug and original source sidecars" {
         }
     }
 }
+
+test "cli: run backs the DOS filesystem with --vdrive" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-vdrive")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let root = std.path.join(dir.path(), "vdrive")
+            std.sys.Fs.make_dir_all(root)?
+            std.sys.write_text(std.path.join(root, "in.txt"), "data")?
+            let src = std.path.join(dir.path(), "copy.asm")
+            let source = "org 100h\nmov ah, 3dh\nmov al, 0\nmov dx, offset fname\nint 21h\nmov bx, ax\nmov ah, 3fh\nmov cx, 4\nmov dx, offset buf\nint 21h\nmov ah, 3eh\nint 21h\nmov ah, 3ch\nmov cx, 0\nmov dx, offset oname\nint 21h\nmov bx, ax\nmov ah, 40h\nmov cx, 4\nmov dx, offset buf\nint 21h\nmov ah, 3eh\nint 21h\nmov ax, 4c00h\nint 21h\nfname db \"c:\\in.txt\", 0\noname db \"c:\\out.txt\", 0\nbuf db 4 dup(0)\n"
+            std.sys.write_text(src, source)?
+            let args: [str; 4] = ["run", src, "--vdrive", root.clone()]
+            assert dispatch(args[0..4]) == .Ok(0u8)
+            assert std.sys.Fs.read_text(std.path.join(root, "out.txt"))? == "data"
+        }
+    }
+}
+
+test "cli: run loads and saves the robot map" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let dir = std.r#test.TempDir.with_prefix("emo8067-cli-robotmap")?
+            defer {
+                let _ = try { dir.close()? } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("emo8067: failed to close tempdir")
+                    }
+                }
+            }
+            let map_path = std.path.join(dir.path(), "robot_map.dat")
+            let cells = Vec.filled<u8>(54u64, 0u8)
+            cells[1u64 * 9u64 + 0u64] = 2u8
+            cells[0u64] = 11u8
+            std.sys.Fs.write(map_path, cells)?
+            let src = std.path.join(dir.path(), "robot.asm")
+            std.sys.write_text(src, "#start=robot.exe#\norg 100h\nmov al, 5\nout 9, al\nhlt\n")?
+            let args: [str; 4] = ["run", src.clone(), "--robot-map", map_path.clone()]
+            assert dispatch(args[0..4]) == .Ok(0u8)
+            let saved = std.sys.Fs.read(map_path)?
+            assert saved.len() == 54u64 && saved[0] == 10u8
+
+            let fresh = std.path.join(dir.path(), "fresh_map.dat")
+            let args2: [str; 4] = ["run", src.clone(), "--robot-map", fresh.clone()]
+            assert dispatch(args2[0..4]) == .Ok(0u8)
+            let created = std.sys.Fs.read(fresh)?
+            assert created.len() == 54u64
+            assert created[3u64 * 9u64 + 3u64] == 2u8
+        }
+    }
+}

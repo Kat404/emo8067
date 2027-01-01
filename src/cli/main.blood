@@ -10,7 +10,7 @@ const EXIT_WAITING_FOR_A_KEY: u8 = 3
 /// How many pages of memory there are (1 MiB / 4096).
 const PAGES: u64 = 256
 
-const USAGE: str = "emo8067 — headless 8086 runner, builder and disassembler\n\nUSAGE:\n    emo8067 run <file.asm|file.bin> [options]\n    emo8067 disasm <file.asm|file.bin> [options]\n    emo8067 build <file.asm> [-o OUT] [--include DIR]...\n    emo8067 write-boot <floppy-image> <boot-file>\n\nRUN OPTIONS:\n    --load SEG:OFF     load the file at SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --load-seg SEG     the segment to load the file in (default 0100, or 0000)\n    --org SEG:OFF      set CS and IP to SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --ss SEG           set SS                           (default 0100, or 0000)\n    --sp VALUE         set SP                           (default FFFE)\n    --ds SEG           set DS                           (default 0100, or 0000)\n    --max N            stop after N instructions       (default 100000)\n    --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right\n                       a character set 1 has no code for gets scan code 0\n    --include DIR      look for includes in DIR        (repeatable)\n    --golden           print the memory that is not zero, page by page\n    --trace            print one line per instruction\n    --dump ADDR:LEN    hex dump of memory at physical ADDR\n    --device-socket P serve the I/O bus on a unix socket at P\n    --memory-map FILE  load the custom memory map (.inf) into memory\n    --floppy N:PATH    attach a floppy image (N = 0..3, repeatable)\n\nDISASM OPTIONS:\n    --at SEG:OFF       start the listing at SEG:OFF    (default: where the image loads)\n    --count N          how many instructions to list   (default: all of them)\n    --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)\n    --include DIR      look for includes in DIR        (repeatable)\n\nBUILD OPTIONS:\n    -o OUT             output path (default: source path with .com/.bin/.exe)\n    --include DIR      look for includes in DIR        (repeatable)\n\nEXIT CODES:\n    0  the run ended (halted, or the budget ran out)\n    1  the run failed\n    2  the command line is wrong\n    3  the step budget ran out while the guest waited for a key\n"
+const USAGE: str = "emo8067 — headless 8086 runner, builder and disassembler\n\nUSAGE:\n    emo8067 run <file.asm|file.bin> [options]\n    emo8067 disasm <file.asm|file.bin> [options]\n    emo8067 build <file.asm> [-o OUT] [--include DIR]...\n    emo8067 write-boot <floppy-image> <boot-file>\n\nRUN OPTIONS:\n    --load SEG:OFF     load the file at SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --load-seg SEG     the segment to load the file in (default 0100, or 0000)\n    --org SEG:OFF      set CS and IP to SEG:OFF        (default 0100:0000, or 0000:ORG)\n    --ss SEG           set SS                           (default 0100, or 0000)\n    --sp VALUE         set SP                           (default FFFE)\n    --ds SEG           set DS                           (default 0100, or 0000)\n    --max N            stop after N instructions       (default 100000)\n    --keys SCRIPT      the guest's keys: text, \\n \\r \\e \\b \\t \\\\ \\up \\down \\left \\right\n                       a character set 1 has no code for gets scan code 0\n    --include DIR      look for includes in DIR        (repeatable)\n    --golden           print the memory that is not zero, page by page\n    --trace            print one line per instruction\n    --dump ADDR:LEN    hex dump of memory at physical ADDR\n    --device-socket P serve the I/O bus on a unix socket at P\n    --memory-map FILE  load the custom memory map (.inf) into memory\n    --floppy N:PATH    attach a floppy image (N = 0..3, repeatable)\n    --vdrive DIR       back the DOS filesystem with DIR    (default: in-memory, or EMU8067_VDRIVE)\n    --robot-map FILE   load and save the robot map         (default: robot_map.dat when present)\n\nDISASM OPTIONS:\n    --at SEG:OFF       start the listing at SEG:OFF    (default: where the image loads)\n    --count N          how many instructions to list   (default: all of them)\n    --load SEG:OFF     where to load the image          (default 0100:0000, or 0000:ORG)\n    --include DIR      look for includes in DIR        (repeatable)\n\nBUILD OPTIONS:\n    -o OUT             output path (default: source path with .com/.bin/.exe)\n    --include DIR      look for includes in DIR        (repeatable)\n\nEXIT CODES:\n    0  the run ended (halted, or the budget ran out)\n    1  the run failed\n    2  the command line is wrong\n    3  the step budget ran out while the guest waited for a key\n"
 
 priv fn write_stdout(text: str) needs { std.sys.Stdio } {
     let bytes = std.bytes.of_str(text)
@@ -43,7 +43,7 @@ pub fn main() -> u8 {
 }
 
 /// The command the arguments name.
-pub fn dispatch(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio } {
+pub fn dispatch(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.sys.Env } {
     if args.len() == 0 || args[0] == "-h" || args[0] == "--help" {
         write_stdout(USAGE)
         return .Ok(0u8)
@@ -68,7 +68,7 @@ pub fn dispatch(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix
     }
 }
 
-pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio } {
+pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.sys.Env } {
     let path: Option<str> = .None
     let load: Option<u32> = .None
     let load_seg: Option<u16> = .None
@@ -83,6 +83,8 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
     let dump: Option<(u32, u64)> = .None
     let device_socket: Option<str> = .None
     let memory_map: Option<str> = .None
+    let vdrive: Option<str> = .None
+    let robot_map: Option<str> = .None
     let floppy_specs: Vec<(u8, str)> = []
     let includes: Vec<str> = []
 
@@ -135,6 +137,14 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
         } else if a == "--memory-map" {
             let v = next_val(args, i, a)?
             memory_map = .Some(v.clone())
+            i += 1u64
+        } else if a == "--vdrive" {
+            let v = next_val(args, i, a)?
+            vdrive = .Some(v.clone())
+            i += 1u64
+        } else if a == "--robot-map" {
+            let v = next_val(args, i, a)?
+            robot_map = .Some(v.clone())
             i += 1u64
         } else if a == "--floppy" {
             let v = next_val(args, i, a)?
@@ -230,6 +240,31 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
             }
         }
         d += 1u8
+    }
+
+    let vdrive_root: Option<str> = match vdrive {
+        .Some(dir) => .Some(dir.clone())
+        .None => std.sys.Env.var_non_empty("EMU8067_VDRIVE")
+    }
+    match vdrive_root {
+        .Some(root) => emo8067.debug.persistence.load_vdrive(mut cpu, root)?,
+        .None => {}
+    }
+    let robot_map_path: str = match robot_map {
+        .Some(path) => path.clone()
+        .None => "robot_map.dat"
+    }
+    if cpu.bus.has(9u16) {
+        let map_present: bool = try {
+            std.sys.Fs.exists(robot_map_path)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if map_present {
+            emo8067.debug.persistence.load_robot_map(mut cpu, robot_map_path)?
+        } else if robot_map is .Some(_) {
+            cpu.bus.robot.use_default_map()
+        }
     }
 
     let server: Option<emo8067.core.DeviceServer> = match device_socket {
@@ -342,6 +377,19 @@ pub fn run_command(args: [str]) -> Result<u8, str> needs { std.sys.Fs, std.sys.U
                 }
                 .None => {}
             }
+        }
+    }
+    match vdrive_root {
+        .Some(root) => match emo8067.debug.persistence.save_vdrive(cpu, root) {
+            .Ok(_) => {}
+            .Err(msg) => if failure is .None { failure = .Some(msg) }
+        }
+        .None => {}
+    }
+    if cpu.bus.robot.has_map() {
+        match emo8067.debug.persistence.save_robot_map(cpu, robot_map_path) {
+            .Ok(_) => {}
+            .Err(msg) => if failure is .None { failure = .Some(msg) }
         }
     }
 
